@@ -59,7 +59,7 @@ func TestRefusedEndpointRemainsVisibleAndUnidentified(t *testing.T) {
 }
 
 func TestAssessmentRejectsRemoteTargetsAndCredentialsBeforeAnyRequest(t *testing.T) {
-	for _, endpoint := range []string{"http://example.com", "http://127.0.0.1.example.com", "http://0.0.0.0:8080", "http://192.168.1.2", "ftp://127.0.0.1", "http://user:secret@127.0.0.1", "http://127.0.0.1?token=secret", "http://127.0.0.1#secret", "http://127.0.0.1:0", "http://127.0.0.1:65536", ""} {
+	for _, endpoint := range []string{"http://example.com", "http://127.0.0.1.example.com", "http://0.0.0.0:8080", "http://192.168.1.2", "ftp://127.0.0.1", "http://user:secret@127.0.0.1", "http://127.0.0.1?token=secret", "http://127.0.0.1#secret", "http://127.0.0.1:0", "http://127.0.0.1:65536", "http://[::1%25lo0]:8080", ""} {
 		t.Run(endpoint, func(t *testing.T) {
 			if _, err := Assess(context.Background(), []string{endpoint}); err == nil {
 				t.Fatal("unsafe endpoint accepted")
@@ -160,6 +160,11 @@ func TestAssessmentPinsLocalhostAndIPv6ToLoopback(t *testing.T) {
 		t.Fatal(err)
 	}
 	serve(t, listener, fmt.Sprintf("http://localhost:%d", listener.Addr().(*net.TCPAddr).Port))
+	listener, err = net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve(t, listener, fmt.Sprintf("http://LOCALHOST:%d", listener.Addr().(*net.TCPAddr).Port))
 	listener, err = net.Listen("tcp6", "[::1]:0")
 	if err != nil {
 		t.Fatal(err)
