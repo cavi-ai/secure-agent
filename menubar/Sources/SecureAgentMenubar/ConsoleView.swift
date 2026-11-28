@@ -808,19 +808,25 @@ private struct HeartbeatDot: View {
     let active: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    private var shouldPulse: Bool { active && !reduceMotion }
 
     var body: some View {
         Circle()
             .fill(active ? Color.ok : Color.secondary.opacity(0.5))
             .frame(width: 6, height: 6)
-            .opacity(active && !reduceMotion ? 1 : 0.75)
-            .scaleEffect(active && !reduceMotion ? 1.0 : 0.85)
+            .opacity(pulsing ? 1 : 0.75)
+            .scaleEffect(pulsing ? 1.0 : 0.85)
             .animation(
-                active && !reduceMotion
+                pulsing
                     ? .easeInOut(duration: 1.2).repeatForever(autoreverses: true)
                     : .default,
-                value: active
+                value: pulsing
             )
+            .onAppear { pulsing = shouldPulse }
+            .onChange(of: active) { _, _ in pulsing = shouldPulse }
+            .onChange(of: reduceMotion) { _, _ in pulsing = shouldPulse }
             .help(active ? "Working — activity in the last minute" : "Idle")
     }
 }
@@ -836,12 +842,11 @@ func relativeTime(_ iso: String, now: Date = Date()) -> String? {
     return "\(d / 86400)d"
 }
 
-/// One shared parser: the daemon emits RFC3339Nano; parsing cost is paid once
-/// per row, not per style. The formatters are immutable after config, so a
-/// shared nonisolated instance is safe (the classic formatter caveat is
-/// mutation, and nothing mutates these).
+/// One shared parser serialized via a lock: `ISO8601DateFormatter` is not
+/// thread-safe across @MainActor rendering and background tasks.
 enum EventTime {
-    nonisolated(unsafe) static let rfc3339: ISO8601DateFormatter = {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static let rfc3339: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
@@ -849,14 +854,16 @@ enum EventTime {
 
     /// The daemon also emits plain RFC3339 (no fractional seconds) in some
     /// paths; try both before giving up.
-    nonisolated(unsafe) static let rfc3339NoFrac: ISO8601DateFormatter = {
+    nonisolated(unsafe) private static let rfc3339NoFrac: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         return f
     }()
 
     static func parse(_ iso: String) -> Date? {
-        rfc3339.date(from: iso) ?? rfc3339NoFrac.date(from: iso)
+        lock.lock()
+        defer { lock.unlock() }
+        return rfc3339.date(from: iso) ?? rfc3339NoFrac.date(from: iso)
     }
 }
 

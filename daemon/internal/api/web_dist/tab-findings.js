@@ -774,7 +774,11 @@ function renderFlags() {
     term, agent: selected('flags-agent'), rule: selected('flags-rule'),
     session: SA.timelineSession, pids: SA.timelinePids, flags: scopedFlags, filtered: SA.isFlagsFiltered(),
   });
-  const flags = uncoveredFlags(scopedFlags.filter(f => !represented.has(f.id) && matchesSearch(term, f.agent, f.rule, f.evidence, f.sessionId, f.workspace)), patterns);
+  const flagEvidenceSearch = ev => (Array.isArray(ev) ? ev : []).map(item => (typeof item === 'string'
+    ? item
+    : (item && (item.text || [item.label, item.sub].filter(Boolean).join(' '))) || ''));
+  const flags = uncoveredFlags(scopedFlags.filter(f => !represented.has(f.id)
+    && matchesSearch(term, f.agent, f.rule, flagEvidenceSearch(f.evidence), f.session_id, f.workspace)), patterns);
   const agentSel = selected('flags-agent');
   const routines = (SA.sessionScopeOn() || SA.isFlagsFiltered() || selected('flags-rule')) ? [] : (SA.t.routine || []).filter(rg =>
     !(rg.flag_ids || []).some(id => represented.has(id)) && (!agentSel || (rg.agents || []).includes(agentSel))

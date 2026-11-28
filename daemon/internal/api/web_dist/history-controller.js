@@ -94,7 +94,8 @@ function createHistoryController({ state, actions }) {
     Object.assign(state.filters.flags, view.flags || {});
     Object.assign(state.filters.events, view.events || {});
     const search = actions.document.getElementById('global-search');
-    if (search) search.value = view.search || '';
+    if (actions.setGlobalSearch) actions.setGlobalSearch(view.search || '');
+    else if (search) search.value = view.search || '';
     actions.syncFilterControls();
     const pop = actions.document.getElementById('views-pop');
     if (pop) pop.hidden = true;

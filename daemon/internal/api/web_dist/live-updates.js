@@ -129,10 +129,15 @@ function connectConsoleStream(fetchStream, timers = globalThis) {
         signal: controller.signal
       });
       if (source.closed) return;
-      if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
-        source.close();
-        source.onerror?.();
-        return;
+      const isStream = response.headers.get('content-type')?.startsWith('text/event-stream');
+      if (!response.ok || !response.body || !isStream) {
+        const permanentClose = [401, 403, 404, 503].includes(response.status) || (response.ok && (!response.body || !isStream));
+        if (permanentClose) {
+          source.close();
+          source.onerror?.();
+          return;
+        }
+        throw new Error(`HTTP ${response.status}`);
       }
       backoffMs = 1000;
       retryDelay = 1000;
@@ -145,16 +150,31 @@ function connectConsoleStream(fetchStream, timers = globalThis) {
           const { value, done } = await reader.read();
           if (done || source.closed) break;
           buffer += decoder.decode(value, { stream: true });
+          // Normalize CRLF/CR to LF before scanning for blank-line boundaries,
+          // holding any trailing CR so split CR|LF across chunks merges cleanly.
+          buffer = buffer.endsWith('\r')
+            ? buffer.slice(0, -1).replace(/\r\n?/g, '\n') + '\r'
+            : buffer.replace(/\r\n?/g, '\n');
           if (buffer.length > 1024 * 1024) {
             buffer = '';
             break;
           }
           let end;
           while (!source.closed && (end = buffer.indexOf('\n\n')) !== -1) {
-            const frame = buffer.slice(0, end).replace(/\r\n/g, '\n');
+            const frame = buffer.slice(0, end);
             buffer = buffer.slice(end + 2);
-            const fields = /^event: ([^\n]+)\ndata: ([^\n]*)$/.exec(frame);
-            if (fields) listeners.get(fields[1])?.({ data: fields[2] });
+            let event = 'message';
+            const dataLines = [];
+            for (const line of frame.split('\n')) {
+              if (!line || line.startsWith(':')) continue;
+              const colon = line.indexOf(':');
+              const field = colon === -1 ? line : line.slice(0, colon);
+              let val = colon === -1 ? '' : line.slice(colon + 1);
+              if (val.startsWith(' ')) val = val.slice(1);
+              if (field === 'event') event = val || 'message';
+              else if (field === 'data') dataLines.push(val);
+            }
+            if (dataLines.length) listeners.get(event)?.({ data: dataLines.join('\n') });
           }
         }
       } finally {

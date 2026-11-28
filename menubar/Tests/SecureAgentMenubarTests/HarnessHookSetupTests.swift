@@ -232,6 +232,21 @@ final class HarnessHookSetupTests: XCTestCase {
         XCTAssertEqual((entries["secure-agent"] as? [String: Any])?["enabled"] as? Bool, true)
     }
 
+    func testEnableGuardClassicsRefusesToOverwriteCorruptGuardModes() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let dir = URL(fileURLWithPath: fixture.home).appendingPathComponent(".config/secure-agent")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let guardModes = dir.appendingPathComponent("guard-modes.json")
+        try Data("{corrupt json".utf8).write(to: guardModes)
+
+        fixture.setup.enableGuardClassics()
+
+        XCTAssertFalse(fixture.setup.didGuardClassics)
+        XCTAssertTrue(fixture.setup.lastError?.contains("unreadable") == true)
+        XCTAssertEqual(try String(contentsOf: guardModes, encoding: .utf8), "{corrupt json")
+    }
+
     @MainActor
     private struct Fixture {
         let root: URL

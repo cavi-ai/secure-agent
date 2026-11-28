@@ -990,7 +990,7 @@ public struct FlagModel: Codable, Identifiable, Sendable {
     /// so the flag leaves the needs-action list without waiting for a poll.
     public func acknowledgedCopy() -> FlagModel {
         FlagModel(id: id, rule: rule, severity: severity, ts: ts, pid: pid, agent: agent,
-                  evidence: evidence, sessionId: sessionId, advisor: advisor,
+                  evidence: evidence, sessionId: sessionId, workspace: workspace, advisor: advisor,
                   acknowledged: true, title: title, explain: explain, reviewId: reviewId)
     }
 }

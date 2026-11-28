@@ -53,6 +53,9 @@ public final class AppState: ObservableObject {
     /// with garbage is NOT "Disconnected" — it is up and misbehaving, which the
     /// user must be able to tell apart from a dead daemon.
     @Published public private(set) var lastError: String?
+    /// Action error (kill, promote, firewall mode, revoke, console launch) preserved across
+    /// immediate background refreshes until cleared by a retry or successful action.
+    private var actionError: String?
     /// Failed sections retain last-known values, but never count as fresh.
     @Published public private(set) var staleSections: Set<String> = []
     private let refreshHealth = RefreshHealth()
@@ -95,6 +98,8 @@ public final class AppState: ObservableObject {
     /// Serializes fetch() so a slow daemon can't stack overlapping poll tasks
     /// that complete out of order and regress state.
     private var isFetching = false
+    /// Serializes guard polls while paused so a slow daemon can't stack tasks.
+    private var isPollingGuard = false
     /// The pending-prompt id currently shown in the guard prompt, so the 1Hz poll
     /// doesn't stack a second dialog on top while one is already up.
     private var promptingID: String?
@@ -175,11 +180,12 @@ public final class AppState: ObservableObject {
         streamTask = Task { [weak self] in
             var backoff: UInt64 = 1_000_000_000 // 1s
             while !Task.isCancelled {
-                guard let self, !self.streamUnavailable else { return }
+                guard let (client, unavailable) = self.map({ ($0.client, $0.streamUnavailable) }),
+                      !unavailable else { return }
                 do {
-                    try await self.client.streamEvents { frame in
-                        Task { @MainActor in
-                            self.handleStreamEvent(frame)
+                    try await client.streamEvents { [weak self] frame in
+                        Task { @MainActor [weak self] in
+                            self?.handleStreamEvent(frame)
                         }
                     }
                     // Stream ended without error: treat as a failure and retry.
@@ -187,18 +193,23 @@ public final class AppState: ObservableObject {
                 } catch is CancellationError {
                     return
                 } catch let DaemonClientError.http(code) where code == 503 {
-                    self.streamUnavailable = true
+                    self?.streamUnavailable = true
                     return // old daemon: polling carries the session
                 } catch {
                     guard !Task.isCancelled else { return }
-                    if self.streamLive {
-                        backoff = 1_000_000_000
+                    let sleepNanos: UInt64? = self.map { state in
+                        if state.streamLive {
+                            backoff = 1_000_000_000
+                        }
+                        state.streamDidFail()
+                        let delay = backoff
+                        // ±20% jitter so reconnects don't phase-lock.
+                        let jitter = UInt64.random(in: 0...(delay / 5 + 1))
+                        backoff = min(delay * 2 + jitter, 30_000_000_000)
+                        return delay
                     }
-                    self.streamDidFail()
-                    try? await Task.sleep(nanoseconds: backoff)
-                    // ±20% jitter so reconnects don't phase-lock.
-                    let jitter = UInt64.random(in: 0...(backoff / 5 + 1))
-                    backoff = min(backoff * 2 + jitter, 30_000_000_000)
+                    guard let sleepNanos else { return }
+                    try? await Task.sleep(nanoseconds: sleepNanos)
                 }
             }
         }
@@ -274,13 +285,14 @@ public final class AppState: ObservableObject {
 		let previouslyStale = staleSections
 		defer {
 			if previouslyStale != staleSections {
-				lastError = staleDataWarning
+				lastError = staleDataWarning ?? actionError
 				onChange?()
 			}
 		}
         do {
             if need.contains(.flags),
                let fetched = try? await refreshSection(.findings, { try await client.fetchFlags(limit: 20) }) {
+                reconcilePendingRetriage(flags: fetched)
                 if Self.flagsSignature(fetched) != Self.flagsSignature(flags) {
                     flags = fetched
                     processNewFlags(fetched)
@@ -359,12 +371,14 @@ public final class AppState: ObservableObject {
     /// an agent blocked mid-tool-call — consent must keep flowing even when
     /// alerts are silenced.
     private func presentGuardPromptFromPoll() {
-        guard !isFetching else { return }
+        guard !isFetching, !isPollingGuard else { return }
+        isPollingGuard = true
         Task { [weak self] in
-            guard let self else { return }
+            defer { self?.isPollingGuard = false }
+            guard let client = self?.client else { return }
             do {
-                let pending = try await self.client.fetchGuardPending()
-                self.presentGuardPromptIfNeeded(pending)
+                let pending = try await client.fetchGuardPending()
+                self?.presentGuardPromptIfNeeded(pending)
             } catch {
                 // The resume fetch re-surfaces transport problems; while paused
                 // only the consent path needs to stay alive.
@@ -410,7 +424,7 @@ public final class AppState: ObservableObject {
 			}
             self.reconcilePendingRetriage(flags: flags)
             self.connected = true
-            self.lastError = staleDataWarning
+            self.lastError = staleDataWarning ?? actionError
             self.transportFailureStreak = 0
             if wasDisconnected { self.scheduleTimer(self.connectedPollInterval) }
             self.eventsRefreshTick += 1
@@ -429,7 +443,7 @@ public final class AppState: ObservableObject {
             // fail-open on the security-critical path.
             do {
                 let pending = try await refreshSection(.guardDecisions) { try await client.fetchGuardPending() }
-				self.lastError = staleDataWarning
+				self.lastError = staleDataWarning ?? actionError
 				self.onChange?()
                 // Presented last; the alert itself runs in its own task.
                 // Service pending consent even if pause flipped mid-flight.
@@ -621,14 +635,14 @@ public final class AppState: ObservableObject {
 
     private func processResourceTransitions(_ resources: ResourceSnapshotModel?) {
         guard let sessions = resources?.sessions else { return }
-        let current = Dictionary(uniqueKeysWithValues: sessions.map { session in
+        let current = Dictionary(sessions.map { session in
             let control = session.control
             return (session.key, ResourceNoticeSignature(state: control?.state ?? "healthy",
                                                          pendingID: control?.pendingID,
                                                          nextAction: control?.nextAction,
                                                          lastAction: control?.lastAction,
                                                          lastError: control?.lastError))
-        })
+        }, uniquingKeysWith: { _, latest in latest })
         guard let previous = resourceNoticeBaseline else {
             resourceNoticeBaseline = current
 			for session in sessions {
@@ -727,11 +741,15 @@ public final class AppState: ObservableObject {
     /// Surfaces a local (non-daemon) failure in the same banner as daemon
     /// errors — e.g. the guard-modes.json write failing.
     public func reportLocalError(_ message: String) {
-        lastError = message
+        actionError = message
+        lastError = staleDataWarning ?? actionError
         onChange?()
     }
 
-    public func refresh() { fetch() }
+    public func refresh() {
+        actionError = nil
+        fetch()
+    }
 
     public func togglePause() {
         let wasPaused = isPaused
@@ -752,10 +770,18 @@ public final class AppState: ObservableObject {
             do {
                 let ok = try await client.killProcess(pid: pid)
                 if !ok {
-                    self.lastError = "kill of pid \(pid) was refused by the daemon"
+                    let msg = "kill of pid \(pid) was refused by the daemon"
+                    self.actionError = msg
+                    self.lastError = self.staleDataWarning ?? msg
+                    self.onChange?()
+                } else {
+                    self.actionError = nil
                 }
             } catch {
-                self.lastError = "kill failed: \(error.localizedDescription)"
+                let msg = "kill failed: \(error.localizedDescription)"
+                self.actionError = msg
+                self.lastError = self.staleDataWarning ?? msg
+                self.onChange?()
             }
             self.fetch()
         }
@@ -765,10 +791,13 @@ public final class AppState: ObservableObject {
         Task {
             do {
                 try await client.setFirewallMode(rule: rule, mode: "block")
+                self.actionError = nil
             } catch {
                 // A refused promote must be visible: the user believes the
                 // rule now blocks, and it silently still only monitors.
-                self.lastError = "could not block \(rule): \(error.localizedDescription)"
+                let msg = "could not block \(rule): \(error.localizedDescription)"
+                self.actionError = msg
+                self.lastError = self.staleDataWarning ?? msg
                 self.onChange?()
             }
             self.fetch()
@@ -780,8 +809,12 @@ public final class AppState: ObservableObject {
         Task {
             do {
                 try await client.setFirewallMode(rule: rule, mode: mode)
+                self.actionError = nil
             } catch {
-                self.lastError = "could not set \(rule) to \(mode): \(error.localizedDescription)"
+                let msg = "could not set \(rule) to \(mode): \(error.localizedDescription)"
+                self.actionError = msg
+                self.lastError = self.staleDataWarning ?? msg
+                self.onChange?()
             }
             self.fetch()
         }
@@ -799,7 +832,13 @@ public final class AppState: ObservableObject {
             }
         }
         if !failed.isEmpty {
-            lastError = "could not set \(failed.joined(separator: ", ")) to \(mode)"
+            let msg = "could not set \(failed.joined(separator: ", ")) to \(mode)"
+            actionError = msg
+            lastError = staleDataWarning ?? msg
+            onChange?()
+        } else {
+            actionError = nil
+            lastError = staleDataWarning
             onChange?()
         }
         fetch()
@@ -809,11 +848,14 @@ public final class AppState: ObservableObject {
         Task {
             do {
                 try await client.deleteGuardRule(agent: agent, ruleID: ruleID)
+                self.actionError = nil
             } catch {
                 // Revoking re-enables prompting for that path — a silently
                 // dropped revoke means the user thinks they'll be re-asked
                 // and they won't be.
-                self.lastError = "could not revoke \(ruleID): \(error.localizedDescription)"
+                let msg = "could not revoke \(ruleID): \(error.localizedDescription)"
+                self.actionError = msg
+                self.lastError = self.staleDataWarning ?? msg
                 self.onChange?()
             }
             self.fetch()
@@ -979,10 +1021,13 @@ public final class AppState: ObservableObject {
         guard let token = try? String(contentsOfFile: NSHomeDirectory() + "/.config/secure-agent/console-token",
                                    encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
               !token.isEmpty else {
-            lastError = "The console credential could not be read. Restart Secure Agent and try Open console again."
+            let msg = "The console credential could not be read. Restart Secure Agent and try Open console again."
+            actionError = msg
+            lastError = staleDataWarning ?? msg
             onChange?()
             return
         }
+        actionError = nil
         if let url = ConsoleOpener.dashboardURL(port: port, token: token, tab: tab, file: file, destination: destination) {
             // Focus an already-open console tab instead of spawning a
             // duplicate dead-end tab on every click.
@@ -998,6 +1043,7 @@ public final class AppState: ObservableObject {
         guard !isReconnectingConsole else { return }
         isReconnectingConsole = true
         defer { isReconnectingConsole = false }
+        actionError = nil
         lastError = nil
         for attempt in 0..<15 {
             if Task.isCancelled { return }
@@ -1006,6 +1052,7 @@ public final class AppState: ObservableObject {
                 status = current
                 connected = true
                 if let reason = dashboardUnavailableReason {
+                    actionError = reason
                     lastError = reason
                     onChange?()
                 } else {
@@ -1016,7 +1063,9 @@ public final class AppState: ObservableObject {
                 if let failure = error as? DaemonClientError, case .transport = failure {
                     // The daemon may still be starting; retry only transport failures.
                 } else {
-                    lastError = "Console access could not be confirmed: \(error.localizedDescription)"
+                    let msg = "Console access could not be confirmed: \(error.localizedDescription)"
+                    actionError = msg
+                    lastError = msg
                     onChange?()
                     return
                 }
@@ -1024,7 +1073,9 @@ public final class AppState: ObservableObject {
             if attempt < 14 { try? await Task.sleep(nanoseconds: 500_000_000) }
         }
         connected = false
-        lastError = "The daemon is not responding. Open Secure Agent settings to restart it, then try Reconnect again."
+        let msg = "The daemon is not responding. Open Secure Agent settings to restart it, then try Reconnect again."
+        actionError = msg
+        lastError = msg
         onChange?()
     }
 
@@ -1037,6 +1088,7 @@ public final class AppState: ObservableObject {
     public func enableConsoleAndOpen(tab: String? = nil) {
         guard !isEnablingConsole else { return }
         isEnablingConsole = true
+        actionError = nil
         onChange?()
         Task {
             defer { self.isEnablingConsole = false; self.onChange?() }
@@ -1057,11 +1109,16 @@ public final class AppState: ObservableObject {
                     break
                 }
             }
-            await performFetch()
+            if !self.isFetching {
+                self.isFetching = true
+                await self.performFetch()
+            }
             if up {
                 openDashboard(tab: tab)
             } else {
-                self.lastError = "The console did not come up — see ~/Library/Logs/secure-agent/daemon-err.log"
+                let msg = "The console did not come up — see ~/Library/Logs/secure-agent/daemon-err.log"
+                self.actionError = msg
+                self.lastError = self.staleDataWarning ?? msg
                 self.onChange?()
             }
         }
@@ -1569,8 +1626,11 @@ public final class AppState: ObservableObject {
         Task {
             do {
                 try await client.promoteFirewallType("vendor-key", mode: "block")
+                self.actionError = nil
             } catch {
-                self.lastError = "could not block vendor-key rules: \(error.localizedDescription)"
+                let msg = "could not block vendor-key rules: \(error.localizedDescription)"
+                self.actionError = msg
+                self.lastError = self.staleDataWarning ?? msg
                 self.onChange?()
             }
             self.fetch()

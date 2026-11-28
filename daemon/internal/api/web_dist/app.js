@@ -235,9 +235,37 @@ document.addEventListener('DOMContentLoaded', () => {
     (withInput ? confirmInputEl : focusCancel ? confirmCancelEl : confirmOkEl).focus();
 
     return new Promise((resolve) => {
+      const keyHandler = (e) => {
+        if (confirmLayer.hidden) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          cancelHandler();
+          return;
+        }
+        if (e.key === 'Enter' && withInput && document.activeElement === confirmInputEl) {
+          e.preventDefault();
+          okHandler();
+          return;
+        }
+        if (e.key === 'Tab') {
+          const controls = Array.from(confirmLayer.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]'))
+            .filter(el => !el.disabled && !el.hidden && (!el.getClientRects || el.getClientRects().length));
+          if (!controls.length) return;
+          const first = controls[0], last = controls[controls.length - 1];
+          if (e.shiftKey && (!confirmLayer.contains(document.activeElement) || document.activeElement === first)) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && (!confirmLayer.contains(document.activeElement) || document.activeElement === last)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      };
       const finish = (value) => {
         confirmOkEl.removeEventListener('click', okHandler);
         confirmCancelEl.removeEventListener('click', cancelHandler);
+        document.removeEventListener('keydown', keyHandler);
         confirmLayer.hidden = true;
         cancelDialog = null;
         if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -248,6 +276,7 @@ document.addEventListener('DOMContentLoaded', () => {
       cancelDialog = cancelHandler;
       confirmOkEl.addEventListener('click', okHandler, { once: true });
       confirmCancelEl.addEventListener('click', cancelHandler, { once: true });
+      document.addEventListener('keydown', keyHandler);
     });
   }
   window.saConfirm = (message, opts = {}) => saDialog({ message, danger: true, ...opts });
@@ -683,9 +712,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // KPI tween: animate numeric transitions, flash green/rose on change.
   const kpiPrev = {};
+  const kpiRaf = {};
   function setKpi(id, val) {
     const el = document.getElementById(id);
     if (!el) return;
+    if (kpiRaf[id]) {
+      cancelAnimationFrame(kpiRaf[id]);
+      delete kpiRaf[id];
+    }
     const prev = kpiPrev[id];
     kpiPrev[id] = val;
     if (prev === undefined || prev === val || reducedMotion) {
@@ -701,7 +735,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const p = Math.min(1, (now - start) / dur);
       const eased = 1 - Math.pow(1 - p, 3);
       el.textContent = Math.round(from + (to - from) * eased);
-      if (p < 1) requestAnimationFrame(tick);
+      if (p < 1) {
+        kpiRaf[id] = requestAnimationFrame(tick);
+      } else {
+        delete kpiRaf[id];
+      }
     })(start);
   }
 
@@ -831,6 +869,12 @@ document.addEventListener('DOMContentLoaded', () => {
         get renderNow() { return renderNow; },
         get renderReportHealth() { return renderReportHealth; },
         get requestEventHistoryPage() { return requestEventHistoryPage; },
+        setGlobalSearch(value) {
+          const rawValue = String(value || '');
+          globalSearch = rawValue.trim().toLowerCase();
+          const el = document.getElementById('global-search');
+          if (el) el.value = rawValue;
+        },
         get showToast() { return showToast; },
         get switchTab() { return switchTab; },
         get syncFilterControls() { return syncFilterControls; }
@@ -2622,7 +2666,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     if (!saved) {
       await fetchTelemetry();
-      markDirty(['flags', 'attention']);
+      markDirty('flags', 'attention');
       return;
     }
     fetchTelemetry();
@@ -2950,7 +2994,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // A saved filter must not hide the record explicitly requested by the
       // operator. Reset only when it would exclude this session.
       const session = (telemetryData.sessions || []).find(s => s.id === context.session);
-      const groups = groupSessionsByHarness(telemetryData.sessions || [], [], telemetryData.agents || []);
+      const groups = groupSessionsByHarness(telemetryData.sessions || [], [], (telemetryData.status && telemetryData.status.agents) || []);
       if (session && !visibleSessionMembers(applySessionFilters(groups, harnessFilter)).some(s => s.id === session.id)) {
         const group = groups.find(g => visibleSessionMembers([g]).some(s => s.id === session.id));
         if (!sessionMatchesText(session, harnessFilter.text)) harnessFilter.text = '';
@@ -3498,6 +3542,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   async function saveResourcePolicy() {
+    const mine = detailDrawer.seq();
     const draft = readResourcePolicyEditor();
     if (!draft) return;
     const invalid = draft.overrides.find(p => !p.cwd_prefix.startsWith('/'));
@@ -3508,19 +3553,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const body = { ...draft.default, workspace_overrides: draft.overrides };
     if ([body, ...body.workspace_overrides].some(p => p.mode === 'terminate') &&
 		!await saConfirm('Terminate mode will automatically apply the enabled intervention ladder to entire agent sessions. Save this policy?', { title: 'Enable terminate mode', okLabel: 'Save policy' })) return;
+    if (mine !== detailDrawer.seq() || detailDrawer.mode() !== 'policy') return;
     const saveBtn = drawerFoot.querySelector('[data-action="policy-save"]');
     if (saveBtn) saveBtn.disabled = true;
     try {
       const res = await apiFetch('/resources/policy', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!res.ok) throw new Error((await res.text()).trim() || 'save failed');
-      detailDrawer.close();
+      if (mine === detailDrawer.seq() && detailDrawer.mode() === 'policy') detailDrawer.close();
       showToast('Resource policy saved and applied.', 'success');
       fetchTelemetry({ slow: true });
     } catch (err) {
       showToast(`Resource policy save failed: ${err.message || err}`, 'danger');
     } finally {
-      const b = drawerFoot.querySelector('[data-action="policy-save"]');
-      if (b) b.disabled = false;
+      if (mine === detailDrawer.seq() && detailDrawer.mode() === 'policy') {
+        const b = drawerFoot.querySelector('[data-action="policy-save"]');
+        if (b) b.disabled = false;
+      }
     }
   }
 
@@ -3537,6 +3585,8 @@ document.addEventListener('DOMContentLoaded', () => {
   async function killLeftovers(orphans, family) {
     if (orphans.length === 0) return;
     if (!await saConfirm(`Terminate ${orphans.length} leftover ${family} process${orphans.length === 1 ? '' : 'es'}?`, { title: 'Clean up leftovers', okLabel: 'Terminate' })) return;
+    let killed = 0;
+    let failed = 0;
     for (const a of orphans) {
       const body = { pid: a.pid };
       if (a.started_at) body.started_at = a.started_at;
@@ -3546,12 +3596,22 @@ document.addEventListener('DOMContentLoaded', () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body)
         });
-        if (!res.ok) showToast(`Failed to terminate PID ${a.pid}.`, 'danger');
+        if (!res.ok) {
+          failed++;
+          showToast(`Failed to terminate PID ${a.pid}.`, 'danger');
+        } else {
+          killed++;
+        }
       } catch (err) {
+        failed++;
         showToast(`Error terminating PID ${a.pid}: ${err}`, 'danger');
       }
     }
-    showToast(`Leftover ${family} processes terminated.`, 'success');
+    if (killed > 0 && failed === 0) {
+      showToast(`Leftover ${family} processes terminated.`, 'success');
+    } else if (killed > 0) {
+      showToast(`Terminated ${killed} leftover ${family} process${killed === 1 ? '' : 'es'}; ${failed} failed.`, 'warning');
+    }
     fetchTelemetry();
   }
 

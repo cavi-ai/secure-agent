@@ -88,12 +88,14 @@ final class DaemonClientTests: XCTestCase {
 
     func testAcknowledgedCopyPreservesIdentity() {
         let f = FlagModel(id: "x", rule: "keychain-access", severity: 1, ts: "t", pid: 9,
-                          agent: "codex", evidence: [.legacy("e")], sessionId: "s1")
+                          agent: "codex", evidence: [.legacy("e")], sessionId: "s1",
+                          workspace: "/Users/dev/app")
         let a = f.acknowledgedCopy()
         XCTAssertEqual(a.acknowledged, true)
         XCTAssertEqual(a.id, "x")
         XCTAssertEqual(a.rule, "keychain-access")
         XCTAssertEqual(a.sessionId, "s1")
+        XCTAssertEqual(a.workspace, "/Users/dev/app")
         XCTAssertEqual(a.severity, 1)
     }
 

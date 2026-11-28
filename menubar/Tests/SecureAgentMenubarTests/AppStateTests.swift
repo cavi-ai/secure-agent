@@ -980,6 +980,82 @@ final class SessionBoardRowTests: XCTestCase {
         XCTAssertTrue(state.showFleetPanel)
     }
 
+    func testProcessResourceTransitionsHandlesDuplicateSessionKeysWithoutTrapping() async {
+        let stub = StubDaemonClient()
+        let control = ResourceSessionControlModel(
+            state: "grace", pendingID: "p1", lastAction: nil, lastError: nil, nextAction: "pause"
+        )
+        let sessionA = ResourceSessionModel(
+            key: "dup-session", name: "claude", kind: "agent", control: control
+        )
+        let sessionB = ResourceSessionModel(
+            key: "dup-session", name: "claude", kind: "agent", control: control
+        )
+        stub.resources = ResourceSnapshotModel(host: nil, sessions: [sessionA, sessionB])
+        let state = AppState(client: stub)
+        await state.performFetch()
+        XCTAssertTrue(state.connected)
+        XCTAssertEqual(state.resources?.sessions?.count, 2)
+    }
+
+    func testActionErrorPersistsAcrossImmediatePerformFetchUntilCleared() async {
+        let stub = StubDaemonClient()
+        stub.refusedFirewallRules = ["aws-key"]
+        let state = AppState(client: stub)
+        await state.setFirewallMode(rules: ["aws-key"], mode: "block")
+        XCTAssertEqual(state.lastError, "could not set aws-key to block")
+        await state.performFetch()
+        XCTAssertEqual(state.lastError, "could not set aws-key to block")
+        state.refresh()
+        await state.performFetch()
+        XCTAssertNil(state.lastError)
+    }
+
+    func testLightRefreshFlagsReconcilesPendingRetriage() async {
+        let stub = StubDaemonClient()
+        let initialFlag = FlagModel(
+            id: "f-rt", rule: "proxy-secret-leak", severity: 3, ts: "2026-09-20T00:00:00Z",
+            pid: 42, agent: "claude", evidence: [.legacy("e")],
+            advisor: AdvisorVerdictModel(assessment: "suspicious", confidence: 0.7, rationale: "initial", suggestedAction: nil)
+        )
+        stub.flags = [initialFlag]
+        let state = AppState(client: stub)
+        await state.performFetch()
+        await state.retriageFlagWithFeedback(initialFlag)
+        XCTAssertNotNil(state.pendingRetriage["f-rt"])
+
+        // Same signature fields for id/acknowledged/disposition/explain.assessment,
+        // updated legacy advisor rationale/assessment triggers reconciliation in lightRefresh.
+        stub.flags = [
+            FlagModel(
+                id: "f-rt", rule: "proxy-secret-leak", severity: 3, ts: "2026-09-20T00:00:00Z",
+                pid: 42, agent: "claude", evidence: [.legacy("e")],
+                advisor: AdvisorVerdictModel(assessment: "benign", confidence: 0.9, rationale: "rechecked", suggestedAction: nil)
+            )
+        ]
+        await state.lightRefresh([.flags])
+        XCTAssertNil(state.pendingRetriage["f-rt"])
+        XCTAssertEqual(state.advisorNotice, "Advisor verdict updated for proxy-secret-leak")
+    }
+
+    func testEventTimeParseConcurrentCalls() async throws {
+        let inputs = ["2026-09-15T01:02:03.456789Z", "2026-09-15T01:02:03Z"]
+        try await withThrowingTaskGroup(of: [Date?].self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    var parsed: [Date?] = []
+                    for i in 0..<50 {
+                        parsed.append(EventTime.parse(inputs[i % inputs.count]))
+                    }
+                    return parsed
+                }
+            }
+            for try await dates in group {
+                XCTAssertTrue(dates.allSatisfy { $0 != nil })
+            }
+        }
+    }
+
 }
 
 // MARK: - SSE chunked-body decoding (the reconnect-loop fix)
@@ -1011,10 +1087,11 @@ final class SSEDechunkerTests: XCTestCase {
         XCTAssertEqual(out.map { String(decoding: $0, as: UTF8.self) }.joined(), ": raw\n\n")
     }
 
-    func testMalformedSizeResetsInsteadOfGarbage() {
+    func testMalformedSizeSetsFramingErrorAndResets() {
         var d = ChunkedBodyDechunker()
         d.isChunked = true
-        _ = d.append(Data("zzz\r\n".utf8)) // bad hex → reset
+        _ = d.append(Data("zzz\r\n".utf8)) // bad hex → framingError + reset
+        XCTAssertTrue(d.framingError)
         let out = d.append(Data("5\r\nhello\r\n0\r\n\r\n".utf8))
         XCTAssertEqual(out.map { String(decoding: $0, as: UTF8.self) }.joined(), "hello")
     }

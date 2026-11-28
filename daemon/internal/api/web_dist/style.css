@@ -1159,7 +1159,8 @@ body:has(#tab-system:not([hidden]) .system-subview:not([hidden]) .wt-selection) 
 }
 @keyframes toastIn { from { opacity: 0; transform: translateX(12px); } }
 .toast.success { border-left-color: var(--ok); }
-.toast.danger { border-left-color: var(--bad); }
+.toast.danger, .toast.error { border-left-color: var(--bad); }
+.toast.warn, .toast.warning { border-left-color: var(--warn); }
 .toast.info { border-left-color: var(--brand); }
 
 /* ---------- offline banner ---------- */

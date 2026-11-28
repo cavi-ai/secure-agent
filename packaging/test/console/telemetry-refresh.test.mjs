@@ -794,20 +794,25 @@ test('clearing a filter restores live results and rejects a late filtered result
 });
 
 
-test('changing a filter after applying a saved view updates the active query', () => {
+test('changing a filter after applying a saved view updates the active query and search', () => {
   const f = fixture(async () => response([]));
   let change;
   const select = { value: 'all', addEventListener: (_event, fn) => { change = fn; } };
+  const searchBox = { value: '' };
   const queries = [];
+  let appliedSearch = '';
   Object.assign(f.ctx, { window: {}, URLSearchParams, sinceParam: () => '',
-    document: { getElementById: id => id === 'flags-agent' ? select : null },
-    loadViews: () => [{ name: 'saved', flags: { agent: 'claude' } }],
+    document: { getElementById: id => id === 'flags-agent' ? select : id === 'global-search' ? searchBox : null },
+    loadViews: () => [{ name: 'saved', flags: { agent: 'claude' }, search: 'AWS-Key' }],
+    setGlobalSearch(v) { appliedSearch = String(v || '').trim().toLowerCase(); searchBox.value = v || ''; },
     syncFilterControls() { select.value = f.ctx.filters.flags.agent; }, suppressFresh() {},
     fetchTelemetry: () => queries.push(f.ctx.flagsQuery()) });
   const history = install(f.ctx, 'history-controller.js', 'createHistoryController', ['flagsQuery', 'eventsQuery']);
   f.ctx.window.applyView = history.applyView;
   history.bindFilters();
   f.ctx.window.applyView('saved');
+  assert.equal(searchBox.value, 'AWS-Key');
+  assert.equal(appliedSearch, 'aws-key');
   select.value = 'codex';
   change();
   assert.match(queries.at(-1), /agent=codex/);

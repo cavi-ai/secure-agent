@@ -945,3 +945,20 @@ test('loadLedger failure toasts only while the history drawer is open and keeps 
     assert.equal(log.painted, 1);
   }
 });
+
+test('removeClutter tolerates clutterState.report clearing while /cleanup/remove is in flight', async () => {
+  let finishRemove;
+  const { controller, log } = build({
+    respond: url => url === '/cleanup/remove'
+      ? new Promise(resolve => { finishRemove = resolve; })
+      : reply({ items: [{ path: '/tmp/build-cache', can_remove: true, size_bytes: 64 }] })
+  });
+  await controller.loadClutter(false);
+  const pending = controller.removeClutter('/tmp/build-cache');
+  await settle();
+  controller.clutterState.report = null;
+  finishRemove(reply({ result: { bytes: 64, bytes_partial: false } }));
+  await pending;
+  assert.equal(controller.clutterState.removing.size, 0);
+  assert.ok(log.toasts.some(t => t.type === 'success'));
+});

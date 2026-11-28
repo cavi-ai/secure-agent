@@ -702,7 +702,10 @@ public final class SetupManager: ObservableObject {
         hookSelfTestRunning = true
         hookSelfTestHarness = harness
         hookProbeResults.removeAll { harness == nil || $0.harness == harness }
-        defer { hookSelfTestRunning = false }
+        defer {
+            hookSelfTestRunning = false
+            hookSelfTestHarness = nil
+        }
         hookSelfTestFailure = await selfTestHooks(harness: harness)
         await refreshState()
     }
@@ -1313,7 +1316,12 @@ public final class SetupManager: ObservableObject {
         lastError = nil
         do {
             try fm.createDirectory(atPath: guardModesDir, withIntermediateDirectories: true)
-            var modes = currentGuardModes().modes
+            let current = currentGuardModes()
+            guard !current.corrupt else {
+                throw NSError(domain: "SetupManager", code: 3,
+                              userInfo: [NSLocalizedDescriptionKey: "guard-modes.json is unreadable; repair it before editing"])
+            }
+            var modes = current.modes
             for c in Self.guardClassics { modes[c.ruleID] = c.mode }
             // Atomic: a torn guard-modes.json (app killed mid-write) would make
             // the hook's config load fail — and the hook fails CLOSED on
@@ -1428,6 +1436,7 @@ public final class SetupManager: ObservableObject {
               doctorChecks.first(where: { $0.id == check.id })?.state != .pass {
             doctorActivity = .waiting(checkID: check.id, fix: fix)
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
             await runDoctor(focus: check.id, resetWhenDone: false)
         }
     }

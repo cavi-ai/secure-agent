@@ -544,6 +544,17 @@ struct SettingsView: View {
 
     private var exceptionsPane: some View {
         Form {
+            if let err = exceptionsError {
+                Section {
+                    Label(err, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color.bad)
+                        .font(.callout)
+                    Button("Retry") {
+                        loadMutes()
+                        loadPathAllows()
+                    }
+                }
+            }
             Section {
                 SettingsStatusCard(
                     symbol: "eye.slash",
@@ -557,7 +568,8 @@ struct SettingsView: View {
             }
             ForEach(Self.muteGroups(mutes), id: \.rule) { group in
                 Section {
-                    ForEach(Array(group.rows.enumerated()), id: \.offset) { _, m in
+                    ForEach(group.rows.map { (id: "\($0.rule)\0\($0.host)\0\($0.agent ?? "")", mute: $0) }, id: \.id) { row in
+                        let m = row.mute
                         HStack(spacing: 10) {
                             SettingsRowIcon(symbol: m.host == "*" ? "globe" : "network")
                             VStack(alignment: .leading, spacing: 2) {
@@ -570,8 +582,13 @@ struct SettingsView: View {
                             Spacer()
                             Button("Unmute") {
                                 Task {
-                                    try? await state.uiClient.muteRemove(rule: m.rule, host: m.host, agent: m.agent)
-                                    loadMutes()
+                                    do {
+                                        try await state.uiClient.muteRemove(rule: m.rule, host: m.host, agent: m.agent)
+                                        await MainActor.run { exceptionsError = nil }
+                                        loadMutes()
+                                    } catch {
+                                        await MainActor.run { exceptionsError = error.localizedDescription }
+                                    }
                                 }
                             }
                             .controlSize(.small)
@@ -912,6 +929,7 @@ struct SettingsView: View {
 
     @State private var pathAllows: [GuardPathAllowModel] = []
     @State private var mutes: [Mute] = []
+    @State private var exceptionsError: String?
 
     /// Mutes grouped by rule, in rule order, each group titled once.
     static func muteGroups(_ mutes: [Mute]) -> [(rule: String, title: String, rows: [Mute])] {
@@ -928,15 +946,29 @@ struct SettingsView: View {
 
     private func loadMutes() {
         Task {
-            let rows = (try? await state.uiClient.fetchMutes()) ?? []
-            await MainActor.run { mutes = rows.sorted { ($0.rule, $0.host, $0.agent ?? "") < ($1.rule, $1.host, $1.agent ?? "") } }
+            do {
+                let rows = try await state.uiClient.fetchMutes()
+                await MainActor.run {
+                    exceptionsError = nil
+                    mutes = rows.sorted { ($0.rule, $0.host, $0.agent ?? "") < ($1.rule, $1.host, $1.agent ?? "") }
+                }
+            } catch {
+                await MainActor.run { exceptionsError = error.localizedDescription }
+            }
         }
     }
 
     private func loadPathAllows() {
         Task {
-            let rows = (try? await state.uiClient.fetchGuardPathAllows()) ?? []
-            await MainActor.run { pathAllows = rows }
+            do {
+                let rows = try await state.uiClient.fetchGuardPathAllows()
+                await MainActor.run {
+                    exceptionsError = nil
+                    pathAllows = rows
+                }
+            } catch {
+                await MainActor.run { exceptionsError = error.localizedDescription }
+            }
         }
     }
 
@@ -944,8 +976,9 @@ struct SettingsView: View {
         Task {
             do {
                 try await state.uiClient.deleteGuardPathAllow(agent: agent, ruleID: ruleID, path: path)
+                await MainActor.run { exceptionsError = nil }
             } catch {
-                setup.report(error)
+                await MainActor.run { exceptionsError = error.localizedDescription }
             }
             loadPathAllows()
             state.refresh()
@@ -1142,8 +1175,10 @@ struct SettingsView: View {
         if c.mode == .managed {
             selectedManagedModel = c.model
         } else {
-            selectedServerID = c.endpoint ?? selectedServerID
-            if let endpoint = c.endpoint { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
+            if let endpoint = c.endpoint {
+                selectedServerID = AdvisorPreferences.normalizedLoopback(endpoint) ?? endpoint
+                serverAddressDraft = AdvisorPreferences.displayAddress(endpoint)
+            }
             selectedModel = c.model
         }
         setup.applyRecommendation(r)
