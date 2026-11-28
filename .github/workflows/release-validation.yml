@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      sha: ${{ steps.source.outputs.sha }}
+      revision: ${{ steps.source.outputs.revision }}
       tag: ${{ steps.source.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,7 +60,7 @@ jobs:
             draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
             [[ "$draft" == true ]] || { echo 'The release must be a draft' >&2; exit 1; }
           fi
-          printf 'sha=%s\ntag=%s\n' "$sha" "$tag" >> "$GITHUB_OUTPUT"
+          printf 'revision=%s\ntag=%s\n' "$sha" "$tag" >> "$GITHUB_OUTPUT"
       - name: release provenance tests
         run: python3 packaging/test/test_release_provenance.py
       - name: Check signing secrets before building
@@ -90,7 +90,7 @@ jobs:
           path: release-tools
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ needs.prepare.outputs.revision }}
           fetch-depth: 0
           persist-credentials: false
           path: source
@@ -113,7 +113,7 @@ jobs:
       - name: Check built app source and version
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
-          EXPECTED_SHA: ${{ needs.prepare.outputs.sha }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.revision }}
         run: python3 release-tools/packaging/lib/release_bundle.py "source/dist/Secure Agent.app/Contents/Info.plist" "$TAG" "$EXPECTED_SHA"
       - name: Upload validated distribution artifacts to the draft
         env:
@@ -129,7 +129,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ needs.prepare.outputs.revision }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -147,7 +147,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ needs.prepare.outputs.revision }}
           persist-credentials: false
       - name: swift test
         run: bash packaging/swift_macos.sh test --package-path menubar
@@ -162,7 +162,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ needs.prepare.outputs.revision }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -203,7 +203,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
           REQUIRE_SIGNED_DMG: ${{ inputs.tag != '' }}
-          EXPECTED_SHA: ${{ needs.prepare.outputs.sha }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.revision }}
         run: |
           set -euo pipefail
           dir="$(mktemp -d)"
@@ -248,7 +248,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ needs.prepare.outputs.tag }}
-          EXPECTED_SHA: ${{ needs.prepare.outputs.sha }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.revision }}
         run: |
           set -euo pipefail
           bash packaging/lib/release_source.sh > /dev/null

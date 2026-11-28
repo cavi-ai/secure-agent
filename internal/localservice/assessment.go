@@ -111,6 +111,9 @@ func Assess(ctx context.Context, endpoints []string) (Report, error) {
 // characters or backslashes.
 var endpointPathRE = regexp.MustCompile(`^(/[^/\x00-\x1f\x7f\\]+)*$`)
 
+// loopbackHostRE matches localhost or a literal IPv4/IPv6 address text.
+var loopbackHostRE = regexp.MustCompile(`^(localhost|[0-9a-fA-F:.]+)$`)
+
 // endpointURL validates a loopback base URL and returns it rebuilt from the
 // checked scheme, host, numeric port and path. It preserves the spelling of
 // IP literals because the server may compare the HTTP Host text.
@@ -128,6 +131,9 @@ func endpointURL(endpoint string) (*url.URL, error) {
 	if strings.ToLower(host) == "localhost" {
 		host = "localhost"
 	} else if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return nil, errors.New("endpoint must use localhost or a literal loopback address")
+	}
+	if !loopbackHostRE.MatchString(host) {
 		return nil, errors.New("endpoint must use localhost or a literal loopback address")
 	}
 	hostPort := host
