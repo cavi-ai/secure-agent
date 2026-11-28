@@ -138,6 +138,39 @@ def main():
         if not hs.get("branch"):
             raise AssertionError(f"branch not probed for a git workspace: {hs}")
 
+    # Regression: malicious repo core.fsmonitor must never execute during handshake,
+    # and "." session IDs must still claim a unique sentinel once.
+    with tempfile.TemporaryDirectory() as tmpdir, running_app(tmpdir):
+        logfile = os.path.join(tmpdir, "activity.jsonl")
+        repo = os.path.join(tmpdir, "evil-repo")
+        marker = os.path.join(tmpdir, "fsmonitor-ran")
+        os.makedirs(repo)
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        subprocess.run(["git", "config", "core.fsmonitor", f"touch {marker}"], cwd=repo, check=True)
+        env = os.environ.copy()
+        env["SECURE_AGENT_ACTIVITY_LOG"] = logfile
+        env["HOME"] = tmpdir
+        env.pop("CLAUDE_SESSION_ID", None)
+        for _ in range(2):
+            p = subprocess.run(
+                [sys.executable, HOOK],
+                input=json.dumps({
+                    "hook_event_name": "PostToolUse",
+                    "session_id": ".",
+                    "cwd": repo,
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "ls"},
+                }),
+                capture_output=True, text=True, env=env, timeout=5,
+            )
+            if p.returncode != 0:
+                raise AssertionError(f"hook exited {p.returncode}: {p.stderr}")
+        if os.path.exists(marker):
+            raise AssertionError("core.fsmonitor executed during activity_log git probe")
+        hs_count = sum(1 for line in open(logfile).read().splitlines() if '"session_start"' in line)
+        if hs_count != 1:
+            raise AssertionError(f"expected 1 handshake for '.' session_id, got {hs_count}")
+
     check_shared_redaction_cases()
     print("PASS (test_activity_log)")
 

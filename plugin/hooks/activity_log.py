@@ -174,9 +174,10 @@ def _git_field(workspace: str, *args: str) -> str:
     """Best-effort git probe with a hard timeout; never fails the hook."""
     import subprocess
     try:
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
         out = subprocess.run(
-            ["git", "-C", workspace, *args],
-            capture_output=True, text=True, timeout=2,
+            ["git", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=user", "-C", workspace, *args],
+            capture_output=True, text=True, timeout=2, env=env,
         )
         if out.returncode == 0:
             return out.stdout.strip()[:256]
@@ -192,8 +193,21 @@ def maybe_handshake(payload: dict, sid: str, log_path: str) -> None:
     """
     home = os.path.expanduser("~")
     seen_dir = os.path.join(home, ".local", "state", "secure-agent", "sessions_seen")
-    sentinel = os.path.join(seen_dir, re.sub(r"[^A-Za-z0-9._-]", "_", sid))
+    safe_sid = re.sub(r"[^A-Za-z0-9._-]", "_", sid)
+    if safe_sid in ("", ".", ".."):
+        import hashlib
+        safe_sid = "_" + hashlib.sha256(sid.encode("utf-8", "replace")).hexdigest()[:16]
+    sentinel = os.path.join(seen_dir, safe_sid)
     if os.path.exists(sentinel):
+        return
+    try:
+        os.makedirs(seen_dir, exist_ok=True)
+        fd = os.open(sentinel, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
+    except FileExistsError:
+        return
+    except Exception as e:
+        sys.stderr.write(f"activity_log handshake error: {e}\n")
         return
     workspace = payload.get("cwd") or os.getcwd()
     harness = detect_harness(payload)
@@ -210,12 +224,13 @@ def maybe_handshake(payload: dict, sid: str, log_path: str) -> None:
         "pid": os.getppid() or 0,
     }
     try:
-        os.makedirs(seen_dir, exist_ok=True)
         with open(log_path, "a") as f:
             f.write(json.dumps(rec) + "\n")
-        with open(sentinel, "w") as f:
-            f.write("")
     except Exception as e:
+        try:
+            os.unlink(sentinel)
+        except OSError:
+            pass
         sys.stderr.write(f"activity_log handshake error: {e}\n")
 
 

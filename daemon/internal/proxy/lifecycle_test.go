@@ -140,3 +140,38 @@ func TestTunnelClosesOnShutdown(t *testing.T) {
 		t.Fatal("CONNECT remained open")
 	}
 }
+
+func TestIdleConnCloseDoesNotDoubleCloseUnderlyingConn(t *testing.T) {
+	ps := NewProxyServer(0, bus.New(1), nil, nil)
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	if !ps.ownConnection(context.Background(), c1) {
+		t.Fatal("ownConnection rejected active server")
+	}
+	ic := &idleConn{Conn: c1, onClose: func() { ps.untrackConnection(c1) }}
+	if err := ic.Close(); err != nil {
+		t.Fatalf("first idleConn.Close() = %v, want nil", err)
+	}
+	if err := ic.Close(); err != nil {
+		t.Fatalf("second idleConn.Close() = %v, want nil", err)
+	}
+	ps.connMu.Lock()
+	_, stillTracked := ps.connections[c1]
+	ps.connMu.Unlock()
+	if stillTracked {
+		t.Fatal("connection stayed tracked after Close")
+	}
+}
+
+func TestOwnConnectionRejectsAfterCloseConnections(t *testing.T) {
+	ps := NewProxyServer(0, bus.New(1), nil, nil)
+	ps.closeConnections()
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	if ps.ownConnection(context.Background(), c1) {
+		t.Fatal("ownConnection accepted conn while closing")
+	}
+	if _, err := c1.Write([]byte("x")); err == nil {
+		t.Fatal("rejected conn was not closed")
+	}
+}

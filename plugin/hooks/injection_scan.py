@@ -52,17 +52,29 @@ _HOMOGLYPHS = str.maketrans({
 })
 
 
+_INVISIBLE_CHARS_RE = re.compile(r"[\u034f\u180e\u200b-\u200f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
 def _normalize(s: str) -> str:
     # Fast path for pure ASCII: NFKC, Cf-stripping, and Cyrillic/Greek homoglyph
     # translation are all strict no-ops on ASCII strings.
     if s.isascii():
         return s
     # NFKC folds full-width/compatibility chars to ASCII; then drop
-    # zero-width/format chars (category Cf) that visually split keywords;
-    # then fold homoglyphs so `disregаrd` matches `disregard`.
+    # zero-width/format chars (category Cf + invisible joiners/variation selectors)
+    # that visually split keywords; then fold homoglyphs so `disregаrd` matches `disregard`.
     s = unicodedata.normalize("NFKC", s)
     s = "".join(c for c in s if unicodedata.category(c) != "Cf")
+    s = _INVISIBLE_CHARS_RE.sub("", s)
     return s.translate(_HOMOGLYPHS)
+
+
+def extract_tool_result(data: dict):
+    """Return the first non-None tool result field, or data itself when none is set."""
+    for key in ("tool_response", "tool_output", "tool_result", "content"):
+        if data.get(key) is not None:
+            return data[key]
+    return data
 
 
 def scan_text(obj: any, _depth: int = 0) -> list[str]:
@@ -119,8 +131,7 @@ def main():
             log_payload(payload)
         except Exception:
             pass
-        result = (payload.get("tool_response") or payload.get("tool_output")
-                  or payload.get("tool_result") or payload.get("content") or payload)
+        result = extract_tool_result(payload)
         hits = scan_text(result)
     except Exception:
         # A scanner crash must never break the harness's tool loop — emit the

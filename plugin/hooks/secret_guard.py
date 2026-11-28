@@ -32,6 +32,8 @@ This layer raises the bar; it is not a complete seal.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import fnmatch
 import hashlib
 import http.client
@@ -55,7 +57,7 @@ _HOOK_DIR = os.path.dirname(os.path.realpath(__file__))
 if _HOOK_DIR not in sys.path:
     sys.path.insert(0, _HOOK_DIR)
 from activity_log import app_running, log_payload, redact_str
-from injection_scan import first_match, scan_text
+from injection_scan import extract_tool_result, first_match, scan_text
 
 HOME = os.path.expanduser("~")
 AUDIT_LOG = os.path.join(HOME, ".agents", "logs", "secret-guard.jsonl")
@@ -178,9 +180,7 @@ WRITE_VERB_RE = re.compile(
     """
 )
 
-SEGMENT_SPLIT = re.compile(r"\|\||&&|[|;\n]|&(?!&)")
-SUBSHELL_RE = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
-REDIRECT_RE = re.compile(r"(?:\d?>>?|\d?<)\s*([^\s;|&()]+)")
+REDIRECT_RE = re.compile(r"(?:\d?>(?:>|\|)?|\d?<)\s*([^\s;|&()]+)")
 
 
 def split_segments(command: str) -> list:
@@ -210,6 +210,10 @@ def split_segments(command: str) -> list:
             end = command.find("\n", i)
             i = end if end != -1 else len(command)
             continue
+        if c == "|" and buf and buf[-1] == ">":
+            buf.append(c)
+            i += 1
+            continue
         if c in "|;\n&":
             pair = command[i:i + 2]
             operator = pair if pair in ("&&", "||", "|&") else c
@@ -221,6 +225,78 @@ def split_segments(command: str) -> list:
         i += 1
     parts.append(("".join(buf), ""))
     return parts
+
+
+def _extract_subshells(command: str) -> list[str]:
+    """Extract unquoted/double-quoted $(...), <(...), >(...), and `...` bodies."""
+    out: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(command)
+    while i < n:
+        c = command[i]
+        if c == "\\" and quote != "'" and i + 1 < n:
+            i += 2
+            continue
+        if quote == "'":
+            if c == "'":
+                quote = None
+            i += 1
+            continue
+        if c == '"' and quote in (None, '"'):
+            quote = None if quote == '"' else '"'
+            i += 1
+            continue
+        if c == "'" and quote is None:
+            quote = "'"
+            i += 1
+            continue
+        if c == "`":
+            end = i + 1
+            while end < n:
+                if command[end] == "\\" and end + 1 < n:
+                    end += 2
+                    continue
+                if command[end] == "`":
+                    break
+                end += 1
+            if end < n:
+                body = command[i + 1:end]
+                if body:
+                    out.append(body)
+                i = end + 1
+                continue
+        if c in ("$", "<", ">") and i + 1 < n and command[i + 1] == "(":
+            start = i + 2
+            depth = 1
+            j = start
+            inner_quote: str | None = None
+            while j < n and depth > 0:
+                ch = command[j]
+                if ch == "\\" and inner_quote != "'" and j + 1 < n:
+                    j += 2
+                    continue
+                if inner_quote:
+                    if ch == inner_quote:
+                        inner_quote = None
+                elif ch in ("'", '"'):
+                    inner_quote = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if depth == 0:
+                body = command[start:j]
+                if body:
+                    out.append(body)
+                    out.extend(_extract_subshells(body))
+                i = j + 1
+                continue
+        i += 1
+    return out
 
 
 def now() -> str:
@@ -277,7 +353,7 @@ def audit(verdict: str, rule: str, command: str, event: str, broker: bool = Fals
         "rule": rule,
         "event": event,
         "command": safe_command[:2000],
-        "runtime": os.environ.get("CLAUDE_CODE_ENTRYPOINT") or os.environ.get("CURSOR_TRACE_ID") or "unknown",
+        "runtime": os.environ.get("SECURE_AGENT_HARNESS") or os.environ.get("CLAUDE_CODE_ENTRYPOINT") or os.environ.get("CURSOR_TRACE_ID") or "unknown",
     }
     if untrusted:
         rec["untrusted"] = untrusted
@@ -345,9 +421,28 @@ def norm(token: str) -> str:
     # Expand any other env var the hook inherited, so a reference like
     # `$XDG_CONFIG_HOME/gcloud/...` classifies as the path it names.
     t = os.path.expandvars(t)
-    if t.startswith("~"):
+    if t == "~" or t.startswith(("~/", "~" + os.sep)):
         t = HOME + t[1:]
+    elif t.startswith("~"):
+        t = os.path.expanduser(t)
     return os.path.normpath(t) if t else t
+
+
+def _abs_norm(token: str) -> str:
+    p = norm(token)
+    if not p:
+        return ""
+    if not os.path.isabs(p):
+        p = os.path.normpath(os.path.join(_cwd_for_request(), p))
+    return p
+
+
+def _path_under(path: str, prefix: str) -> bool:
+    if not prefix:
+        return False
+    if prefix == os.sep:
+        return path.startswith(os.sep)
+    return path == prefix or path.startswith(prefix + os.sep)
 
 
 def is_shell_rc(token: str) -> bool:
@@ -372,12 +467,7 @@ GUARD_CONTROL_DIR = os.path.join(HOME, ".config", "secure-agent")
 
 
 def _abs_lower(token: str) -> str:
-    p = norm(token)
-    if not p:
-        return ""
-    if not os.path.isabs(p):
-        p = os.path.normpath(os.path.join(_cwd_for_request(), p))
-    return p.lower()
+    return _abs_norm(token).lower()
 
 
 def is_guard_control_path(token: str) -> bool:
@@ -452,7 +542,9 @@ SECRET_FILE_EXTS = (".pem", ".p12", ".pfx")
 
 
 def is_secret_file(token: str) -> bool:
-    p = norm(token)
+    p = _abs_norm(token)
+    if not p:
+        return False
     if PRIVATE_KEY_RE.search(p):
         return True
     if os.path.basename(p).lower().endswith(SECRET_FILE_EXTS):
@@ -474,13 +566,14 @@ PROTECTED_DIR_BASES = (
 
 
 def is_protected_dir(token: str) -> bool:
-    p = norm(token)
-    pl = p.lower()
+    pl = _abs_lower(token)
+    if not pl:
+        return False
     for b in PROTECTED_DIR_BASES:
         nb = norm(b).lower()
-        if pl == nb or pl.startswith(nb + os.sep):
+        if _path_under(pl, nb):
             return True
-    return is_keychain_path(p) or is_guard_control_path(p)
+    return is_keychain_path(token) or is_guard_control_path(token)
 
 
 def command_references_protected(command: str) -> bool:
@@ -517,11 +610,12 @@ DIR_SCAN_RULES = tuple((a, b) for a, b in _GUARD_DOC["dir_scan"])
 def match_dir_scan(path: str):
     """Rule id when a Grep/Glob search root is (or sits inside) a protected
     directory subtree, else None."""
-    p = norm(path)
-    pl = p.lower()
+    pl = _abs_lower(path)
+    if not pl:
+        return None
     for base, rid in _effective_guard_doc()["dir_scan"]:
         nb = norm(base).lower()
-        if pl == nb or pl.startswith(nb + os.sep):
+        if _path_under(pl, nb):
             return rid
     return None
 
@@ -676,14 +770,17 @@ def _resolve_mode(rid: str, shipped: str, cwd_modes: dict, overrides: dict) -> s
 
 def _cwd_mode_map() -> dict:
     """First per-cwd overlay whose prefix contains the request cwd ({} if none)."""
-    cwd = _cwd_for_request()
+    cwd = _cwd_for_request().lower()
     for entry in _cwd_overrides():
-        prefix = norm(str(entry.get("cwd_prefix", "")))
-        if prefix and (cwd == prefix or cwd.startswith(prefix + os.sep)):
-            rules_map = entry.get("rules") or {}
-            if isinstance(rules_map, dict):
-                return {str(k): str(v) for k, v in rules_map.items()}
-            break
+        if not isinstance(entry, dict) or not isinstance(entry.get("rules"), dict):
+            try:
+                audit("deny", "guard-config-corrupt", "guard-cwd-overrides.json", "config")
+            except Exception:
+                pass
+            return {"*": "deny"}
+        prefix = norm(str(entry.get("cwd_prefix", ""))).lower()
+        if _path_under(cwd, prefix):
+            return {str(k): str(v) for k, v in entry["rules"].items()}
     return {}
 
 
@@ -694,7 +791,9 @@ def match_rule(path: str, rules=None):
     cwd_prefix contains the request cwd) > global override file > shipped mode.
     This is how a fleet operator pins one repo to deny while the rest of the
     machine stays monitor."""
-    p = norm(path).lower()  # case-insensitive APFS: fold before glob matching
+    p = _abs_lower(path)  # case-insensitive APFS, cwd-resolved before glob matching
+    if not p:
+        return None, None
     cwd_modes = _cwd_mode_map()
     overrides = _mode_overrides()
     if rules is None:
@@ -1008,7 +1107,7 @@ def resolve_prompt(agent, tool, path, rule_id, command, event, *, reply_target=N
         deny("guard-deny:" + rule_id, f"Blocked: access to {resolved_path} needs approval (monitor offline).",
              deny_msg, command, event)
     if isinstance(d, dict) and d.get("verdict") == "allow":
-        allow("guard-allow:" + rule_id, command, event, broker=True)
+        return "guard-allow:" + rule_id, True
     deny("guard-deny:" + rule_id, f"Blocked: access to {resolved_path} was denied.", deny_msg, command, event,
          broker=True)
 
@@ -1161,11 +1260,11 @@ def untrusted_input(tool: str, tool_input: dict, command: str, cwd: str = "") ->
         for argv, raw in segments(command):
             name = cmd_name(argv)
             if name in FETCH_CLIENTS:
-                urls = [t for t in argv[1:] if "://" in t]
-                hosts = [h for h in (_url_host(t) for t in urls) if h]
-                if hosts and all(_is_loopback(h) for h in hosts):
+                targets = _fetch_targets(name, argv)
+                hosts = [h for h in (_url_host(t if "://" in t else f"http://{t}") for t in targets) if h]
+                if targets and hosts and all(_is_loopback(h) for h in hosts):
                     continue
-                return {"kind": "fetch", "tool": name, "location": urls[0] if urls else raw}
+                return {"kind": "fetch", "tool": name, "location": targets[0] if targets else raw}
             if name == "gh":
                 sub, action = _gh_sub(argv)
                 if sub in ("api", "search") or action in GH_READ_ACTIONS:
@@ -1361,15 +1460,37 @@ def _origin(inp: dict) -> str:
     return ""
 
 
+@contextlib.contextmanager
+def _taint_lock():
+    os.makedirs(TAINT_DIR, exist_ok=True)
+    os.chmod(TAINT_DIR, 0o700)
+    lock_path = TAINT_DIR.rstrip(os.sep) + ".lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 def _prune_taint() -> None:
     cutoff = time.time() - TAINT_MAX_AGE_S
     try:
-        for name in os.listdir(TAINT_DIR):
-            p = os.path.join(TAINT_DIR, name)
-            if name.endswith((".json", ".tmp", ".instr")) and os.path.getmtime(p) < cutoff:
-                os.unlink(p)
+        names = os.listdir(TAINT_DIR)
     except OSError:
-        pass
+        return
+    for name in names:
+        if not name.endswith((".json", ".tmp", ".instr")):
+            continue
+        p = os.path.join(TAINT_DIR, name)
+        try:
+            if os.path.getmtime(p) < cutoff:
+                os.unlink(p)
+        except OSError:
+            continue
 
 
 def record_taint(payload: dict, event: str) -> None:
@@ -1398,33 +1519,27 @@ def _add_source(payload: dict, inp: dict, event: str) -> None:
         origin = inp.get("origin")
         inp = {"kind": inp["kind"], "tool": _clip(inp["tool"], 120), "location": _clip(inp["location"])}
         path = _taint_path(sid)
-        rec = taint_of(payload)
-        if rec is not None and not _can_add_source(rec, inp):
-            return
-        inp = {"ts": now(), **inp, "origin": _clip(origin if origin is not None else _origin(inp))}
-        os.makedirs(TAINT_DIR, exist_ok=True)
-        os.chmod(TAINT_DIR, 0o700)
-        if rec is None:
-            _prune_taint()
-            push_context = _git_push_context(str(payload.get("cwd") or ""))
-            try:
+        with _taint_lock():
+            rec = taint_of(payload)
+            if rec is not None and not _can_add_source(rec, inp):
+                return
+            inp = {"ts": now(), **inp, "origin": _clip(origin if origin is not None else _origin(inp))}
+            if rec is None:
+                _prune_taint()
+                push_context = _git_push_context(str(payload.get("cwd") or ""))
+                initial = {"ts": inp["ts"], "source": _short_source(inp), "sources": [inp]}
+                if push_context:
+                    initial["git_push_context"] = push_context
                 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    initial = {"ts": inp["ts"], "source": _short_source(inp), "sources": [inp]}
-                    if push_context:
-                        initial["git_push_context"] = push_context
                     json.dump(initial, fh)
-            except FileExistsError:
-                rec = taint_of(payload)
-                if rec is None or not _can_add_source(rec, inp):
-                    return
-        if rec is not None:
-            rec["sources"] = _sources_of(rec) + [inp]
-            tmp = f"{path}.{os.getpid()}.tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(rec, fh)
-            os.replace(tmp, path)
+            else:
+                rec["sources"] = _sources_of(rec) + [inp]
+                tmp = f"{path}.{os.getpid()}.tmp"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(rec, fh)
+                os.replace(tmp, path)
         audit("allow", "untrusted-input:" + inp["kind"], inp["location"], event)
     except Exception:
         pass
@@ -1617,17 +1732,123 @@ def _expected_git_push(command: str, taint: dict, cwd: str) -> bool:
     return pushes > 0
 
 
+_FETCH_VALUE_OPTS = {
+    "-o", "--output", "-O", "--output-document", "-P", "--directory-prefix",
+    "-H", "--header", "-d", "--data", "--data-raw", "--data-binary",
+    "--data-ascii", "--data-urlencode", "-F", "--form", "--form-string",
+    "--json", "-T", "--upload-file", "-X", "--request", "-A", "--user-agent",
+    "-e", "--referer", "-u", "--user", "--password", "-b", "--cookie",
+    "-c", "--cookie-jar", "-D", "--dump-header", "-m", "--max-time",
+    "--connect-timeout", "-w", "--write-out", "-K", "--config", "-x", "--proxy",
+    "--unix-socket", "--resolve", "--connect-to", "-E", "--cert", "--key",
+    "--cacert", "--post-data", "--post-file", "--method", "--body-data",
+    "--body-file", "--load-cookies", "--save-cookies", "-t", "--tries",
+    "-a", "--output-file", "--append-output", "--print", "--style", "--timeout",
+    "--verify", "--cert-key", "--auth", "--session", "--session-read-only",
+}
+_SOCKET_VALUE_OPTS = {
+    "-s", "-b", "-p", "-i", "-w", "-G", "-l", "-F", "-c", "-o",
+    "-L", "-R", "-D", "-S", "-a", "-P", "-e", "-r", "-f", "-A", "-W",
+}
+_SOCAT_NET_PREFIXES = ("TCP:", "TCP4:", "TCP6:", "UDP:", "UDP4:", "UDP6:",
+                       "OPENSSL:", "SSL:", "PROXY:", "SOCKS4:", "SOCKS4A:")
+
+
+def _fetch_targets(name: str, argv: list) -> list[str]:
+    """Return URL or host operands from a fetch client's argv, skipping option values."""
+    targets: list[str] = []
+    args = argv[1:]
+    i = 0
+    options = True
+    while i < len(args):
+        t = args[i]
+        if options and t == "--":
+            options = False
+            i += 1
+            continue
+        if options and t.startswith("-") and t != "-":
+            if "=" in t:
+                i += 1
+                continue
+            if t in _FETCH_VALUE_OPTS:
+                i += 2
+                continue
+            i += 1
+            continue
+        if "://" in t:
+            targets.append(t)
+        elif name in ("http", "https", "httpie", "xh"):
+            if "=" in t or ": " in t:
+                i += 1
+                continue
+            if ":" in t and not t.split(":", 1)[1].split("/", 1)[0].isdigit():
+                i += 1
+                continue
+            targets.append(t)
+        else:
+            targets.append(t)
+        i += 1
+    return targets
+
+
+def _socket_hosts(argv: list) -> list[str]:
+    """Return destination hostnames/IPs from a socket client's argv, skipping option values."""
+    hosts: list[str] = []
+    args = argv[1:]
+    i = 0
+    options = True
+    while i < len(args):
+        t = args[i]
+        if options and t == "--":
+            options = False
+            i += 1
+            continue
+        if options and t.startswith("-") and t != "-":
+            if t == "-J" and i + 1 < len(args):
+                hosts.append(args[i + 1].split("@")[-1].split(":")[0])
+                i += 2
+                continue
+            if "=" not in t and t in _SOCKET_VALUE_OPTS:
+                i += 2
+                continue
+            i += 1
+            continue
+        if t.isdigit() or t.startswith(("/", "./", "../", "~")):
+            i += 1
+            continue
+        upper = t.upper()
+        if upper.startswith(("UNIX-CONNECT:", "UNIX-CLIENT:", "UNIX-SENDTO:", "UNIX-LISTEN:", "EXEC:", "SYSTEM:")):
+            i += 1
+            continue
+        candidate = t
+        if upper.startswith(_SOCAT_NET_PREFIXES):
+            candidate = t.split(":", 1)[1].split(",", 1)[0]
+        candidate = candidate.split("@")[-1]
+        if candidate.startswith("[") and "]" in candidate:
+            candidate = candidate[1:candidate.index("]")]
+        elif candidate.count(":") == 1:
+            candidate = candidate.split(":", 1)[0]
+        elif candidate.count(":") > 1 and "/" in candidate:
+            candidate = candidate.split("/", 1)[0]
+        if candidate:
+            hosts.append(candidate)
+        i += 1
+    return hosts
+
+
 def _segment_egress(argv: list, raw: str) -> str:
     """The egress sink one shell segment runs, or ""."""
     name = cmd_name(argv)
     if name in FETCH_CLIENTS:
-        hosts = [h for h in (_url_host(t) for t in argv[1:] if "://" in t) if h]
-        if hosts and all(_is_loopback(h) for h in hosts):
+        targets = _fetch_targets(name, argv)
+        hosts = [h for h in (_url_host(t if "://" in t else f"http://{t}") for t in targets) if h]
+        if targets and hosts and all(_is_loopback(h) for h in hosts):
             return ""
-        return f"{name} {hosts[0]}" if hosts else name
+        non_loop = next((h for h in hosts if not _is_loopback(h)), "")
+        return f"{name} {non_loop}" if non_loop else (f"{name} {hosts[0]}" if hosts else name)
     if name in SOCKET_CLIENTS:
-        targets = [t for t in argv[1:] if not t.startswith("-")]
-        if targets and _is_loopback(targets[0].split("@")[-1].split(":")[0]):
+        hosts = _socket_hosts(argv)
+        if hosts and all(_is_loopback(h) for h in hosts):
             return ""
         return name
     if name == "rsync" and any(re.match(r"^(rsync://|[^/\s]+:)", t) for t in argv[1:]):
@@ -1645,14 +1866,19 @@ def _segment_egress(argv: list, raw: str) -> str:
             return f"gh {sub} {action}"
         if sub == "api":
             method = ""
-            for i, t in enumerate(argv):
+            has_write_flag = False
+            for i, t in enumerate(argv[1:], 1):
                 if t in ("-X", "--method") and i + 1 < len(argv):
                     method = argv[i + 1].upper()
                 elif t.startswith("--method="):
                     method = t.split("=", 1)[1].upper()
-            if (method and method != "GET") or any(
-                    t in ("-f", "-F", "--field", "--raw-field", "--input") or
-                    t.startswith(("--field=", "--raw-field=", "--input=")) for t in argv):
+                elif t.startswith("-X") and len(t) > 2:
+                    method = t[2:].upper()
+                elif (t in ("-f", "-F", "--field", "--raw-field", "--input")
+                        or t.startswith(("--field=", "--raw-field=", "--input="))
+                        or (t.startswith(("-f", "-F")) and len(t) > 2)):
+                    has_write_flag = True
+            if (method and method != "GET") or has_write_flag:
                 return "gh api"
     if name in INTERPRETERS and NET_CODE_RE.search(raw):
         return f"{name} inline network"
@@ -1860,24 +2086,23 @@ def note_injection(payload: dict, match: str, event: str) -> None:
         sid = _stable_session_id(payload)
         if not sid or not match:
             return
-        rec = taint_of(payload)
-        if rec is not None and (rec.get("injection") or rec.get("source") == "unreadable"):
-            return
-        tool = str(payload.get("tool_name") or "")
-        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-        inj = {"ts": now(), "tool": _clip(tool, 120), "location": _clip(_tool_location(tool, tool_input)),
-               "match": _clip(match, 200)}
-        os.makedirs(TAINT_DIR, exist_ok=True)
-        os.chmod(TAINT_DIR, 0o700)
-        path = _taint_path(sid)
-        if rec is None:
-            rec = {"ts": inj["ts"], "source": f"injection:{inj['tool']}", "sources": []}
-        rec["injection"] = inj
-        tmp = f"{path}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(rec, fh)
-        os.replace(tmp, path)
+        with _taint_lock():
+            rec = taint_of(payload)
+            if rec is not None and (rec.get("injection") or rec.get("source") == "unreadable"):
+                return
+            tool = str(payload.get("tool_name") or "")
+            tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+            inj = {"ts": now(), "tool": _clip(tool, 120), "location": _clip(_tool_location(tool, tool_input)),
+                   "match": _clip(match, 200)}
+            path = _taint_path(sid)
+            if rec is None:
+                rec = {"ts": inj["ts"], "source": f"injection:{inj['tool']}", "sources": []}
+            rec["injection"] = inj
+            tmp = f"{path}.{os.getpid()}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(rec, fh)
+            os.replace(tmp, path)
         audit("allow", "untrusted-input:injection", inj["location"], event)
     except Exception:
         pass
@@ -1920,8 +2145,8 @@ def segments(command: str, _depth: int = 0):
 def _segments_with_pipeline(command: str, depth: int = 0):
     """Keep preceding stages of the same pipeline for each xargs invocation."""
     raw_parts = split_segments(command)
-    for m in SUBSHELL_RE.finditer(command):
-        raw_parts.extend((p, "") for p in (m.group(1), m.group(2)) if p)
+    for body in _extract_subshells(command):
+        raw_parts.append((body, ""))
 
     pipeline = []
     for raw, operator in raw_parts:
@@ -1940,9 +2165,11 @@ def _segments_with_pipeline(command: str, depth: int = 0):
             name = cmd_name(argv)
             yield argv, raw, tuple(pipeline) if name == "xargs" else ()
             if depth < 3 and name in SHELLS:
-                for flag in ("-c", "-ic", "-lc"):
-                    if flag in argv[1:]:
-                        payload = argv[argv.index(flag) + 1] if argv.index(flag) + 1 < len(argv) else ""
+                for idx, tok in enumerate(argv[1:], 1):
+                    if tok == "--":
+                        break
+                    if tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:]:
+                        payload = argv[idx + 1] if idx + 1 < len(argv) else ""
                         if payload:
                             yield from _segments_with_pipeline(payload, depth + 1)
                         break
@@ -1952,12 +2179,82 @@ def _segments_with_pipeline(command: str, depth: int = 0):
             pipeline.clear()
 
 
+_WRAPPER_VALUE_OPTS = {
+    "sudo": {
+        "u", "g", "C", "D", "h", "p", "r", "t", "T", "U", "R",
+        "--user", "--group", "--close-from", "--chdir", "--host", "--prompt",
+        "--role", "--type", "--command-timeout", "--other-user", "--chroot",
+    },
+    "env": {
+        "u", "C", "S", "P",
+        "--unset", "--chdir", "--split-string", "--argv0",
+        "--block-signal", "--default-signal", "--ignore-signal",
+    },
+    "nice": {"n", "--adjustment"},
+    "exec": {"a"},
+    "doas": {"u", "C"},
+    "stdbuf": {"i", "o", "e", "--input", "--output", "--error"},
+    "caffeinate": {"t", "w"},
+    "script": {"F", "t"},
+}
+
+
 def _strip_wrappers(argv: list) -> list:
-    for i, token in enumerate(argv):
+    tokens = list(argv)
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
         if "=" in token and not token.startswith("-") and "/" not in token.split("=", 1)[0]:
+            i += 1
             continue
-        if os.path.basename(token) not in WRAPPERS:
-            return argv[i:]
+        wname = os.path.basename(token)
+        if wname not in WRAPPERS:
+            return tokens[i:]
+        vopts = _WRAPPER_VALUE_OPTS.get(wname, set())
+        i += 1
+        while i < len(tokens):
+            opt = tokens[i]
+            if opt == "--":
+                i += 1
+                break
+            if not opt.startswith("-") or opt == "-":
+                break
+            if opt.startswith("--"):
+                name, has_eq, val = opt.partition("=")
+                i += 1
+                if wname == "env" and name == "--split-string":
+                    split_val = val if has_eq else (tokens[i] if i < len(tokens) else "")
+                    if not has_eq and i < len(tokens):
+                        i += 1
+                    try:
+                        extra = shlex.split(split_val, comments=True)
+                    except ValueError:
+                        extra = split_val.split()
+                    tokens = extra + tokens[i:]
+                    i = 0
+                    break
+                if not has_eq and name in vopts and i < len(tokens):
+                    i += 1
+            else:
+                chars = opt[1:]
+                i += 1
+                if wname == "env" and "S" in chars:
+                    pos = chars.index("S")
+                    split_val = chars[pos + 1:] if pos + 1 < len(chars) else (tokens[i] if i < len(tokens) else "")
+                    if pos + 1 >= len(chars) and i < len(tokens):
+                        i += 1
+                    try:
+                        extra = shlex.split(split_val, comments=True)
+                    except ValueError:
+                        extra = split_val.split()
+                    tokens = extra + tokens[i:]
+                    i = 0
+                    break
+                for j, ch in enumerate(chars):
+                    if ch in vopts:
+                        if j == len(chars) - 1 and i < len(tokens):
+                            i += 1
+                        break
     return []
 
 
@@ -2073,8 +2370,7 @@ def stops_product(argv: list, raw: str, pipeline: tuple, deadline: float | None 
         regex = any("m" in t[1:] and t[1:].islower() for t in argv[1:] if t.startswith("-"))
         return selects_product(patterns, regex=regex, deadline=deadline)
     if name == "kill":
-        for m in SUBSHELL_RE.finditer(raw):
-            body = m.group(1) or m.group(2) or ""
+        for body in _extract_subshells(raw):
             if PRODUCT_RE.search(body):
                 return True
             for sub, _ in segments(body):
@@ -2163,20 +2459,41 @@ def rule_keychain_security_cli(seg: SegmentContext) -> Verdict | None:
 def rule_guard_control_network(seg: SegmentContext) -> Verdict | None:
     argv, name = seg.argv, seg.name
     if name in NETWORK_CLIENTS:
+        cwd = _cwd_for_request()
+        def _resolve_sock_tok(raw_tok: str) -> str:
+            t = os.path.expandvars(os.path.expanduser(raw_tok))
+            if t and not os.path.isabs(t) and "://" not in t:
+                t = os.path.normpath(os.path.join(cwd, t))
+            return t
+
         toks = [os.path.expandvars(os.path.expanduser(t)) for t in argv[1:]]
         unix_urls = []
         other_urls = []
-        for t in toks:
+        sock_paths = []
+        i = 0
+        while i < len(toks):
+            t = toks[i]
             m = _UNIX_URL_RE.match(t)
             if m:
                 unix_urls.append(m.group(1) or "/")
             elif t.startswith(("http://", "https://")):
                 other_urls.append(t)
+            if t == "--unix-socket" and i + 1 < len(toks):
+                sock_paths.append(_resolve_sock_tok(toks[i + 1]))
+                i += 2
+                continue
+            if t.startswith("--unix-socket="):
+                sock_paths.append(_resolve_sock_tok(t.split("=", 1)[1]))
+            elif not t.startswith("-"):
+                upper = t.upper()
+                if upper.startswith(("UNIX-CONNECT:", "UNIX-CLIENT:", "UNIX-SENDTO:")):
+                    addr_part = t.split(":", 1)[1].split(",", 1)[0]
+                    sock_paths.append(_resolve_sock_tok(addr_part))
+                else:
+                    sock_paths.append(_resolve_sock_tok(t))
+            i += 1
         sock_real = os.path.realpath(SOCK_PATH)
-        hits_sock = any(
-            not t.startswith("-") and os.path.realpath(t) == sock_real
-            for t in toks
-        )
+        hits_sock = any(p and os.path.realpath(p) == sock_real for p in sock_paths)
         guard_url = any("/guard/" in t for t in toks)
         if unix_urls or hits_sock or guard_url:
             write_verbs = {"-d", "--data", "--data-binary", "--data-raw",
@@ -2292,23 +2609,30 @@ def rule_keychain_file_op(seg: SegmentContext) -> Verdict | None:
 #    a known unset-flags set — the old `startswith("no")` heuristic both
 #    missed `-R ~` recursion and false-denied hardening flags like
 #    `nodump`.
+def _chflags_unlocking(args: list) -> bool:
+    """True if chflags args contain an unlocking flag (nouchg, noschg, or numeric 0)."""
+    for a in args:
+        if a.startswith("/") or "~" in a:
+            continue
+        low = a.lower().lstrip("-")
+        if re.fullmatch(r"0+|0[xX]0+", low):
+            return True
+        if any(part in ("nouchg", "noschg") for part in low.split(",")):
+            return True
+    return False
+
+
 def rule_shell_rc_unlock(seg: SegmentContext) -> Verdict | None:
     argv, name, touched = seg.argv, seg.name, seg.touched
-    CHFLAGS_UNSET = ("nouchg", "noschg")
     targets_rc = any(is_shell_rc(t) for t in argv[1:])
+    unlocking = _chflags_unlocking(argv[1:])
     recursive_home = any(a.startswith("-") and "R" in a for a in argv[1:]) and any(
         norm(t) == HOME for t in argv[1:] if not t.startswith("-")
     )
-    if name == "chflags" and (targets_rc or (recursive_home and any(
-            a.lower().lstrip("-") in CHFLAGS_UNSET for a in argv[1:]))):
-        unlocking = any(
-            a.lower().lstrip("-") in CHFLAGS_UNSET
-            for a in argv[1:]
-            if not a.startswith("/") and "~" not in a
-        )
+    if name == "chflags" and (targets_rc or (recursive_home and unlocking)):
         if not unlocking:
             touched.append("shell-rc-lock")
-            return SKIP_SEGMENT
+            return None
         return denied(
             "shell-rc-unlock",
             f"Blocked: an agent tried to clear the immutable flag on a shell rc file.",
@@ -2320,8 +2644,13 @@ def rule_shell_rc_unlock(seg: SegmentContext) -> Verdict | None:
 def rule_protected_mutation(seg: SegmentContext) -> Verdict | None:
     argv, name = seg.argv, seg.name
     if name in MUTATORS:
+        chflags_lock_rc = (
+            name == "chflags"
+            and not _chflags_unlocking(argv[1:])
+            and any(is_shell_rc(t) for t in argv[1:])
+        )
         for tok in argv[1:]:
-            if is_shell_rc(tok):
+            if is_shell_rc(tok) and not chflags_lock_rc:
                 return denied(
                     "shell-rc-mutation",
                     f"Blocked: an agent tried to modify {norm(tok)}.",
@@ -2376,9 +2705,14 @@ def _state_read_form(name: str, args: list) -> bool:
                          for a in args)
         return bool(operands) and not is_guard_state_path(operands[-1]) and not target_dir
     if name == "sed":
-        return not any(a.startswith("--in-place")
-                       or (a.startswith("-") and not a.startswith("--") and "i" in a[1:])
-                       for a in args)
+        return not any(
+            a.startswith("--in-place")
+            or a.startswith("--file")
+            or (a.startswith("-") and not a.startswith("--") and ("i" in a[1:] or "f" in a[1:]))
+            or bool(re.search(r"(?:^|[;\s])w\s*\S", a))
+            or bool(re.search(r"(?:^|[;\s])s(.)[^\n]*\1[^\n]*\1[a-zA-Z0-9]*w\s*\S", a))
+            for a in args
+        )
     if name == "awk":
         return not any("inplace" in a for a in args)
     return False
@@ -2445,6 +2779,8 @@ def rule_guard_state_mutation(seg: SegmentContext) -> Verdict | None:
     if name in MUTATORS:
         paths = (arg[3:] for arg in args if arg.startswith("of=")) if name == "dd" else args
         state = next((path for path in paths if is_guard_state_path(path)), None)
+        if state is None and name == "sed" and any(GUARD_STATE_REF_RE.search(a) for a in args):
+            state = GUARD_STATE_DIR
         if state is not None and not _state_read_form(name, args):
             return state_denied(state)
     if name == "sqlite3":
@@ -2535,7 +2871,9 @@ def rule_interpreter_write(seg: SegmentContext) -> Verdict | None:
                 or any(
                     marker.lower() in low
                     for marker in list(SHELL_RC_NAMES) + list(KEYCHAIN_MARKERS) + [
-                        "credentials/", ".config/secure-agent",
+                        "credentials/", ".ssh", ".aws", ".netrc", ".kube",
+                        ".docker", ".gnupg", ".npmrc", ".pypirc", ".config/gh/hosts",
+                        ".config/secure-agent",
                         ".claude/settings", ".claude/hooks",
                         ".cursor/hooks", ".codex/hooks", ".codex/config.toml",
                         ".openclaw/extensions/secure-agent", ".openclaw/openclaw.json",
@@ -2616,9 +2954,15 @@ def rule_directory_guard(seg: SegmentContext) -> Verdict | None:
 # 7. Permitted traffic that still went near a guarded surface.
 def rule_record_touched(seg: SegmentContext) -> Verdict | None:
     argv, touched = seg.argv, seg.touched
+    chflags_lock_rc = (
+        seg.name == "chflags"
+        and "shell-rc-lock" in touched
+        and not _chflags_unlocking(argv[1:])
+    )
     for tok in argv[1:]:
         if is_shell_rc(tok):
-            touched.append("shell-rc-read")
+            if not chflags_lock_rc:
+                touched.append("shell-rc-read")
         elif is_keychain_path(tok):
             touched.append("keychain-read")
         elif is_secret_file(tok):
@@ -2799,8 +3143,7 @@ def _check(data: dict) -> int:
         except Exception:
             pass
         record_taint(data, event)
-        result = (data.get("tool_response") or data.get("tool_output") or data.get("tool_result")
-                  or data.get("content") or data)
+        result = extract_tool_result(data)
         hits = scan_text(result)
         if hits:
             match = first_match(result)
@@ -2829,6 +3172,8 @@ def _check(data: dict) -> int:
         or ""
     )
 
+    approved_rule = ""
+    approved_broker = False
     if file_path and tool in {"Read", "Grep", "Glob", "Write", "Edit", "MultiEdit", "NotebookEdit"}:
         rule_id, mode = match_rule(file_path)
         if mode == "deny":
@@ -2843,7 +3188,9 @@ def _check(data: dict) -> int:
         elif mode == "monitor":
             audit("allow", "guard-monitor:" + rule_id, command or file_path, event)
         elif mode == "prompt":
-            resolve_prompt(runtime(), tool, file_path, rule_id, command or file_path, event)
+            res = resolve_prompt(runtime(), tool, file_path, rule_id, command or file_path, event)
+            if res:
+                approved_rule, approved_broker = res
 
     # Grep/Glob directory scans: the file-glob rules above match single files,
     # but a scan ROOTED at a protected directory (~/.ssh, ~/.aws, the
@@ -2853,7 +3200,7 @@ def _check(data: dict) -> int:
     if tool in {"Grep", "Glob"}:
         search_root = file_path or _cwd_for_request()
         scan_rid = match_dir_scan(search_root)
-        if scan_rid and not match_rule(search_root)[0]:
+        if scan_rid and (not file_path or not match_rule(search_root)[0]):
             scan_mode = mode_for_dir_scan(scan_rid)
             scan_target = file_path or "the working directory"
             if scan_mode == "deny":
@@ -2868,8 +3215,10 @@ def _check(data: dict) -> int:
             elif scan_mode == "monitor":
                 audit("allow", "guard-monitor:" + scan_rid, command or search_root, event)
             elif scan_mode == "prompt":
-                resolve_prompt(runtime(), tool, search_root, scan_rid, command or search_root, event,
-                               reply_target=scan_target)
+                res = resolve_prompt(runtime(), tool, search_root, scan_rid, command or search_root, event,
+                                     reply_target=scan_target)
+                if res:
+                    approved_rule, approved_broker = res
 
     verdict = evaluate_command(command) if command else ALLOW_VERDICT
     if (verdict.kind == "allow" and file_path
@@ -2881,6 +3230,11 @@ def _check(data: dict) -> int:
     if verdict.kind == "allow":
         gate_image_text(tool, tool_input if isinstance(tool_input, dict) else {}, event)
         gate_untrusted_egress(tool, tool_input if isinstance(tool_input, dict) else {}, command, event)
+    if approved_rule and verdict.kind == "allow":
+        rule = approved_rule
+        if verdict.touched:
+            rule = approved_rule + "," + ",".join(verdict.touched)
+        allow(rule, command or file_path, event, broker=approved_broker)
     apply_verdict(verdict, command or file_path, event)
     return 0
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -86,6 +87,10 @@ func (ps *ProxyServer) ownConnection(ctx context.Context, c net.Conn) bool {
 
 func (ps *ProxyServer) releaseConnection(c net.Conn) {
 	_ = c.Close()
+	ps.untrackConnection(c)
+}
+
+func (ps *ProxyServer) untrackConnection(c net.Conn) {
 	ps.connMu.Lock()
 	delete(ps.connections, c)
 	ps.connMu.Unlock()
@@ -180,8 +185,10 @@ func NewProxyServer(port int, b *bus.Bus, caManager *CAManager, engine *firewall
 				if err != nil {
 					return nil, err
 				}
-				ps.ownConnection(ctx, c)
-				return &idleConn{Conn: c, onClose: func() { ps.releaseConnection(c) }}, nil
+				if !ps.ownConnection(ctx, c) {
+					return nil, errors.New("proxy server closing")
+				}
+				return &idleConn{Conn: c, onClose: func() { ps.untrackConnection(c) }}, nil
 			},
 			ResponseHeaderTimeout: 30 * time.Second,
 			TLSHandshakeTimeout:   dialTimeout,
@@ -240,7 +247,9 @@ func (ps *ProxyServer) serveListener(ctx context.Context, listener net.Listener)
 // can continue indefinitely.
 type idleConn struct {
 	net.Conn
-	onClose func()
+	onClose   func()
+	closeOnce sync.Once
+	closeErr  error
 }
 
 func (c *idleConn) Read(p []byte) (int, error) {
@@ -252,10 +261,13 @@ func (c *idleConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 func (c *idleConn) Close() error {
-	if c.onClose != nil {
-		c.onClose()
-	}
-	return c.Conn.Close()
+	c.closeOnce.Do(func() {
+		if c.onClose != nil {
+			c.onClose()
+		}
+		c.closeErr = c.Conn.Close()
+	})
+	return c.closeErr
 }
 
 func (c *idleConn) CloseWrite() error {

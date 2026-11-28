@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -538,6 +539,47 @@ func TestSweepDropsExpiredGitLookups(t *testing.T) {
 	}
 	if _, ok := gitCache["/recent"]; !ok {
 		t.Fatal("recent git lookup dropped")
+	}
+}
+
+func TestGitInfoForConcurrentAndHardenedEntries(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			repo, branch := GitInfoFor(root)
+			if repo != filepath.Base(root) || branch != "main" {
+				t.Errorf("GitInfoFor = %q/%q, want %q/main", repo, branch, filepath.Base(root))
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Symlinked .git must be refused.
+	symRoot := t.TempDir()
+	if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(symRoot, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if repo, branch := GitInfoFor(symRoot); repo != "" || branch != "" {
+		t.Fatalf("symlinked .git resolved to %q/%q, want empty", repo, branch)
+	}
+
+	// Oversized .git pointer file must be refused.
+	bigRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bigRoot, ".git"), []byte("gitdir: "+strings.Repeat("a", maxGitMetaBytes)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if repo, branch := GitInfoFor(bigRoot); repo != "" || branch != "" {
+		t.Fatalf("oversized .git resolved to %q/%q, want empty", repo, branch)
 	}
 }
 

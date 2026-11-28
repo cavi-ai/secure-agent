@@ -672,12 +672,17 @@ func (a *API) mux(socket bool) *http.ServeMux {
 				h = a.consoleAgentGate(r.NoAgent, h)
 			}
 			mux.HandleFunc(r.Path, func(w http.ResponseWriter, req *http.Request) {
-				h(w, req)
-				// Decisions made in either UI must reach every posture consumer
-				// immediately, even when no subsequent telemetry event arrives.
 				if apiroutes.IsMutation(req.Method, req.URL.Path) {
-					a.PublishPosture()
+					mw := &mutationStatusWriter{ResponseWriter: w}
+					h(mw, req)
+					// Decisions made in either UI must reach every posture consumer
+					// immediately, even when no subsequent telemetry event arrives.
+					if mw.status == 0 || (mw.status >= 200 && mw.status < 300) {
+						a.PublishPosture()
+					}
+					return
 				}
+				h(w, req)
 			})
 		}
 	}
@@ -1599,6 +1604,29 @@ func validAllowlistHost(host string) bool {
 		}
 	}
 	return true
+}
+
+type mutationStatusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *mutationStatusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *mutationStatusWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *mutationStatusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

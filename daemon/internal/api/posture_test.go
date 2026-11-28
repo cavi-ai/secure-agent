@@ -477,3 +477,27 @@ func TestPostureAdviceCannotDowngradeExposure(t *testing.T) {
 		t.Fatalf("posture depends on advice: with=%+v without=%+v", p, q)
 	}
 }
+
+func TestFailedMutationDoesNotForcePostureDelta(t *testing.T) {
+	st := testStore(t)
+	a := newTestAPI(Deps{
+		SocketPath: "",
+		Store:      st,
+		Killer:     &fakeKiller{},
+		Status:     func() Status { return Status{Running: true} },
+		Telemetry:  TelemetryDeps{DeltaHub: NewDeltaHub()},
+	})
+	ch := a.deltaHub.Subscribe("posture")
+	defer a.deltaHub.Unsubscribe(ch)
+
+	w := httptest.NewRecorder()
+	a.buildMux().ServeHTTP(w, httptest.NewRequest("POST", "/flags/acknowledge", strings.NewReader(`{`)))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for malformed JSON, got %d", w.Code)
+	}
+	select {
+	case d := <-ch:
+		t.Fatalf("failed mutation published forced posture delta: %+v", d)
+	default:
+	}
+}
