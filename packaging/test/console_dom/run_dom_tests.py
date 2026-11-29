@@ -151,6 +151,24 @@ def write_fixture(tmp, query_string, fixture=None):
                      "}\n")
 
 
+def chrome_command(chrome, profile, extra_args, url):
+    # --use-mock-keychain + --password-store=basic keep headless Chromium from
+    # touching macOS Keychain ("Chrome Safe Storage") under a fresh profile dir.
+    return [
+        chrome,
+        f"--user-data-dir={profile}",
+        "--no-first-run",
+        "--disable-background-networking",
+        "--use-mock-keychain",
+        "--password-store=basic",
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        *extra_args,
+        url,
+    ]
+
+
 def dump_dom(chrome, tmp, query="", origin=None, window_size=None, reduced_motion=False, fixture=None):
     write_fixture(tmp, query, fixture)
     url = f"{origin or 'file://' + tmp}/harness.html{query}"
@@ -160,8 +178,7 @@ def dump_dom(chrome, tmp, query="", origin=None, window_size=None, reduced_motio
     with tempfile.TemporaryDirectory(prefix="chrome-profile-", dir=tmp, ignore_cleanup_errors=True) as profile, \
             tempfile.TemporaryFile("w+", dir=tmp) as errors:
         proc = subprocess.Popen(
-            [chrome, f"--user-data-dir={profile}", "--no-first-run", "--disable-background-networking", "--headless=new", "--disable-gpu", "--no-sandbox", *size, motion,
-             "--virtual-time-budget=" + str(VIRTUAL_TIME_MS), "--dump-dom", url],
+            chrome_command(chrome, profile, [*size, motion, "--virtual-time-budget=" + str(VIRTUAL_TIME_MS), "--dump-dom"], url),
             stdout=subprocess.PIPE, stderr=errors,
         )
         out, complete = read_dump(proc, url, timeout=120)
@@ -231,10 +248,10 @@ def screenshot(chrome, origin, query, path, tmp, fixture=None, size=SHOT_SIZE):
     write_fixture(tmp, query, fixture)
     with tempfile.TemporaryDirectory(prefix="chrome-profile-", dir=tmp) as profile:
         out = subprocess.run(
-            [chrome, f"--user-data-dir={profile}", "--no-first-run", "--disable-background-networking", "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
-             f"--window-size={size[0]},{size[1]}",
-             "--virtual-time-budget=" + str(VIRTUAL_TIME_MS), f"--screenshot={path}",
-             f"{origin}/harness.html{query}"],
+            chrome_command(chrome, profile,
+                           ["--hide-scrollbars", f"--window-size={size[0]},{size[1]}",
+                            "--virtual-time-budget=" + str(VIRTUAL_TIME_MS), f"--screenshot={path}"],
+                           f"{origin}/harness.html{query}"),
             capture_output=True, text=True, timeout=120,
         )
     if out.returncode != 0 or not os.path.isfile(path) or os.path.getsize(path) == 0:

@@ -19,6 +19,18 @@ const flagReadCacheSize = 8
 // under 10 s, and dayWindow still moves only once a minute.
 const storeReadMaxAge = 10 * time.Second
 
+type snapshotFlightKey struct {
+	gen uint64
+	win int64
+}
+
+type snapshotCall struct {
+	done  chan struct{}
+	reads snapshotReads
+	flags postureFlags
+	err   error
+}
+
 // flagReadCache reuses the flag reads the pattern and routine views repeat
 // (every snapshot and posture recompute) until a flag or advisor verdict is
 // written. Entries all belong to one store generation.
@@ -31,8 +43,35 @@ type flagReadCache struct {
 	// keyed by the store's write generation.
 	snapshot genCache[snapshotReads]
 	posture  genCache[posture.Inputs]
+	flightMu sync.Mutex
+	flights  map[snapshotFlightKey]*snapshotCall
 	// now is the clock of their windows and entry ages; nil means time.Now.
 	now func() time.Time
+}
+
+func (c *flagReadCache) doSnapshot(key snapshotFlightKey, fn func() (snapshotReads, postureFlags, error)) (snapshotReads, postureFlags, error) {
+	c.flightMu.Lock()
+	if c.flights == nil {
+		c.flights = make(map[snapshotFlightKey]*snapshotCall)
+	}
+	if call, ok := c.flights[key]; ok {
+		c.flightMu.Unlock()
+		<-call.done
+		return call.reads, call.flags, call.err
+	}
+	call := &snapshotCall{done: make(chan struct{})}
+	c.flights[key] = call
+	c.flightMu.Unlock()
+
+	defer func() {
+		c.flightMu.Lock()
+		delete(c.flights, key)
+		c.flightMu.Unlock()
+		close(call.done)
+	}()
+
+	call.reads, call.flags, call.err = fn()
+	return call.reads, call.flags, call.err
 }
 
 // clock is the time snapshot and posture reads use.

@@ -209,6 +209,24 @@ def maybe_handshake(payload: dict, sid: str, log_path: str) -> None:
     except Exception as e:
         sys.stderr.write(f"activity_log handshake error: {e}\n")
         return
+    try:
+        import time
+        cutoff = time.time() - 7 * 86400
+        pruned = 0
+        with os.scandir(seen_dir) as it:
+            for entry in it:
+                if pruned >= 64:
+                    break
+                if entry.name == safe_sid:
+                    continue
+                try:
+                    if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                        os.unlink(entry.path)
+                        pruned += 1
+                except OSError:
+                    continue
+    except OSError:
+        pass
     workspace = payload.get("cwd") or os.getcwd()
     harness = detect_harness(payload)
     repo = _git_field(workspace, "rev-parse", "--show-toplevel")
@@ -282,6 +300,8 @@ def log_payload(payload: dict) -> None:
 def main():
     if not app_running():
         return
+    import time
+    t0 = time.monotonic()
     try:
         raw = sys.stdin.read()
         if not raw.strip():
@@ -290,7 +310,7 @@ def main():
     except Exception:
         return
 
-    if not app_running():
+    if time.monotonic() - t0 >= 0.1 and not app_running():
         return
     log_payload(payload)
 

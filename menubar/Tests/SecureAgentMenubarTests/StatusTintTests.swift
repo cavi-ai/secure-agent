@@ -102,4 +102,14 @@ final class StatusTintTests: XCTestCase {
                       "The popover must show over another app's fullscreen Space")
     }
 
+    func testStatusIconCacheReturnsIdenticalImageForMatchingAppearanceAndState() throws {
+        let purple = NSColor(srgbRed: 0.302, green: 0.222, blue: 0.818, alpha: 1)
+        let first = try XCTUnwrap(AppDelegate.statusIcon("checkmark.shield.fill", foreground: purple))
+        let second = try XCTUnwrap(AppDelegate.statusIcon("checkmark.shield.fill", foreground: purple))
+        XCTAssertTrue(first === second)
+
+        let warn = try XCTUnwrap(AppDelegate.statusIcon("exclamationmark.shield.fill", foreground: .systemYellow, detail: .black))
+        XCTAssertFalse(warn === first)
+    }
+
 }

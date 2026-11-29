@@ -392,18 +392,33 @@ public final class AppState: ObservableObject {
     /// transport error still surfaces via lastError for honesty.
     private var transportFailureStreak = 0
 
+    private func captureResult<T>(_ op: () async throws -> T) async -> Result<T, Error> {
+        do { return .success(try await op()) }
+        catch { return .failure(error) }
+    }
+
     /// The fetch core, awaitable — tests drive this directly; the timer/SSE
     /// paths use fetch() (fire-and-forget, serialized via isFetching).
     func performFetch() async {
         defer { self.isFetching = false }
         do {
-            let status = try await refreshSection(.status) { try await client.fetchStatus() }
-            let flags = try await refreshSection(.findings) { try await client.fetchFlags(limit: 20) }
-            let incidents = try? await refreshSection(.incidents) { try await client.fetchIncidents(limit: 10) }
-            let posture = try? await refreshSection(.posture) { try await client.fetchPosture() }
-            let guardRules = try? await refreshSection(.guardRules) { try await client.fetchGuardRules() }
-            let notifyCfg = try? await refreshSection(.notifications) { try await client.fetchNotifyRules() }
-            let resources = try? await refreshSection(.resources) { try await client.fetchResources() }
+            async let statusRes = captureResult { try await client.fetchStatus() }
+            async let flagsRes = captureResult { try await client.fetchFlags(limit: 20) }
+            async let incidentsRes = captureResult { try await client.fetchIncidents(limit: 10) }
+            async let postureRes = captureResult { try await client.fetchPosture() }
+            async let rulesRes = captureResult { try await client.fetchGuardRules() }
+            async let notifyRes = captureResult { try await client.fetchNotifyRules() }
+            async let resourcesRes = captureResult { try await client.fetchResources() }
+            let (stR, flR, inR, poR, ruR, noR, reR) = await (
+                statusRes, flagsRes, incidentsRes, postureRes, rulesRes, notifyRes, resourcesRes
+            )
+            let status = try await refreshSection(.status) { try stR.get() }
+            let flags = try await refreshSection(.findings) { try flR.get() }
+            let incidents = try? await refreshSection(.incidents) { try inR.get() }
+            let posture = try? await refreshSection(.posture) { try poR.get() }
+            let guardRules = try? await refreshSection(.guardRules) { try ruR.get() }
+            let notifyCfg = try? await refreshSection(.notifications) { try noR.get() }
+            let resources = try? await refreshSection(.resources) { try reR.get() }
             // A pause requested mid-flight must not be overwritten by
             // results that were already in transit.
             guard !self.isPaused else { return }
@@ -441,13 +456,18 @@ public final class AppState: ObservableObject {
             // Guard pending is decoded STRICTLY: a malformed response that
             // silently became [] would suppress the Allow/Deny prompt — a
             // fail-open on the security-critical path.
+            let prevError = self.lastError
+            let prevStale = self.staleSections
+            let prevGuardID = self.pendingGuard?.id
             do {
                 let pending = try await refreshSection(.guardDecisions) { try await client.fetchGuardPending() }
-				self.lastError = staleDataWarning ?? actionError
-				self.onChange?()
+                self.lastError = staleDataWarning ?? actionError
                 // Presented last; the alert itself runs in its own task.
                 // Service pending consent even if pause flipped mid-flight.
                 self.presentGuardPromptIfNeeded(pending)
+                if self.lastError != prevError || self.staleSections != prevStale || self.pendingGuard?.id != prevGuardID {
+                    self.onChange?()
+                }
             } catch {
                 self.lastError = "guard check failed: \(error.localizedDescription)"
                 self.onChange?()

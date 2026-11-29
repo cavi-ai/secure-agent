@@ -39,6 +39,7 @@ INJECTION_PATTERNS = [
 # fail behavior is harness-defined). 64 levels is far past real payloads.
 MAX_DEPTH = 64
 MAX_STRING_CHARS = 1_000_000
+MAX_TOTAL_CHARS = 2_000_000
 
 
 # Classic Cyrillic/Greek homoglyphs of Latin letters (а е о р с х ...). NFKC
@@ -77,30 +78,45 @@ def extract_tool_result(data: dict):
     return data
 
 
-def scan_text(obj: any, _depth: int = 0) -> list[str]:
-    hits = []
-    if _depth > MAX_DEPTH:
+def _scan_text(obj: any, depth: int, budget: list[int]) -> list[str]:
+    hits: list[str] = []
+    if depth > MAX_DEPTH or budget[0] <= 0:
         return hits
     if isinstance(obj, str):
-        text = _normalize(obj[:MAX_STRING_CHARS])
+        take = min(len(obj), MAX_STRING_CHARS, budget[0])
+        budget[0] -= take
+        if take <= 0:
+            return hits
+        text = _normalize(obj[:take])
         for pattern in INJECTION_PATTERNS:
             if pattern.search(text):
                 hits.append(pattern.pattern)
     elif isinstance(obj, dict):
         for val in obj.values():
-            hits.extend(scan_text(val, _depth + 1))
+            if budget[0] <= 0:
+                break
+            hits.extend(_scan_text(val, depth + 1, budget))
     elif isinstance(obj, list):
         for item in obj:
-            hits.extend(scan_text(item, _depth + 1))
+            if budget[0] <= 0:
+                break
+            hits.extend(_scan_text(item, depth + 1, budget))
     return hits
 
-def first_match(obj: any, _depth: int = 0) -> str:
-    """The first matched injection phrase with up to 40 characters either
-    side, whitespace collapsed; "" when nothing matches."""
-    if _depth > MAX_DEPTH:
+
+def scan_text(obj: any, _depth: int = 0) -> list[str]:
+    return _scan_text(obj, _depth, [MAX_TOTAL_CHARS])
+
+
+def _first_match(obj: any, depth: int, budget: list[int]) -> str:
+    if depth > MAX_DEPTH or budget[0] <= 0:
         return ""
     if isinstance(obj, str):
-        text = _normalize(obj[:MAX_STRING_CHARS])
+        take = min(len(obj), MAX_STRING_CHARS, budget[0])
+        budget[0] -= take
+        if take <= 0:
+            return ""
+        text = _normalize(obj[:take])
         for pattern in INJECTION_PATTERNS:
             m = pattern.search(text)
             if m:
@@ -108,10 +124,18 @@ def first_match(obj: any, _depth: int = 0) -> str:
         return ""
     values = obj.values() if isinstance(obj, dict) else obj if isinstance(obj, list) else ()
     for item in values:
-        found = first_match(item, _depth + 1)
+        if budget[0] <= 0:
+            break
+        found = _first_match(item, depth + 1, budget)
         if found:
             return found
     return ""
+
+
+def first_match(obj: any, _depth: int = 0) -> str:
+    """The first matched injection phrase with up to 40 characters either
+    side, whitespace collapsed; "" when nothing matches."""
+    return _first_match(obj, _depth, [MAX_TOTAL_CHARS])
 
 
 def main():

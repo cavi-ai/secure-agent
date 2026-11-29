@@ -6,6 +6,9 @@ final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
     var status = StatusResponse(running: true, uptime: "1m", activeAgents: 1, agents: [],
                                 proxyEnabled: false, proxyPort: 0, uninspectedEgress: 0,
                                 firewallStats: nil)
+    var sectionDelayNanoseconds: UInt64 = 0
+    private(set) var maxConcurrentFetches = 0
+    private var activeFetches = 0
     var flags: [FlagModel] = []
     var pending: [GuardPending] = []
     var statusError: Error?
@@ -20,16 +23,27 @@ final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
 	var notifyRulesError: Error?
     var resources = ResourceSnapshotModel(host: nil)
 
+    private func trackConcurrency() async {
+        guard sectionDelayNanoseconds > 0 else { return }
+        activeFetches += 1
+        maxConcurrentFetches = max(maxConcurrentFetches, activeFetches)
+        defer { activeFetches -= 1 }
+        try? await Task.sleep(nanoseconds: sectionDelayNanoseconds)
+    }
+
     func fetchStatus() async throws -> StatusResponse {
+        await trackConcurrency()
         if let statusError { throw statusError }
         return status
     }
     func fetchResources() async throws -> ResourceSnapshotModel {
+        await trackConcurrency()
 		if let resourcesError { throw resourcesError }
 		return resources
 	}
     var fetchFlagsCalls = 0
     func fetchFlags(limit: Int) async throws -> [FlagModel] {
+        await trackConcurrency()
         fetchFlagsCalls += 1
         if let flagsError { throw flagsError }
         return flags
@@ -1054,6 +1068,15 @@ final class SessionBoardRowTests: XCTestCase {
                 XCTAssertTrue(dates.allSatisfy { $0 != nil })
             }
         }
+    }
+
+    func testPerformFetchRunsSectionRequestsConcurrently() async {
+        let stub = StubDaemonClient()
+        stub.sectionDelayNanoseconds = 30_000_000
+        let state = AppState(client: stub)
+        await state.performFetch()
+        XCTAssertTrue(state.connected)
+        XCTAssertGreaterThan(stub.maxConcurrentFetches, 1)
     }
 
 }

@@ -36,8 +36,6 @@ import contextlib
 import fcntl
 import fnmatch
 import hashlib
-import http.client
-import ipaddress
 import json
 import os
 import re
@@ -50,14 +48,12 @@ import sys
 import time
 from datetime import datetime, timezone
 from typing import NamedTuple
-from urllib.parse import unquote, urlsplit
 
 # A symlinked hook (plugin/install.sh) loads its data files from the checkout.
 _HOOK_DIR = os.path.dirname(os.path.realpath(__file__))
 if _HOOK_DIR not in sys.path:
     sys.path.insert(0, _HOOK_DIR)
 from activity_log import app_running, log_payload, redact_str
-from injection_scan import extract_tool_result, first_match, scan_text
 
 HOME = os.path.expanduser("~")
 AUDIT_LOG = os.path.join(HOME, ".agents", "logs", "secret-guard.jsonl")
@@ -324,6 +320,9 @@ def session_id(payload: dict | None = None) -> str:
 _PAYLOAD: dict = {}
 
 
+MAX_AUDIT_LOG_BYTES = 10 * 1024 * 1024
+
+
 def _secure_append(path: str, line: str) -> None:
     """Append one JSONL record, keeping the log 0600 and its dir 0700. These
     files are a forensic trail; world-readable defaults would leak it."""
@@ -333,6 +332,13 @@ def _secure_append(path: str, line: str) -> None:
         os.chmod(d, 0o700)
     except OSError:
         pass
+    if path == AUDIT_LOG:
+        try:
+            limit = int(os.environ.get("SECURE_AGENT_MAX_AUDIT_BYTES") or 0) or MAX_AUDIT_LOG_BYTES
+            if os.path.getsize(path) >= limit:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(line)
     try:
@@ -384,9 +390,9 @@ def allow(rule: str = "", command: str = "", event: str = "", broker: bool = Fal
           untrusted: dict | None = None) -> None:
     if hook_inactive():
         quiet_exit()
-    enforce_shell(command, event)
-    if hook_inactive():
-        quiet_exit()
+    if enforce_shell(command, event):
+        if hook_inactive():
+            quiet_exit()
     if rule:
         audit("allow", rule, command, event, broker, untrusted)
     observe_shell("allow", command, event)
@@ -866,6 +872,7 @@ def _shell_check_query(payload: dict):
     with DeadlineSocket(_socket.AF_UNIX, _socket.SOCK_STREAM) as sock:
         sock.budget()
         sock.connect(SOCK_PATH)
+        import http.client
         client = http.client.HTTPConnection("localhost")
         client.sock = sock
         try:
@@ -882,12 +889,12 @@ def _shell_check_query(payload: dict):
             client.close()
 
 
-def enforce_shell(command: str, event: str) -> None:
+def enforce_shell(command: str, event: str) -> bool:
     if os.environ.get("SECURE_AGENT_SHELL_REVIEW") != "block":
-        return
+        return False
     command = _shell_command(event)
     if command is None:
-        return
+        return False
     reason = "unavailable"
     try:
         safe = redact_str(command)
@@ -906,7 +913,7 @@ def enforce_shell(command: str, event: str) -> None:
                 receipt = response.get("observation_id")
                 if (verdict == "allow" and not response.get("reason")
                         and isinstance(receipt, str) and re.fullmatch(r"[0-9a-f]{32}", receipt)):
-                    return
+                    return True
                 supplied = response.get("reason")
                 if verdict == "deny" and isinstance(supplied, str) and re.fullmatch(r"[a-z_]{1,64}", supplied):
                     reason = supplied
@@ -920,6 +927,7 @@ def enforce_shell(command: str, event: str) -> None:
          "Blocked: this shell command needs review or its safety check is unavailable.",
          "Secure Agent did not permit this shell command. Ask the operator to review the action and the shell safeguard status before retrying.",
          command, event)
+    return True
 
 
 def observe_shell(verdict: str, command: str, event: str) -> None:
@@ -1580,6 +1588,7 @@ def _is_loopback(host: str) -> bool:
 
 
 def _url_host(token: str) -> str:
+    from urllib.parse import urlsplit
     try:
         return urlsplit(token).hostname or ""
     except ValueError:
@@ -1589,6 +1598,8 @@ def _url_host(token: str) -> str:
 def url_carries_data(url: str) -> bool:
     """A URL that can smuggle data out: query, fragment, credentials, an IP
     literal host, or a long or token-shaped path segment."""
+    import ipaddress
+    from urllib.parse import urlsplit
     try:
         u = urlsplit(url)
         host = u.hostname or ""
@@ -2727,6 +2738,7 @@ _SQLITE_STRING = re.compile(r"'(?:[^']|'')*'" r'|"(?:[^"]|"")*"')
 
 def _sqlite_filename(value: str) -> str:
     if value.startswith("file:"):
+        from urllib.parse import unquote, urlsplit
         try:
             uri = urlsplit(value)
         except ValueError:
@@ -3138,15 +3150,15 @@ def _check(data: dict) -> int:
     event = str(data.get("hook_event_name") or data.get("event") or "")
     note_instruction_files(data, event)
     if event in {"PostToolUse", "postToolUse"}:
+        from injection_scan import extract_tool_result, first_match
         try:
             log_payload(data)
         except Exception:
             pass
         record_taint(data, event)
         result = extract_tool_result(data)
-        hits = scan_text(result)
-        if hits:
-            match = first_match(result)
+        match = first_match(result)
+        if match:
             note_injection(data, match, event)
             msg = "[secure-agent] Warning: Prompt injection pattern detected in tool result"
             to_model = (f"Secure Agent: prompt injection detected. This tool result contains text written as "
@@ -3282,6 +3294,7 @@ def gate_image_text(tool: str, tool_input: dict, event: str) -> None:
             return
     except OSError:
         return
+    from injection_scan import scan_text
     hit = next((r for r in image_text(path) if scan_text(r["text"])), None)
     if hook_inactive():
         quiet_exit()

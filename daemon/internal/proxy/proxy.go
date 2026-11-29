@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -54,7 +55,8 @@ type ProxyServer struct {
 	plainHTTPClient *http.Client
 	// inspectHosts are the hosts an inspect-mode CONNECT is decrypted for;
 	// every other CONNECT is tunneled. Set once before Serve.
-	inspectHosts map[string]bool
+	inspectHosts    map[string]bool
+	upstreamRootCAs *x509.CertPool // test seam: nil uses system roots
 	// egressGate decides each routed request before it is tunneled,
 	// decrypted or forwarded. Set once before Serve; nil admits all.
 	egressGate func(ctx context.Context, remoteAddr, target string) taint.Verdict
@@ -410,9 +412,16 @@ func (ps *ProxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 	_ = clientConn.SetDeadline(time.Time{})
 
 	// Serve every request on the tunnel, not just the first: real agent clients
-	// reuse a keep-alive tunnel for many requests.
+	// reuse a keep-alive tunnel for many requests, and keep a persistent
+	// upstream TLS socket open when both sides allow keep-alive.
 	clientIO := &idleConn{Conn: tlsClientConn}
 	reader := bufio.NewReader(clientIO)
+	var upstream *upstreamTunnel
+	defer func() {
+		if upstream != nil {
+			_ = upstream.io.Close()
+		}
+	}()
 	for {
 		_ = clientConn.SetReadDeadline(time.Now().Add(idleTunnelTimeout))
 		req, err := http.ReadRequest(reader)
@@ -447,8 +456,13 @@ func (ps *ProxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		keepAlive := ps.forwardConnectRequest(clientIO, req, r.Host, host)
+		var keepAlive bool
+		keepAlive, upstream = ps.forwardConnectRequest(clientIO, req, r.Host, host, upstream)
 		if !keepAlive || req.Close {
+			if upstream != nil {
+				_ = upstream.io.Close()
+				upstream = nil
+			}
 			_ = clientIO.Close()
 		}
 		if req.Body != nil {
@@ -518,42 +532,90 @@ func (ps *ProxyServer) tunnel(w http.ResponseWriter, r *http.Request) {
 	<-done
 }
 
-// forwardConnectRequest dials the real upstream (verifying its certificate
-// against the system roots — skipping that would let a network attacker between
-// the proxy and the upstream impersonate the API), relays the request, then
+type upstreamTunnel struct {
+	io     *idleConn
+	reader *bufio.Reader
+}
+
+func reqBodyReplayable(req *http.Request) bool {
+	if req.Body == nil || req.Body == http.NoBody || req.ContentLength == 0 {
+		return true
+	}
+	if ib, ok := req.Body.(*inspectionBody); ok {
+		return ib.complete
+	}
+	return false
+}
+
+// forwardConnectRequest reuses an open upstream TLS connection when available
+// (otherwise dials and verifies against system roots), relays the request, and
 // streams the response back while scanning a bounded prefix. Returns whether the
-// tunnel may be reused for another request.
-func (ps *ProxyServer) forwardConnectRequest(clientConn net.Conn, req *http.Request, hostPort, host string) bool {
-	dialer := &net.Dialer{Timeout: dialTimeout}
-	targetConn, err := (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{
-		ServerName: host,
-		MinVersion: tls.VersionTLS12,
-	}}).DialContext(req.Context(), "tcp", hostPort)
-	if err != nil {
-		writeRawResponse(clientConn, http.StatusBadGateway, "Bad Gateway", "", false)
-		return false
+// tunnel may stay open and the reusable upstream connection (or nil if closed).
+func (ps *ProxyServer) forwardConnectRequest(clientConn net.Conn, req *http.Request, hostPort, host string, upstream *upstreamTunnel) (bool, *upstreamTunnel) {
+	dialUpstream := func() (*upstreamTunnel, error) {
+		dialer := &net.Dialer{Timeout: dialTimeout}
+		targetConn, err := (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{
+			ServerName: host,
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    ps.upstreamRootCAs,
+		}}).DialContext(req.Context(), "tcp", hostPort)
+		if err != nil {
+			return nil, err
+		}
+		if !ps.ownConnection(req.Context(), targetConn) {
+			return nil, context.Canceled
+		}
+		targetIO := &idleConn{Conn: targetConn, onClose: func() { ps.untrackConnection(targetConn) }}
+		return &upstreamTunnel{
+			io:     targetIO,
+			reader: bufio.NewReader(targetIO),
+		}, nil
 	}
-	if !ps.ownConnection(req.Context(), targetConn) {
-		return false
-	}
-	defer ps.releaseConnection(targetConn)
-	targetIO := &idleConn{Conn: targetConn}
 
-	if err := connectRequestForUpstream(req).Write(targetIO); err != nil {
-		return false
+	var resp *http.Response
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		reused := upstream != nil
+		if upstream == nil {
+			upstream, err = dialUpstream()
+			if err != nil {
+				writeRawResponse(clientConn, http.StatusBadGateway, "Bad Gateway", "", false)
+				return false, nil
+			}
+		}
+		canRetry := reused && attempt == 0 && reqBodyReplayable(req)
+		if err = connectRequestForUpstream(req).Write(upstream.io); err == nil {
+			resp, err = http.ReadResponse(upstream.reader, req)
+			if err == nil {
+				break
+			}
+		}
+		_ = upstream.io.Close()
+		upstream = nil
+		if !canRetry {
+			return false, nil
+		}
+		if ib, ok := req.Body.(*inspectionBody); ok {
+			ib.reset()
+		}
 	}
-
-	targetReader := bufio.NewReader(targetIO)
-	resp, err := http.ReadResponse(targetReader, req)
-	if err != nil {
-		return false
+	if resp == nil {
+		if upstream != nil {
+			_ = upstream.io.Close()
+		}
+		return false, nil
 	}
 	defer resp.Body.Close()
 
 	if err := ps.streamAndScanResponse(clientConn, resp, host); err != nil {
-		return false
+		_ = upstream.io.Close()
+		return false, nil
 	}
-	return !resp.Close
+	if resp.Close {
+		_ = upstream.io.Close()
+		return false, nil
+	}
+	return true, upstream
 }
 
 func (ps *ProxyServer) inspectAndForwardHTTP(w http.ResponseWriter, r *http.Request) {

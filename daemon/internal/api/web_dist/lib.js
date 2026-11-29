@@ -88,10 +88,15 @@ function patchList(container, items, opts) {
   const box = container.ownerDocument.createElement('div');
   let at = container.firstChild;
   for (const [key, item] of keyed) {
-    const markup = opts.html(item);
-    const hash = opts.hash ? String(opts.hash(item)) : markup;
     let node = old.get(key);
     old.delete(key);
+    if (node && opts.hash && node._saHash === String(opts.hash(item))) {
+      if (node === at) at = node.nextSibling;
+      else container.insertBefore(node, at);
+      continue;
+    }
+    const markup = opts.html(item);
+    const hash = opts.hash ? String(opts.hash(item)) : markup;
     if (!node || node._saHash !== hash) {
       box.innerHTML = markup.trim();
       applyInlineMetrics(box);
@@ -199,7 +204,9 @@ function eventRow(e) {
 // else the short id; any other row is "agent · PID n", else "PID n".
 function eventWho(e, sessions, agentName) {
   if (!Number(e.pid) && e.session_id) {
-    const s = (sessions || []).find(x => x && x.id === e.session_id);
+    const s = sessions && typeof sessions.get === 'function'
+      ? sessions.get(e.session_id)
+      : (sessions || []).find(x => x && x.id === e.session_id);
     return s
       ? { text: sessionTitle(s), title: `${harnessMeta(s.harness).label} session ${e.session_id}`, harness: s.harness }
       : { text: `session ${sessionShort(e.session_id)}`, title: `session ${e.session_id}`, harness: '' };
@@ -1415,11 +1422,20 @@ var RULE_TITLES = {
   'untrusted-egress': 'Data sent after reading untrusted content',
 };
 
+const ruleTitleCache = new WeakMap();
+
 function ruleTitle(rule) {
   // Prefer the daemon-served title on any loaded flag carrying this rule.
   const flags = (window.SA && window.SA.t && window.SA.t.flags) || [];
-  for (const f of flags) { if (f.rule === rule && f.title) return f.title; }
-  return RULE_TITLES[rule] || String(rule || 'unknown');
+  let byRule = ruleTitleCache.get(flags);
+  if (!byRule) {
+    byRule = new Map();
+    for (const f of flags) {
+      if (f && f.rule && f.title && !byRule.has(f.rule)) byRule.set(f.rule, f.title);
+    }
+    ruleTitleCache.set(flags, byRule);
+  }
+  return byRule.get(rule) || RULE_TITLES[rule] || String(rule || 'unknown');
 }
 
 // hbarsHTML renders a ranked horizontal-bar list — the readable chart for
@@ -1721,9 +1737,23 @@ function groupAgentsByHarness(agents) {
   }
   const newest = (x, y) => (x > y ? -1 : x < y ? 1 : 0);
   const groups = [...byKey.values()].map(g => {
-    const instances = g.members
-      .filter(a => isFamilyRoot(a, g.members))
-      .map(root => ({ root, children: childrenOf(root, g.members) }))
+    const pids = new Set(g.members.map(m => Number(m.pid)));
+    const childrenByRoot = new Map();
+    const roots = [];
+    for (const m of g.members) {
+      const pid = Number(m.pid);
+      const isRoot = m.root_pid ? Number(m.root_pid) === pid : !pids.has(Number(m.ppid));
+      if (isRoot) {
+        roots.push(m);
+      } else {
+        const key = Number(m.root_pid || m.ppid);
+        let list = childrenByRoot.get(key);
+        if (!list) { list = []; childrenByRoot.set(key, list); }
+        list.push(m);
+      }
+    }
+    const instances = roots
+      .map(root => ({ root, children: childrenByRoot.get(Number(root.pid)) || [] }))
       .sort((x, y) => newest(String(x.root.last_seen_at || ''), String(y.root.last_seen_at || '')));
     return { key: g.key, label: g.label, infra: g.infra, lastSeen: g.lastSeen, instances };
   });

@@ -179,6 +179,14 @@ type inspectionBody struct {
 	closeErr    error
 }
 
+func (b *inspectionBody) reset() bool {
+	if b == nil || !b.complete || b.spool == nil {
+		return false
+	}
+	b.Reader = b.spool.reader()
+	return true
+}
+
 func (b *inspectionBody) Close() error {
 	b.closeOnce.Do(func() { b.closeErr = errors.Join(b.spool.Close(), b.original.Close()) })
 	return b.closeErr

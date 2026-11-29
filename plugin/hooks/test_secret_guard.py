@@ -2044,6 +2044,46 @@ def test_egress_flag_bypass_and_prompt_cannot_bypass_hard_write_deny():
         assert out.get("permission") == "deny", out
 
 
+    # AUDIT_LOG rotation and .instr taint pruning
+    import secret_guard as guard
+    import time as _time
+    with tempfile.TemporaryDirectory() as tmp:
+        audit_file = os.path.join(tmp, "secret-guard.jsonl")
+        act_file = os.path.join(tmp, "activity.jsonl")
+        old_audit, old_act = guard.AUDIT_LOG, guard.ACTIVITY_LOG
+        guard.AUDIT_LOG = audit_file
+        guard.ACTIVITY_LOG = act_file
+        os.environ["SECURE_AGENT_MAX_AUDIT_BYTES"] = "64"
+        try:
+            guard._secure_append(audit_file, "x" * 70 + "\n")
+            guard._secure_append(audit_file, "y\n")
+            assert os.path.exists(audit_file + ".1"), "oversized AUDIT_LOG should rotate to .1"
+            assert open(audit_file, encoding="utf-8").read() == "y\n"
+            # Non-AUDIT_LOG (activity.jsonl) must not rotate because daemon tails inode.
+            guard._secure_append(act_file, "z" * 100 + "\n")
+            guard._secure_append(act_file, "w\n")
+            assert not os.path.exists(act_file + ".1"), "activity.jsonl must not rotate"
+        finally:
+            guard.AUDIT_LOG, guard.ACTIVITY_LOG = old_audit, old_act
+            os.environ.pop("SECURE_AGENT_MAX_AUDIT_BYTES", None)
+
+        old_taint_dir = guard.TAINT_DIR
+        guard.TAINT_DIR = os.path.join(tmp, "taint")
+        os.makedirs(guard.TAINT_DIR, exist_ok=True)
+        try:
+            stale_instr = os.path.join(guard.TAINT_DIR, "old.instr")
+            fresh_instr = os.path.join(guard.TAINT_DIR, "new.instr")
+            open(stale_instr, "w").close()
+            open(fresh_instr, "w").close()
+            expired = _time.time() - (guard.TAINT_MAX_AGE_S + 60)
+            os.utime(stale_instr, (expired, expired))
+            guard._prune_taint()
+            assert not os.path.exists(stale_instr), "expired .instr must be pruned"
+            assert os.path.exists(fresh_instr), "fresh .instr must remain"
+        finally:
+            guard.TAINT_DIR = old_taint_dir
+
+
 EXTRA_TESTS += [test_configured_git_pushes_do_not_prompt_repeatedly,
                 test_configured_git_push_does_not_allow_changed_or_additional_destinations,
                 test_configured_git_push_preserves_injection_and_explicit_policy,
