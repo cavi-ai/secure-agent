@@ -3778,6 +3778,454 @@ document.addEventListener('DOMContentLoaded', () => {
   // context ONLY (escapeHTML suffices) — no JS-string context exists at all,
   // which removes the inline-handler injection class structurally rather than
   // by escaping discipline.
+  const localServiceActions = {
+    'local-services-open': ({ e, back }) => { e.preventDefault(); localServices.open({ back: back() }); },
+    'local-inference-open': ({ e, back }) => { e.preventDefault(); localInference.open({ back: back() }); },
+    'local-inference-refresh': ({ e }) => { e.preventDefault(); localInference.refresh(); },
+    'service-remediation-open': ({ e }) => {
+      e.preventDefault();
+      serviceRemediation.open({ back: { label: 'Local model servers', reopen: () => localServices.open() } });
+    },
+    'service-remediation-preview': ({ e }) => {
+      e.preventDefault();
+      serviceRemediation.preview(document.getElementById('service-remediation-source')?.value || '');
+    },
+    'service-remediation-lookup': ({ e }) => {
+      e.preventDefault();
+      serviceRemediation.lookup(document.getElementById('service-remediation-label')?.value || '');
+    },
+    'service-remediation-apply': ({ e }) => { e.preventDefault(); serviceRemediation.apply(); },
+    'service-remediation-rollback': ({ e }) => { e.preventDefault(); serviceRemediation.rollback(); },
+    'local-services-refresh': ({ e }) => { e.preventDefault(); localServices.refresh(); },
+    'local-services-copy': ({ e, d }) => { e.preventDefault(); localServices.copySettings(d.runtime); },
+    'monitoring-diagnostics': ({ e, back }) => { e.preventDefault(); monitoringDiagnostics.open({ back: back() }); },
+    'monitoring-diagnostics-refresh': ({ e }) => { e.preventDefault(); monitoringDiagnostics.refresh(); },
+    'monitoring-loss-seen': ({ e }) => { e.preventDefault(); monitoringDiagnostics.acknowledge(); },
+  };
+
+  const historyActions = {
+    'toggle-row': ({ e, d }) => {
+      e.preventDefault();
+      if (!expandedLists.delete(d.key)) expandedLists.add(d.key);
+      renderNow(d.key.startsWith('need:') ? ['attention'] : ['flags', 'incidents']);
+    },
+    'history-select': ({ el, d }) => {
+      if (el.checked) historySelected.add(d.rowKey); else historySelected.delete(d.rowKey);
+      paintHistoryBulk(window.SA);
+    },
+    'history-select-all': ({ el }) => {
+      historySelected.clear();
+      if (el.checked) for (const k of (window.SA.historyRows || new Map()).keys()) historySelected.add(k);
+      syncHistoryChecks();
+      paintHistoryBulk(window.SA);
+    },
+    'history-bulk-clear': ({ e }) => {
+      e.preventDefault();
+      historySelected.clear();
+      syncHistoryChecks();
+      paintHistoryBulk(window.SA);
+    },
+    'history-bulk-review': ({ e }) => { e.preventDefault(); window.historyBulkReview(); },
+    'worktrees-history': ({ e }) => { e.preventDefault(); openHistory(); },
+    'reclaim-day': ({ e, d }) => {
+      e.preventDefault();
+      openHistory(historyState.seq && historyState.day === d.day ? '' : d.day);
+    },
+    'history-kind': ({ d }) => { historyState.kind = d.kind || ''; paintHistory(); },
+    'history-day': ({ d }) => { historyState.day = d.day || ''; paintHistory(); },
+  };
+
+  const egressActions = {
+    'expect-egress': ({ e, d }) => { e.preventDefault(); saveExpectedEgress(d.episodeId, d.kind); },
+    'view-egress-expectation': ({ e, d }) => { e.preventDefault(); viewEgressExpectation(d.id, d.episodeId); },
+    'back-egress-context': ({ e }) => { e.preventDefault(); backToEgressContext(); },
+    'revoke-expected-egress': ({ e, d }) => { e.preventDefault(); revokeExpectedEgress(d.id); },
+    'assess-egress-episode': ({ e, d }) => { e.preventDefault(); assessEgressEpisode(d.id); },
+    'kill': ({ e, d }) => { e.preventDefault(); e.stopPropagation(); window.killProcess(Number(d.pid), d.started, d.family); },
+    'kill-orphans': ({ e, d }) => { e.preventDefault(); e.stopPropagation(); window.killOrphans(d.family); },
+  };
+
+  const worktreeClutterActions = {
+    'worktree-remove': ({ e, d }) => { e.preventDefault(); window.removeWorktree(d.path, d.branch); },
+    'worktree-select': ({ e, el, d }) => {
+      worktreeController.toggleWorktreeSelection(d.path);
+      if (el.checked !== worktreeController.worktreesState.selected.has(d.path)) e.preventDefault();
+      Array.from(document.querySelectorAll('[data-action="worktree-select"]')).find(button => button.dataset.path === d.path)?.focus({ preventScroll: true });
+    },
+    'worktrees-select-visible': ({ e }) => {
+      e.preventDefault();
+      worktreeController.selectVisibleWorktrees(globalSearchTerm());
+      document.querySelector('[data-action="worktrees-select-visible"]')?.focus({ preventScroll: true });
+    },
+    'worktrees-clear-selection': ({ e }) => {
+      e.preventDefault();
+      worktreeController.clearWorktreeSelection();
+      document.querySelector('[data-action="worktrees-select-visible"]')?.focus({ preventScroll: true });
+    },
+    'worktrees-remove-selected': ({ e }) => { e.preventDefault(); worktreeController.removeSelectedWorktrees(); },
+    'worktree-prune': ({ e, d }) => { e.preventDefault(); window.pruneWorktrees(d.repo); },
+    'worktree-hide': ({ e, d }) => { e.preventDefault(); window.hideWorktreeRepo(d.repo); },
+    'worktree-remove-all': ({ e, d }) => { e.preventDefault(); window.removeAllWorktrees(d.repo); },
+    'worktree-reveal': ({ e, d }) => { e.preventDefault(); window.revealWorktree(d.path); },
+    'worktree-reconnect': ({ e, d }) => { e.preventDefault(); window.reconnectWorktree(d.path, d.repo); },
+    'worktree-trash-orphan': ({ e, d }) => { e.preventDefault(); window.trashOrphanWorktree(d.path); },
+    'worktree-discuss': ({ e, d }) => { e.preventDefault(); window.discussWorktree(d.path); },
+    'worktree-review-trash': ({ e, d }) => { e.preventDefault(); window.trashReviewedWorktree(d.path); },
+    'worktree-advise': ({ e, d }) => { e.preventDefault(); window.adviseWorktree(d.path); },
+    'worktree-advise-all': ({ e, d }) => { e.preventDefault(); window.adviseWorktreeGroup(d.repo); },
+    'worktree-discuss-all': ({ e, d }) => { e.preventDefault(); window.discussWorktreeGroup(d.repo); },
+    'worktree-ask': ({ e, d }) => { e.preventDefault(); window.askWorktreeAgent(d.path); },
+    'worktree-filter': ({ d }) => { worktreeController.setWorktreeFilter(d.state); renderNow(['worktrees']); },
+    'worktree-stale': () => { worktreeController.toggleStaleFilter(); renderNow(['worktrees']); },
+    'worktrees-reload': () => { worktreeController.loadWorktrees(false); worktreeController.loadLedger(); },
+    'worktrees-rescan': () => { worktreeController.loadWorktrees(true); worktreeController.loadLedger(); },
+    'worktrees-remove-removable': ({ e }) => { e.preventDefault(); window.removeAllRemovable(); },
+    'removal-toast-close': () => { worktreeController.closeRemovalToast(); },
+    'clutter-rescan': () => { worktreeController.loadClutter(true); },
+    'clutter-filter': ({ d }) => { worktreeController.setClutterKind(d.kind); renderNow(['clutter']); },
+    'clutter-more': ({ d }) => { worktreeController.expandClutterProject(d.project); renderNow(['clutter']); },
+    'clutter-advise': ({ e, d }) => { e.preventDefault(); window.adviseClutterProject(d.project); },
+    'clutter-trash': ({ e, d }) => { e.preventDefault(); window.trashClutter(d.path); },
+    'clutter-remove': ({ e, d }) => { e.preventDefault(); window.removeClutter(d.path); },
+    'clutter-clean': ({ e, d }) => { e.preventDefault(); window.cleanClutter(d.name); },
+  };
+
+  const fileOpenAction = ({ e, d }) => {
+    e.preventDefault();
+    window.fileAction(d.action === 'file-reveal' ? 'reveal' : 'open', d.path);
+  };
+
+  const ruleIncidentFileActions = {
+    'promote': ({ d }) => { window.promoteRule(d.rule); },
+    'demote': ({ d }) => { window.demoteRule(d.rule); },
+    'allowlist-remove': ({ d }) => { window.removeAllowlistEntry(d.agent, d.host); },
+    'promote-vendor-keys': () => { window.promoteVendorKeys(); },
+    'open-incident': ({ e, d, back }) => { e.preventDefault(); window.openIncidentReport(d.id, { back: back() }); },
+    'incident-status': ({ d }) => { window.setIncidentStatus(d.id, d.status); },
+    'incident-remediation': ({ d }) => { window.reportIncidentStep(d.id, d.stepId, Number(d.revision), d.evidence, d.status); },
+    'open-file': ({ e, d, back }) => { e.preventDefault(); window.openFileDetail(d.path, { back: back() }); },
+    'open-plan': ({ e, d, back }) => { e.preventDefault(); window.openPlanDrawer(d.subject, { back: back() }); },
+    'ask-plan': ({ e, d }) => { e.preventDefault(); window.askAdvisorPlan(d.subject); },
+    'apply-agent-instruction': ({ e, d }) => { e.preventDefault(); window.applyAgentInstruction(d.subject, d.revision); },
+    'mark-label': ({ e, d }) => { e.preventDefault(); window.markLabel(d.subject, d.label); },
+    'file-reveal': fileOpenAction,
+    'file-open': fileOpenAction,
+    'remove-source': ({ d }) => { window.removeSource(d.source); },
+  };
+
+  const pageSessionEventsAction = ({ e, d }) => {
+    e.preventDefault();
+    window.pageSessionEvents(d.action.slice('event-history-'.length));
+  };
+
+  const sessionHookActions = {
+    'filter-session': ({ d }) => { window.filterTimelineToSession(d.session); },
+    'session-current': ({ el, d }) => {
+      if (activeTab === 'home' && (telemetryData.sessions || []).find(s => s.id === d.session)?.status === 'ended') {
+        window.openRecentSessionResults(d.session, el);
+        return;
+      }
+      window.filterTimelineToSession(d.session).then(() => {
+        if (sessionWorkbench.selectedSessionId === d.session) window.showCurrentSessionStatus();
+      });
+    },
+    'recent-session-results': ({ el, d }) => { window.openRecentSessionResults(d.session, el); },
+    'recent-work-home': () => { window.returnToRecentWork(); },
+    'recent-work-refresh': () => { document.getElementById('session-daily')._recentOrder = null; renderSessionDaily(); },
+    'recent-work-all': () => {
+      window.SA.clearRecentWorkReturn();
+      Object.assign(harnessFilter, { text: '', harnesses: {}, liveOnly: false });
+      harnessFilterChanged(); switchTab('sessions'); sessionWorkbench.showList();
+    },
+    'hook-session-open': ({ e, d }) => {
+      e.preventDefault();
+      if (!(telemetryData.sessions || []).some(s => s.id === d.session)) return;
+      detailDrawer.close();
+      window.filterTimelineToSession(d.session).then(() => {
+        if (sessionWorkbench.selectedSessionId === d.session) window.setSessionView('hooks');
+      });
+    },
+    'hook-repair-check': ({ e, d, back }) => { e.preventDefault(); openHookInspector('repair', d, { back: back() || detailDrawer.returnTarget() }); },
+    'hook-diagnostic-copy': ({ e }) => { e.preventDefault(); copyHookDiagnostic(); },
+    'hook-evidence': ({ e, d, back }) => { e.preventDefault(); openHookInspector('evidence', d, { back: back() || detailDrawer.returnTarget() }); },
+    'hook-delivery-inspect': ({ e, d, back }) => { e.preventDefault(); openHookInspector('delivery', d, { back: back() || detailDrawer.returnTarget() }); },
+    'hook-setup': ({ e, d, back }) => { e.preventDefault(); openHookSetup(d.harness, { back: back() || detailDrawer.returnTarget() }); },
+    'session-status': () => { window.showCurrentSessionStatus(); },
+    'filter-pids': ({ e, d }) => { e.preventDefault(); window.filterTimelineToPids((d.pids || '').split(','), d.label); },
+    'view-family': ({ e, d, back }) => { e.preventDefault(); window.openFamilyDrawer(d.key, { back: back() }); },
+    'family-events': ({ e, d }) => {
+      e.preventDefault();
+      const fam = familyByKey(d.key);
+      if (!fam) return;
+      const pids = [Number(fam.root_pid), ...(fam.processes || []).map(p => Number(p.pid))];
+      const label = familyLabel(fam, telemetryData.sessions);
+      const origin = detailDrawer.returnTarget()?.sessionReturn;
+      detailDrawer.close();
+      if (!window.openSessionFamilyEvents(origin, pids, label)) window.filterTimelineToPids([...new Set(pids)], label);
+    },
+    'kill-family-orphans': ({ e, d }) => { e.preventDefault(); e.stopPropagation(); window.killFamilyOrphans(d.key); },
+    'show-more': ({ e, el, d }) => {
+      e.preventDefault();
+      if (d.key === 'spend' && expandSpendDayRepositories(el)) return;
+      expandedLists.add(d.key || '');
+      if (d.key === 'events') renderNow(['events']);
+      else if (String(d.key).startsWith('agents:')) renderNow(['agents']);
+      else if (String(d.key).startsWith('pattern:')) renderNow(['attention', 'flags']);
+      else if (d.key === 'history') renderNow(['flags']);
+      else if (d.key === 'history-incidents') renderNow(['incidents']);
+      else if (d.key === 'spend') renderNow(['spend']);
+      else detailDrawer.fillFamily();
+    },
+    'select-session': ({ d }) => { window.selectSession(d.id); },
+    'session-list': () => { window.showSessionList(); },
+    'show-ended-sessions': ({ el }) => { showEndedSessions(el); },
+    'session-latest': () => { window.jumpToLatestSession(); },
+    'session-view': ({ d }) => { window.setSessionView(d.view); },
+    'hook-history-clear': () => { sessionWorkbench.setHookHistory({ query: '', outcome: 'all', sort: 'runs' }); },
+    'memory-earlier': () => { window.loadEarlierSessionMemory(); },
+    'memory-retry': () => { if (sessionWorkbench.selectedSessionId) sessionWorkbench.refresh('memory'); },
+    'trace-retry': () => { window.retrySessionTrace(); },
+    'session-coverage-guide': ({ d, back }) => {
+      const data = sessionWorkbench.sessionOverview;
+      if (sessionEnded || d.id !== sessionWorkbench.selectedSessionId || data?.session_id !== d.id || sessionWorkbench.sessionOverviewState.error || !['guard', 'trace', 'payload'].includes(d.path)) return;
+      const path = data.coverage?.[d.path];
+      if (!path || path.state === 'stale') return;
+      const session = telemetryData.sessions?.find(s => s.id === d.id);
+      detailDrawer.setMode('session-coverage');
+      detailDrawer.setCopyVisible(false);
+      detailDrawer.open({ title: d.path === 'guard' ? 'Guard observations and setup' : 'Session observation sources', icon: 'history', body: html`<div class="session-coverage-guide">${raw(sessionCoverageGuideHTML(session, d.path, path))}</div>`, back: back() });
+    },
+    'session-coverage-traffic': ({ el, d }) => { window.openSessionCoverageTraffic(d.id, el); },
+    'session-overview-retry': () => { if (sessionWorkbench.selectedSessionId) sessionWorkbench.refresh('overview'); },
+    'session-outcomes-retry': () => { if (sessionWorkbench.selectedSessionId) sessionWorkbench.refresh('results'); },
+    'session-hooks-retry': () => { if (sessionWorkbench.selectedSessionId) sessionWorkbench.refresh('hooks'); },
+    'session-permissions': ({ d }) => { window.openSessionPermissions(d.review, d.session); },
+    'session-permissions-refresh': () => { window.refreshSessionPermissions(); },
+    'session-permission-revoke': ({ d }) => { window.revokeSessionPermission(d.id); },
+    'session-findings': ({ el, d }) => { window.openSessionFindings(d.id, el); },
+    'session-events': ({ el, d }) => { window.openSessionEvents(d.id, el); },
+    'event-history-earlier': pageSessionEventsAction,
+    'event-history-newer': pageSessionEventsAction,
+    'event-history-latest': pageSessionEventsAction,
+    'session-investigation-return': () => { window.returnToSessionInvestigation(); },
+    'toggle-ended-sessions': ({ el, d }) => {
+      endedSessionsOpen[d.harness] = !endedSessionsOpen[d.harness];
+      sessionWorkbench.render();
+    },
+    'session-list-view': ({ d }) => { sessionWorkbench.setListView(d.view); },
+    'toggle-session-dup': ({ el, d }) => {
+      sessionDupOpen[(d.bucket ? d.bucket + '|' : '') + d.key] = el.getAttribute('aria-expanded') !== 'true';
+      sessionWorkbench.render();
+    },
+    'toggle-family-dup': ({ el, d }) => {
+      familyDupOpen[d.key] = el.getAttribute('aria-expanded') !== 'true';
+      renderResourceMissionControl();
+    },
+  };
+
+  const guardResourceActions = {
+    'resource-control': ({ e, d }) => {
+      e.preventDefault();
+      e.stopPropagation();
+      window.resolveResourceControl(d.id, d.decision, d.session, d.intervention);
+    },
+    'guard-resolve': ({ e, d }) => {
+      e.preventDefault();
+      window.resolveGuardPrompt(d.id, d.verdict, d.scope, d.expiry, d.category === 'kind');
+    },
+    'guard-inspect': ({ e, el, d }) => { e.preventDefault(); detailDrawer.close(); guardDecisions.inspect(d.id, el); },
+    'guard-result-dismiss': () => { guardDecisions.clear(); document.querySelector('.tab-btn[data-tab="home"]')?.focus({ preventScroll: true }); },
+    'guard-result-permissions': () => { guardDecisions.permissions(); },
+    'guard-result-history': () => { guardDecisions.history(); },
+    'session-guard-permissions': ({ d }) => { window.openSessionGuardPermissions(d.id, d.session); },
+    'edit-resource-policy': () => { window.openResourcePolicyEditor(); },
+    'add-resource-override': ({ d }) => { window.addResourceOverride(d.source); },
+    'remove-resource-override': ({ d }) => { window.removeResourceOverride(d.index); },
+    'allow-host': ({ d }) => { window.allowHost(d.agent, d.host); },
+    'bulk-allow': ({ d }) => { window.bulkAllowHosts(d.agent, d.hosts); },
+    'assess-host': ({ d }) => { window.assessHost(d.agent, d.host); },
+    'endpoint-detail': ({ e, d, back }) => { e.preventDefault(); window.openEndpointDetail(d.host, d.agent, { back: back() }); },
+    'notify-scope-add': () => { window.addNotifyScope(); },
+    'notify-scope-remove': ({ d }) => { window.removeNotifyScope(d.rule, d.workspace); },
+  };
+
+  const navigationPolicyActions = {
+    'save-view': () => { window.saveCurrentView(); },
+    'apply-view': ({ d }) => { window.applyView(d.name); },
+    'remove-view': ({ d }) => { window.removeView(d.name); },
+    'export': ({ d }) => { window.exportData(d.what); },
+    'view-monitoring': () => {
+      switchTab('home');
+      const heading = document.getElementById('coverage-title');
+      heading?.scrollIntoView({ block: 'start' });
+      heading?.focus({ preventScroll: true });
+    },
+    'toggle-harness': ({ d }) => {
+      if (harnessFilter.harnesses[d.harness] === false) delete harnessFilter.harnesses[d.harness];
+      else harnessFilter.harnesses[d.harness] = false;
+      harnessFilterChanged();
+    },
+    'all-harnesses': () => { harnessFilter.harnesses = {}; harnessFilterChanged(); },
+    'clear-global-search': () => {
+      globalSearch = '';
+      document.getElementById('global-search').value = '';
+      renderAll();
+      document.getElementById('global-search').focus({ preventScroll: true });
+    },
+    'clear-harness-filter': ({ el }) => { clearHarnessFilter(el); },
+    'copy-report': ({ d }) => { window.copySessionReport(d.id); },
+    'copy-path': ({ d }) => {
+      (navigator.clipboard ? navigator.clipboard.writeText(d.path || '') : Promise.reject(new Error('no clipboard'))).then(
+        () => showToast('Path copied', 'success'),
+        () => showToast('Copy failed — select the path from its tooltip', 'danger'));
+    },
+    'mute-flag': ({ d }) => { window.muteFlag(d.rule, d.host, d.agent); },
+    'mute-rule': ({ d }) => { window.muteFlag(d.rule, '*', d.agent); },
+    'dismiss-flag': ({ d }) => { window.dismissFlag(d.id); },
+    'refresh-finding-queue': () => { detailDrawer.close(); fetchTelemetry(); },
+    'review-decision': ({ d }) => {
+      window.reviewAct(d.id, Number(d.revision), d.decision, d.scope ? { kind: d.scope, ...(d.expiry ? { expiry: d.expiry } : {}) } : undefined);
+    },
+    'open-review-result': ({ e }) => { e.preventDefault(); window.openReviewResult(); },
+    'open-review-result-permissions': ({ e }) => { e.preventDefault(); window.openReviewResultPermissions(); },
+    'dismiss-review-result': ({ e }) => {
+      e.preventDefault();
+      window.dismissReviewResult();
+      document.querySelector('.tab-btn[data-tab="home"]')?.focus({ preventScroll: true });
+    },
+    'revoke-scope': ({ d }) => { window.revokeScope(d.id); },
+    'review-page': ({ d }) => { window.loadReviewPage(d.after); },
+    'explain-act': ({ d }) => {
+      if (d.patternKey) window.patternAct(d.patternKey, d.actionId, d.host);
+      else window.explainAct(d.flagId, d.actionId, d.host);
+    },
+    'explain-allow-org': ({ d }) => { window.explainAllowOrg(d.flagId, d.org); },
+    'routine-act': ({ d }) => { window.routineAct(d.routineKey, d.actionId); },
+    'retriage': ({ d }) => { window.retriageFlag(d.id); },
+    'open-flag': ({ e, d, back }) => { e.preventDefault(); window.openFlagDetail(d.id, { back: back() }); },
+    'open-uninspected': ({ e, back }) => { e.preventDefault(); window.openUninspected({ back: back() }); },
+    'goto-top': ({ e }) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' }); },
+    'retry-posture': () => { fetchTelemetry({ full: true }); },
+    'clear-scope': ({ e }) => { e.preventDefault(); window.clearTimelineSession(); },
+    'select-spend-day': ({ e, d }) => { e.preventDefault(); selectSpendDay(d.day); },
+    'reset-spend-day': ({ e }) => { e.preventDefault(); resetSpendDay(true); },
+    'goto-protection': ({ e, d }) => { e.preventDefault(); switchTab('protection/' + d.protectionView); },
+    'select-attention': ({ e, d }) => { e.preventDefault(); selectAttention(d.needKind + ':' + d.needId); },
+    'goto-tab': ({ e, d }) => { e.preventDefault(); window.SA.clearRecentWorkReturn?.(); switchTab(d.tab, { group: d.group }); },
+    'policy-refresh': ({ e }) => { e.preventDefault(); loadPolicy(); },
+    'workspace-permissions': ({ e, el, d }) => { e.preventDefault(); window.openWorkspacePermissions(d.session, el); },
+    'permission-session': ({ e, d }) => {
+      e.preventDefault();
+      const record = policyState.scopes?.find(r => r.id === d.id), auth = handoffGeneration;
+      if (sessionEnded || !record?.session_id) return;
+      window.SA.clearSessionInvestigation();
+      openConsoleContext({ route: 'sessions', session: record.session_id }, auth).then(() => {
+        if (!sessionEnded && auth === handoffGeneration && activeTab === 'sessions' && sessionWorkbench.selectedSessionId === record.session_id) {
+          window.showCurrentSessionStatus();
+        }
+      });
+    },
+    'permission-filter-clear': ({ e }) => {
+      e.preventDefault();
+      policyState.scopeWorkspace = 'all'; policyState.scopeStatus = 'all'; renderNow(['policy']);
+      document.getElementById('permission-workspace')?.focus({ preventScroll: true });
+    },
+    'permission-broader': ({ e }) => {
+      e.preventDefault();
+      document.getElementById('broader-policies-title')?.scrollIntoView({ block: 'start' });
+      document.getElementById('broader-policies-title')?.focus({ preventScroll: true });
+    },
+    'policy-refresh-report': ({ e, d }) => { e.preventDefault(); loadPolicy(d.kind); },
+    'open-config': ({ e }) => {
+      e.preventDefault();
+      (async () => {
+        try {
+          const res = await apiFetch('/ui/open-config', { method: 'POST' });
+          if (!res.ok) throw new Error((await res.text()).trim() || String(res.status));
+          showToast('Opening the active config file', 'info');
+        } catch (err) {
+          showToast(`Could not open config: ${err.message || err}`, 'danger');
+        }
+      })();
+    },
+    'forget-expected': ({ e, d }) => { e.preventDefault(); window.forgetExpected(d.key); },
+    'unmute': ({ d }) => { window.unmuteFlag(d.rule, d.host, d.agent); },
+    'open-fda': ({ e }) => { e.preventDefault(); window.openFDASettings(); },
+  };
+
+  const agentActions = {
+    'agent-dock-close': ({ e }) => { e.preventDefault(); closeAgentDock(true); },
+    'agent-dock-expand': ({ e }) => {
+      e.preventDefault();
+      switchTab('agent');
+      document.getElementById('agent-input')?.focus({ preventScroll: true });
+    },
+    'agent-refresh': ({ e }) => { e.preventDefault(); loadAgent(); },
+    'agent-jump-latest': ({ e }) => { e.preventDefault(); jumpToLatestAgentMessage(); },
+    'agent-panel': ({ e, d }) => { e.preventDefault(); setAgentPanel(d.panel, true); },
+    'agent-close-panel': ({ e }) => { e.preventDefault(); setAgentPanel(''); },
+    'agent-quick': ({ e, d }) => {
+      e.preventDefault();
+      const prompt = agentQuickPrompt(d.command);
+      if (!prompt || !agentInput || !agentState.status?.enabled || agentState.status.reason || agentBusy()) return;
+      agentInput.value = [agentInput.value.trim(), prompt].filter(Boolean).join('\n\n').slice(0, 8000);
+      agentInput.focus();
+    },
+    'agent-analyze': ({ e }) => { e.preventDefault(); window.analyzeAgentActivity(); },
+    'agent-save-recommendation': ({ e, d }) => { e.preventDefault(); window.saveAgentRecommendation(Number(d.message)); },
+    'agent-dismiss-recommendation': ({ e, d }) => { e.preventDefault(); window.dismissAgentRecommendation(Number(d.message)); },
+    'agent-control': ({ e, d }) => {
+      e.preventDefault();
+      (async () => {
+        try {
+          await agentFetch('/agent/control', { method: 'POST', body: { action: d.control } });
+          await loadAgent(['status', 'chat']);
+        } catch (err) {
+          showToast('Control unavailable: ' + (err.message || err), 'danger');
+        }
+      })();
+    },
+    'agent-forget-memory': ({ e }) => {
+      e.preventDefault();
+      (async () => {
+        if (!await window.saConfirm('Forget all retained facts and session summaries? Conversation records, plans and runs stay.',
+          { title: 'Forget retained facts', okLabel: 'Forget', danger: true })) return;
+        try {
+          await agentFetch('/agent/memory', { method: 'DELETE' });
+          await loadAgent(['memory', 'status']);
+        } catch (err) {
+          showToast('Memory not cleared: ' + (err.message || err), 'danger');
+        }
+      })();
+    },
+    'agent-clear': ({ e }) => { e.preventDefault(); window.clearAgentChat(); },
+    'agent-save-plan': ({ e }) => { e.preventDefault(); window.saveAgentRequest(); },
+    'agent-run-local': ({ e, d }) => { e.preventDefault(); window.runLocalAgentAction(Number(d.message)); },
+    'agent-save-proposal': ({ e, d }) => { e.preventDefault(); window.saveAgentProposal(Number(d.message)); },
+    'agent-dispatch': ({ e, d }) => { e.preventDefault(); window.dispatchAgent({ planId: Number(d.plan), mode: d.mode }); },
+    'agent-dispatch-proposal': ({ e, d }) => { e.preventDefault(); window.dispatchAgent({ messageId: Number(d.message), mode: d.mode }); },
+    'agent-plan-delete': ({ e, d }) => { e.preventDefault(); window.deleteAgentPlan(Number(d.plan)); },
+    'agent-skill': ({ e, d }) => { e.preventDefault(); window.showAgentSkill(d.skill); },
+    'agent-copy': ({ e, d }) => {
+      e.preventDefault();
+      (navigator.clipboard ? navigator.clipboard.writeText(d.text || '') : Promise.reject(new Error('no clipboard'))).then(
+        () => showToast('Copied', 'success'),
+        () => showToast('Copy failed — select the text instead', 'danger'));
+    },
+  };
+
+  const actionDispatcher = createActionDispatcher([
+    localServiceActions,
+    historyActions,
+    egressActions,
+    worktreeClutterActions,
+    ruleIncidentFileActions,
+    sessionHookActions,
+    guardResourceActions,
+    navigationPolicyActions,
+    agentActions,
+  ]);
+
   document.addEventListener('click', (e) => {
     const menu = e.target.closest('details.act-more');
     closeMenus(menu && !e.target.closest('.act-menu') ? menu : null);
@@ -3795,816 +4243,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       return detailDrawer.sessionBack(el);
     };
-    switch (d.action) {
-      case 'local-services-open':
-        e.preventDefault();
-        localServices.open({back:back()});
-        break;
-      case 'local-inference-open':
-        e.preventDefault();localInference.open({back:back()});break;
-      case 'local-inference-refresh':
-        e.preventDefault();localInference.refresh();break;
-      case 'service-remediation-open':
-        e.preventDefault();
-        serviceRemediation.open({back:{label:'Local model servers',reopen:() => localServices.open()}});
-        break;
-      case 'service-remediation-preview':
-        e.preventDefault();
-        serviceRemediation.preview(document.getElementById('service-remediation-source')?.value || '');
-        break;
-      case 'service-remediation-lookup':
-        e.preventDefault();
-        serviceRemediation.lookup(document.getElementById('service-remediation-label')?.value || '');
-        break;
-      case 'service-remediation-apply':
-        e.preventDefault();serviceRemediation.apply();break;
-      case 'service-remediation-rollback':
-        e.preventDefault();serviceRemediation.rollback();break;
-      case 'local-services-refresh':
-        e.preventDefault();
-        localServices.refresh();
-        break;
-      case 'local-services-copy':
-        e.preventDefault();
-        localServices.copySettings(d.runtime);
-        break;
-      case 'monitoring-diagnostics':
-        e.preventDefault();
-        monitoringDiagnostics.open({back:back()});
-        break;
-      case 'monitoring-diagnostics-refresh':
-        e.preventDefault();
-        monitoringDiagnostics.refresh();
-        break;
-      case 'monitoring-loss-seen':
-        e.preventDefault();
-        monitoringDiagnostics.acknowledge();
-        break;
-      case 'toggle-row': {
-        e.preventDefault();
-        if (!expandedLists.delete(d.key)) expandedLists.add(d.key);
-        renderNow(d.key.startsWith('need:') ? ['attention'] : ['flags', 'incidents']);
-        break;
-      }
-      case 'history-select':
-        if (el.checked) historySelected.add(d.rowKey); else historySelected.delete(d.rowKey);
-        paintHistoryBulk(window.SA);
-        break;
-      case 'history-select-all':
-        historySelected.clear();
-        if (el.checked) for (const k of (window.SA.historyRows || new Map()).keys()) historySelected.add(k);
-        syncHistoryChecks();
-        paintHistoryBulk(window.SA);
-        break;
-      case 'history-bulk-clear':
-        e.preventDefault();
-        historySelected.clear();
-        syncHistoryChecks();
-        paintHistoryBulk(window.SA);
-        break;
-      case 'history-bulk-review':
-        e.preventDefault();
-        window.historyBulkReview();
-        break;
-      case 'expect-egress':
-        e.preventDefault();
-        saveExpectedEgress(d.episodeId, d.kind);
-        break;
-      case 'view-egress-expectation':
-        e.preventDefault();
-        viewEgressExpectation(d.id, d.episodeId);
-        break;
-      case 'back-egress-context':
-        e.preventDefault();
-        backToEgressContext();
-        break;
-      case 'revoke-expected-egress':
-        e.preventDefault();
-        revokeExpectedEgress(d.id);
-        break;
-      case 'assess-egress-episode':
-        e.preventDefault();
-        assessEgressEpisode(d.id);
-        break;
-      case 'kill':
-        e.preventDefault();
-        e.stopPropagation();
-        window.killProcess(Number(d.pid), d.started, d.family);
-        break;
-      case 'kill-orphans':
-        e.preventDefault();
-        e.stopPropagation();
-        window.killOrphans(d.family);
-        break;
-      case 'worktree-remove':
-        e.preventDefault();
-        window.removeWorktree(d.path, d.branch);
-        break;
-      case 'worktree-select':
-        worktreeController.toggleWorktreeSelection(d.path);
-        if (el.checked !== worktreeController.worktreesState.selected.has(d.path)) e.preventDefault();
-        Array.from(document.querySelectorAll('[data-action="worktree-select"]')).find(button => button.dataset.path === d.path)?.focus({ preventScroll: true });
-        break;
-      case 'worktrees-select-visible':
-        e.preventDefault();
-        worktreeController.selectVisibleWorktrees(globalSearchTerm());
-        document.querySelector('[data-action="worktrees-select-visible"]')?.focus({ preventScroll: true });
-        break;
-      case 'worktrees-clear-selection':
-        e.preventDefault();
-        worktreeController.clearWorktreeSelection();
-        document.querySelector('[data-action="worktrees-select-visible"]')?.focus({ preventScroll: true });
-        break;
-      case 'worktrees-remove-selected':
-        e.preventDefault();
-        worktreeController.removeSelectedWorktrees();
-        break;
-      case 'worktree-prune':
-        e.preventDefault();
-        window.pruneWorktrees(d.repo);
-        break;
-      case 'worktree-hide':
-        e.preventDefault();
-        window.hideWorktreeRepo(d.repo);
-        break;
-      case 'worktree-remove-all':
-        e.preventDefault();
-        window.removeAllWorktrees(d.repo);
-        break;
-      case 'worktree-reveal':
-        e.preventDefault();
-        window.revealWorktree(d.path);
-        break;
-      case 'worktree-reconnect':
-        e.preventDefault();
-        window.reconnectWorktree(d.path, d.repo);
-        break;
-      case 'worktree-trash-orphan':
-        e.preventDefault();
-        window.trashOrphanWorktree(d.path);
-        break;
-      case 'worktree-discuss':
-        e.preventDefault();
-        window.discussWorktree(d.path);
-        break;
-      case 'agent-dock-close':
-        e.preventDefault();
-        closeAgentDock(true);
-        break;
-      case 'agent-dock-expand':
-        e.preventDefault();
-        switchTab('agent');
-        document.getElementById('agent-input')?.focus({ preventScroll: true });
-        break;
-      case 'worktree-review-trash':
-        e.preventDefault();
-        window.trashReviewedWorktree(d.path);
-        break;
-      case 'worktree-advise':
-        e.preventDefault();
-        window.adviseWorktree(d.path);
-        break;
-      case 'worktree-advise-all':
-        e.preventDefault();
-        window.adviseWorktreeGroup(d.repo);
-        break;
-      case 'worktree-discuss-all':
-        e.preventDefault();
-        window.discussWorktreeGroup(d.repo);
-        break;
-      case 'worktree-ask':
-        e.preventDefault();
-        window.askWorktreeAgent(d.path);
-        break;
-      case 'worktree-filter':
-        worktreeController.setWorktreeFilter(d.state);
-        renderNow(['worktrees']);
-        break;
-      case 'worktree-stale':
-        worktreeController.toggleStaleFilter();
-        renderNow(['worktrees']);
-        break;
-      case 'worktrees-reload':
-        worktreeController.loadWorktrees(false);
-        worktreeController.loadLedger();
-        break;
-      case 'worktrees-rescan':
-        worktreeController.loadWorktrees(true);
-        worktreeController.loadLedger();
-        break;
-      case 'worktrees-remove-removable':
-        e.preventDefault();
-        window.removeAllRemovable();
-        break;
-      case 'worktrees-history':
-        e.preventDefault();
-        openHistory();
-        break;
-      case 'reclaim-day':
-        e.preventDefault();
-        openHistory(historyState.seq && historyState.day === d.day ? '' : d.day);
-        break;
-      case 'history-kind':
-        historyState.kind = d.kind || '';
-        paintHistory();
-        break;
-      case 'history-day':
-        historyState.day = d.day || '';
-        paintHistory();
-        break;
-      case 'removal-toast-close':
-        worktreeController.closeRemovalToast();
-        break;
-      case 'clutter-rescan':
-        worktreeController.loadClutter(true);
-        break;
-      case 'clutter-filter':
-        worktreeController.setClutterKind(d.kind);
-        renderNow(['clutter']);
-        break;
-      case 'clutter-more':
-        worktreeController.expandClutterProject(d.project);
-        renderNow(['clutter']);
-        break;
-      case 'clutter-advise':
-        e.preventDefault();
-        window.adviseClutterProject(d.project);
-        break;
-      case 'clutter-trash':
-        e.preventDefault();
-        window.trashClutter(d.path);
-        break;
-      case 'clutter-remove':
-        e.preventDefault();
-        window.removeClutter(d.path);
-        break;
-      case 'clutter-clean':
-        e.preventDefault();
-        window.cleanClutter(d.name);
-        break;
-      case 'promote':
-        window.promoteRule(d.rule);
-        break;
-      case 'demote':
-        window.demoteRule(d.rule);
-        break;
-      case 'allowlist-remove':
-        window.removeAllowlistEntry(d.agent, d.host);
-        break;
-      case 'promote-vendor-keys':
-        window.promoteVendorKeys();
-        break;
-      case 'open-incident':
-        e.preventDefault();
-        window.openIncidentReport(d.id, { back: back() });
-        break;
-      case 'incident-status':
-        window.setIncidentStatus(d.id, d.status);
-        break;
-      case 'incident-remediation':
-        window.reportIncidentStep(d.id, d.stepId, Number(d.revision), d.evidence, d.status);
-        break;
-      case 'open-file':
-        e.preventDefault();
-        window.openFileDetail(d.path, { back: back() });
-        break;
-      case 'open-plan':
-        e.preventDefault();
-        window.openPlanDrawer(d.subject, { back: back() });
-        break;
-      case 'ask-plan':
-        e.preventDefault();
-        window.askAdvisorPlan(d.subject);
-        break;
-      case 'apply-agent-instruction':
-        e.preventDefault();
-        window.applyAgentInstruction(d.subject, d.revision);
-        break;
-      case 'mark-label':
-        e.preventDefault();
-        window.markLabel(d.subject, d.label);
-        break;
-      case 'file-reveal':
-      case 'file-open':
-        e.preventDefault();
-        window.fileAction(d.action === 'file-reveal' ? 'reveal' : 'open', d.path);
-        break;
-      case 'remove-source':
-        window.removeSource(d.source);
-        break;
-      case 'filter-session':
-        window.filterTimelineToSession(d.session);
-        break;
-      case 'session-current':
-        if (activeTab === 'home' && (telemetryData.sessions || []).find(s=>s.id===d.session)?.status === 'ended') { window.openRecentSessionResults(d.session,el); break; }
-        window.filterTimelineToSession(d.session).then(() => {
-          if (sessionWorkbench.selectedSessionId === d.session) window.showCurrentSessionStatus();
-        });
-        break;
-      case 'recent-session-results':
-        window.openRecentSessionResults(d.session,el); break;
-      case 'recent-work-home':
-        window.returnToRecentWork(); break;
-      case 'recent-work-refresh':
-        document.getElementById('session-daily')._recentOrder = null;
-        renderSessionDaily(); break;
-      case 'recent-work-all':
-        window.SA.clearRecentWorkReturn();
-        Object.assign(harnessFilter,{text:'',harnesses:{},liveOnly:false});
-        harnessFilterChanged(); switchTab('sessions'); sessionWorkbench.showList(); break;
-      case 'hook-session-open':
-        e.preventDefault();
-        if (!(telemetryData.sessions || []).some(s=>s.id===d.session)) break;
-        detailDrawer.close();
-        window.filterTimelineToSession(d.session).then(()=>{
-          if (sessionWorkbench.selectedSessionId===d.session) window.setSessionView('hooks');
-        });
-        break;
-      case 'hook-repair-check':
-        e.preventDefault();
-        openHookInspector('repair',d,{back:back() || detailDrawer.returnTarget()});
-        break;
-      case 'hook-diagnostic-copy':
-        e.preventDefault();
-        copyHookDiagnostic();
-        break;
-      case 'hook-evidence':
-        e.preventDefault();
-        openHookInspector('evidence',d,{back:back() || detailDrawer.returnTarget()});
-        break;
-      case 'hook-delivery-inspect':
-        e.preventDefault();
-        openHookInspector('delivery',d,{back:back() || detailDrawer.returnTarget()});
-        break;
-      case 'hook-setup':
-        e.preventDefault();
-        openHookSetup(d.harness,{back:back() || detailDrawer.returnTarget()});
-        break;
-      case 'session-status':
-        window.showCurrentSessionStatus();
-        break;
-      case 'filter-pids':
-        e.preventDefault();
-        window.filterTimelineToPids((d.pids || '').split(','), d.label);
-        break;
-      case 'view-family':
-        e.preventDefault();
-        window.openFamilyDrawer(d.key, { back: back() });
-        break;
-      case 'family-events': {
-        e.preventDefault();
-        const fam = familyByKey(d.key);
-        if (!fam) break;
-        const pids = [Number(fam.root_pid), ...(fam.processes || []).map(p => Number(p.pid))];
-        const label = familyLabel(fam, telemetryData.sessions);
-        const origin = detailDrawer.returnTarget()?.sessionReturn;
-        detailDrawer.close();
-        if (!window.openSessionFamilyEvents(origin, pids, label)) window.filterTimelineToPids([...new Set(pids)], label);
-        break;
-      }
-      case 'kill-family-orphans':
-        e.preventDefault();
-        e.stopPropagation();
-        window.killFamilyOrphans(d.key);
-        break;
-      case 'show-more':
-        e.preventDefault();
-        if (d.key === 'spend' && expandSpendDayRepositories(el)) break;
-        expandedLists.add(d.key || '');
-        if (d.key === 'events') renderNow(['events']);
-        else if (String(d.key).startsWith('agents:')) renderNow(['agents']);
-        else if (String(d.key).startsWith('pattern:')) renderNow(['attention', 'flags']);
-        else if (d.key === 'history') renderNow(['flags']);
-        else if (d.key === 'history-incidents') renderNow(['incidents']);
-        else if (d.key === 'spend') renderNow(['spend']);
-        else detailDrawer.fillFamily();
-        break;
-      case 'resource-control':
-        e.preventDefault();
-        e.stopPropagation();
-		window.resolveResourceControl(d.id, d.decision, d.session, d.intervention);
-        break;
-      case 'guard-resolve':
-        e.preventDefault();
-        window.resolveGuardPrompt(d.id, d.verdict, d.scope, d.expiry, d.category === 'kind');
-        break;
-      case 'guard-inspect':
-        e.preventDefault();
-        detailDrawer.close();
-        guardDecisions.inspect(d.id, el);
-        break;
-      case 'guard-result-dismiss':
-        guardDecisions.clear(); document.querySelector('.tab-btn[data-tab="home"]')?.focus({preventScroll:true}); break;
-      case 'guard-result-permissions':
-        guardDecisions.permissions(); break;
-      case 'guard-result-history':
-        guardDecisions.history(); break;
-      case 'session-guard-permissions':
-        window.openSessionGuardPermissions(d.id,d.session); break;
-      case 'edit-resource-policy':
-        window.openResourcePolicyEditor();
-        break;
-      case 'add-resource-override':
-        window.addResourceOverride(d.source);
-        break;
-      case 'remove-resource-override':
-        window.removeResourceOverride(d.index);
-        break;
-      case 'allow-host':
-        window.allowHost(d.agent, d.host);
-        break;
-      case 'bulk-allow':
-        window.bulkAllowHosts(d.agent, d.hosts);
-        break;
-      case 'assess-host':
-        window.assessHost(d.agent, d.host);
-        break;
-      case 'endpoint-detail':
-        e.preventDefault();
-        window.openEndpointDetail(d.host, d.agent, { back: back() });
-        break;
-      case 'notify-scope-add':
-        window.addNotifyScope();
-        break;
-      case 'notify-scope-remove':
-        window.removeNotifyScope(d.rule, d.workspace);
-        break;
-      case 'save-view':
-        window.saveCurrentView();
-        break;
-      case 'apply-view':
-        window.applyView(d.name);
-        break;
-      case 'remove-view':
-        window.removeView(d.name);
-        break;
-      case 'export':
-        window.exportData(d.what);
-        break;
-      case 'select-session':
-        window.selectSession(d.id);
-        break;
-      case 'session-list':
-        window.showSessionList();
-        break;
-      case 'show-ended-sessions':
-        showEndedSessions(el);
-        break;
-      case 'session-latest':
-        window.jumpToLatestSession();
-        break;
-      case 'session-view':
-        window.setSessionView(d.view);
-        break;
-      case 'view-monitoring': {
-        switchTab('home');
-        const heading = document.getElementById('coverage-title');
-        heading?.scrollIntoView({block:'start'});
-        heading?.focus({preventScroll:true});
-        break;
-      }
-      case 'hook-history-clear':
-        sessionWorkbench.setHookHistory({ query: '', outcome: 'all', sort: 'runs' });
-        break;
-      case 'memory-earlier':
-        window.loadEarlierSessionMemory();
-        break;
-      case 'memory-retry':
-        if (sessionWorkbench.selectedSessionId) sessionWorkbench.refresh('memory');
-        break;
-      case 'trace-retry':
-        window.retrySessionTrace();
-        break;
-      case 'session-coverage-guide': {
-        const data = sessionWorkbench.sessionOverview;
-        if (sessionEnded || d.id !== sessionWorkbench.selectedSessionId || data?.session_id !== d.id || sessionWorkbench.sessionOverviewState.error || !['guard','trace','payload'].includes(d.path)) break;
-        const path = data.coverage?.[d.path];
-        if (!path || path.state === 'stale') break;
-        const session = telemetryData.sessions?.find(s => s.id === d.id);
-        detailDrawer.setMode('session-coverage');
-        detailDrawer.setCopyVisible(false);
-        detailDrawer.open({ title: d.path === 'guard' ? 'Guard observations and setup' : 'Session observation sources', icon: 'history', body: html`<div class="session-coverage-guide">${raw(sessionCoverageGuideHTML(session, d.path, path))}</div>`, back: back() });
-        break;
-      }
-      case 'session-coverage-traffic':
-        window.openSessionCoverageTraffic(d.id, el);
-        break;
-      case 'session-overview-retry':
-        if (sessionWorkbench.selectedSessionId) sessionWorkbench.refresh('overview');
-        break;
-      case 'session-outcomes-retry':
-        if (sessionWorkbench.selectedSessionId) sessionWorkbench.refresh('results');
-        break;
-      case 'session-hooks-retry':
-        if (sessionWorkbench.selectedSessionId) sessionWorkbench.refresh('hooks');
-        break;
-      case 'session-permissions':
-        window.openSessionPermissions(d.review, d.session);
-        break;
-      case 'session-permissions-refresh':
-        window.refreshSessionPermissions();
-        break;
-      case 'session-permission-revoke':
-        window.revokeSessionPermission(d.id);
-        break;
-      case 'session-findings':
-        window.openSessionFindings(d.id, el);
-        break;
-      case 'session-events':
-        window.openSessionEvents(d.id, el);
-        break;
-      case 'event-history-earlier':
-      case 'event-history-newer':
-      case 'event-history-latest':
-        e.preventDefault();
-        window.pageSessionEvents(d.action.slice('event-history-'.length));
-        break;
-      case 'session-investigation-return':
-        window.returnToSessionInvestigation();
-        break;
-      case 'toggle-ended-sessions':
-        endedSessionsOpen[d.harness] = !endedSessionsOpen[d.harness];
-        sessionWorkbench.render();
-        break;
-      case 'session-list-view':
-        sessionWorkbench.setListView(d.view);
-        break;
-      case 'toggle-session-dup':
-        sessionDupOpen[(d.bucket ? d.bucket + '|' : '') + d.key] = el.getAttribute('aria-expanded') !== 'true';
-        sessionWorkbench.render();
-        break;
-      case 'toggle-family-dup':
-        familyDupOpen[d.key] = el.getAttribute('aria-expanded') !== 'true';
-        renderResourceMissionControl();
-        break;
-      case 'toggle-harness':
-        if (harnessFilter.harnesses[d.harness] === false) delete harnessFilter.harnesses[d.harness];
-        else harnessFilter.harnesses[d.harness] = false;
-        harnessFilterChanged();
-        break;
-      case 'all-harnesses':
-        harnessFilter.harnesses = {};
-        harnessFilterChanged();
-        break;
-      case 'clear-global-search':
-        globalSearch = '';
-        document.getElementById('global-search').value = '';
-        renderAll();
-        document.getElementById('global-search').focus({preventScroll:true});
-        break;
-      case 'clear-harness-filter':
-        clearHarnessFilter(el);
-        break;
-      case 'copy-report':
-        window.copySessionReport(d.id);
-        break;
-      case 'copy-path':
-        (navigator.clipboard ? navigator.clipboard.writeText(d.path || '') : Promise.reject(new Error('no clipboard'))).then(
-          () => showToast('Path copied', 'success'),
-          () => showToast('Copy failed — select the path from its tooltip', 'danger'));
-        break;
-      case 'mute-flag':
-        window.muteFlag(d.rule, d.host, d.agent);
-        break;
-      case 'mute-rule':
-        window.muteFlag(d.rule, '*', d.agent);
-        break;
-      case 'dismiss-flag':
-        window.dismissFlag(d.id);
-        break;
-      case 'refresh-finding-queue':
-        detailDrawer.close();
-        fetchTelemetry();
-        break;
-      case 'review-decision':
-        window.reviewAct(d.id, Number(d.revision), d.decision, d.scope ? {kind:d.scope,...(d.expiry ? {expiry:d.expiry} : {})} : undefined);
-        break;
-      case 'open-review-result':
-        e.preventDefault();
-        window.openReviewResult();
-        break;
-      case 'open-review-result-permissions':
-        e.preventDefault();
-        window.openReviewResultPermissions();
-        break;
-      case 'dismiss-review-result':
-        e.preventDefault();
-        window.dismissReviewResult();
-        document.querySelector('.tab-btn[data-tab="home"]')?.focus({ preventScroll: true });
-        break;
-      case 'revoke-scope':
-        window.revokeScope(d.id);
-        break;
-      case 'review-page':
-        window.loadReviewPage(d.after);
-        break;
-      case 'explain-act':
-        if (d.patternKey) window.patternAct(d.patternKey, d.actionId, d.host);
-        else window.explainAct(d.flagId, d.actionId, d.host);
-        break;
-      case 'explain-allow-org':
-        window.explainAllowOrg(d.flagId, d.org);
-        break;
-      case 'routine-act':
-        window.routineAct(d.routineKey, d.actionId);
-        break;
-      case 'retriage':
-        window.retriageFlag(d.id);
-        break;
-      case 'open-flag':
-        e.preventDefault();
-        window.openFlagDetail(d.id, { back: back() });
-        break;
-      case 'open-uninspected':
-        e.preventDefault();
-        window.openUninspected({ back: back() });
-        break;
-      case 'goto-top':
-        e.preventDefault();
-        window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
-        break;
-      case 'retry-posture':
-        fetchTelemetry({ full: true });
-        break;
-      case 'clear-scope':
-        e.preventDefault();
-        window.clearTimelineSession();
-        break;
-      case 'select-spend-day':
-        e.preventDefault();
-        selectSpendDay(d.day);
-        break;
-      case 'reset-spend-day':
-        e.preventDefault();
-        resetSpendDay(true);
-        break;
-      case 'goto-protection':
-        e.preventDefault();
-        switchTab('protection/' + d.protectionView);
-        break;
-      case 'select-attention':
-        e.preventDefault();
-        selectAttention(d.needKind + ':' + d.needId);
-        break;
-      case 'goto-tab':
-        e.preventDefault();
-        window.SA.clearRecentWorkReturn?.();
-        switchTab(d.tab, { group: d.group });
-        break;
-      case 'policy-refresh':
-        e.preventDefault();
-        loadPolicy();
-        break;
-      case 'workspace-permissions':
-        e.preventDefault();
-        window.openWorkspacePermissions(d.session,el);
-        break;
-      case 'permission-session': {
-        e.preventDefault();
-        const record = policyState.scopes?.find(r=>r.id===d.id), auth=handoffGeneration;
-        if (sessionEnded || !record?.session_id) break;
-        window.SA.clearSessionInvestigation();
-        openConsoleContext({route:'sessions',session:record.session_id},auth).then(()=>{
-          if (!sessionEnded && auth===handoffGeneration && activeTab==='sessions' && sessionWorkbench.selectedSessionId===record.session_id) window.showCurrentSessionStatus();
-        });
-        break;
-      }
-      case 'permission-filter-clear':
-        e.preventDefault();
-        policyState.scopeWorkspace='all'; policyState.scopeStatus='all'; renderNow(['policy']);
-        document.getElementById('permission-workspace')?.focus({preventScroll:true});
-        break;
-      case 'permission-broader':
-        e.preventDefault();
-        document.getElementById('broader-policies-title')?.scrollIntoView({block:'start'});
-        document.getElementById('broader-policies-title')?.focus({preventScroll:true});
-        break;
-      case 'policy-refresh-report':
-        e.preventDefault();
-        loadPolicy(d.kind);
-        break;
-      case 'open-config':
-        e.preventDefault();
-        (async () => {
-          try {
-            const res = await apiFetch('/ui/open-config', { method: 'POST' });
-            if (!res.ok) throw new Error((await res.text()).trim() || String(res.status));
-            showToast('Opening the active config file', 'info');
-          } catch (err) {
-            showToast(`Could not open config: ${err.message || err}`, 'danger');
-          }
-        })();
-        break;
-      case 'forget-expected':
-        e.preventDefault();
-        window.forgetExpected(d.key);
-        break;
-      case 'agent-refresh':
-        e.preventDefault();
-        loadAgent();
-        break;
-      case 'agent-jump-latest':
-        e.preventDefault();
-        jumpToLatestAgentMessage();
-        break;
-      case 'agent-panel':
-        e.preventDefault();
-        setAgentPanel(d.panel, true);
-        break;
-      case 'agent-close-panel':
-        e.preventDefault();
-        setAgentPanel('');
-        break;
-      case 'agent-quick': {
-        e.preventDefault();
-        const prompt = agentQuickPrompt(d.command);
-        if (!prompt || !agentInput || !agentState.status?.enabled || agentState.status.reason || agentBusy()) break;
-        agentInput.value = [agentInput.value.trim(), prompt].filter(Boolean).join('\n\n').slice(0, 8000);
-        agentInput.focus();
-        break;
-      }
-      case 'agent-analyze':
-        e.preventDefault();
-        window.analyzeAgentActivity();
-        break;
-      case 'agent-save-recommendation':
-        e.preventDefault();
-        window.saveAgentRecommendation(Number(d.message));
-        break;
-      case 'agent-dismiss-recommendation':
-        e.preventDefault();
-        window.dismissAgentRecommendation(Number(d.message));
-        break;
-      case 'agent-control':
-        e.preventDefault();
-        (async () => {
-          try {
-            await agentFetch('/agent/control', { method: 'POST', body: { action: d.control } });
-            await loadAgent(['status', 'chat']);
-          } catch (err) {
-            showToast('Control unavailable: ' + (err.message || err), 'danger');
-          }
-        })();
-        break;
-      case 'agent-forget-memory':
-        e.preventDefault();
-        (async () => {
-          if (!await window.saConfirm('Forget all retained facts and session summaries? Conversation records, plans and runs stay.',
-            { title: 'Forget retained facts', okLabel: 'Forget', danger: true })) return;
-          try {
-            await agentFetch('/agent/memory', { method: 'DELETE' });
-            await loadAgent(['memory', 'status']);
-          } catch (err) {
-            showToast('Memory not cleared: ' + (err.message || err), 'danger');
-          }
-        })();
-        break;
-      case 'agent-clear':
-        e.preventDefault();
-        window.clearAgentChat();
-        break;
-      case 'agent-save-plan':
-        e.preventDefault();
-        window.saveAgentRequest();
-        break;
-      case 'agent-run-local':
-        e.preventDefault();
-        window.runLocalAgentAction(Number(d.message));
-        break;
-      case 'agent-save-proposal':
-        e.preventDefault();
-        window.saveAgentProposal(Number(d.message));
-        break;
-      case 'agent-dispatch':
-        e.preventDefault();
-        window.dispatchAgent({ planId: Number(d.plan), mode: d.mode });
-        break;
-      case 'agent-dispatch-proposal':
-        e.preventDefault();
-        window.dispatchAgent({ messageId: Number(d.message), mode: d.mode });
-        break;
-      case 'agent-plan-delete':
-        e.preventDefault();
-        window.deleteAgentPlan(Number(d.plan));
-        break;
-      case 'agent-skill':
-        e.preventDefault();
-        window.showAgentSkill(d.skill);
-        break;
-      case 'agent-copy':
-        e.preventDefault();
-        (navigator.clipboard ? navigator.clipboard.writeText(d.text || '') : Promise.reject(new Error('no clipboard'))).then(
-          () => showToast('Copied', 'success'),
-          () => showToast('Copy failed — select the text instead', 'danger'));
-        break;
-      case 'unmute':
-        window.unmuteFlag(d.rule, d.host, d.agent);
-        break;
-      case 'open-fda':
-        e.preventDefault();
-        window.openFDASettings();
-        break;
-    }
+    actionDispatcher.dispatch(d.action, { e, el, d, back });
   });
 
   // The toast host is a top-layer popover shown while it holds a toast.

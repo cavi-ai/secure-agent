@@ -305,10 +305,10 @@ test('Clear filter preserves Live only and resets shared controls before returni
     assert.equal(calls.at(-1), fromSessions ? 'sessions' : originKind === 'agents' ? 'agents' : 'agents-render');
     if (!fromSessions) assert.equal(panel.dataset.pane, 'detail', 'Agents and unrelated origins never change the Sessions pane');
   }
-  const actionStart = app.indexOf("      case 'clear-harness-filter':");
-  const action = app.slice(actionStart, app.indexOf("      case 'copy-report':", actionStart));
+  const actionStart = app.indexOf("    'clear-harness-filter':");
+  const action = app.slice(actionStart, app.indexOf("\n    'copy-report':", actionStart));
   const origin = {}, invocations = [];
-  vm.runInNewContext('switch ("clear-harness-filter") {' + action + '}', {el: origin, clearHarnessFilter: el => invocations.push(el)});
+  vm.runInNewContext('({' + action + "})['clear-harness-filter']({ el })", {el: origin, clearHarnessFilter: el => invocations.push(el)});
   assert.deepEqual(invocations, [origin], 'the delegated action passes its actual origin to the recovery helper');
 });
 

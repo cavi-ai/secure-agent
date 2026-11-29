@@ -39,7 +39,14 @@ extension DaemonClientError: LocalizedError {
 
 /// The surface AppState (and tests) use. DaemonClient conforms; tests stub it.
 public protocol DaemonClientProtocol: Sendable {
+    var socketPath: String { get }
     func fetchStatus() async throws -> StatusResponse
+    func fetchDoctor() async throws -> DaemonDoctorReportModel
+    func markLossSeen() async throws
+    func startCoverageProbe(harness: String) async throws -> CoverageProbeChallengeModel
+    func finishCoverageProbe(id: String, passed: Bool) async throws -> CoverageProbeReceiptModel
+    func fetchRouting() async throws -> RoutingInfo
+    func registerSecrets() async throws -> [String]
     func fetchResources() async throws -> ResourceSnapshotModel
     func fetchFlags(limit: Int) async throws -> [FlagModel]
     func fetchIncidents(limit: Int) async throws -> [IncidentReportModel]

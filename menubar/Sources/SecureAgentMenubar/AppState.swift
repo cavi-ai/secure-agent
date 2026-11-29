@@ -18,7 +18,6 @@ public final class AppState: ObservableObject {
     @Published public private(set) var resources: ResourceSnapshotModel?
     @Published public private(set) var flags: [FlagModel] = []
     @Published public private(set) var incidents: [IncidentReportModel] = []
-    @Published public private(set) var events: [EventModel] = []
     @Published public private(set) var connected = false
     @Published public var isPaused = false
     @Published public private(set) var guardRules: [GuardRuleModel] = []
@@ -442,7 +441,6 @@ public final class AppState: ObservableObject {
             self.lastError = staleDataWarning ?? actionError
             self.transportFailureStreak = 0
             if wasDisconnected { self.scheduleTimer(self.connectedPollInterval) }
-            self.eventsRefreshTick += 1
             self.processNewFlags(flags)
             // Withdraw banners for flags the operator already dealt with —
             // dismissed in either UI, muted, or retro-acknowledged daemon-
@@ -500,7 +498,6 @@ public final class AppState: ObservableObject {
             self.resources = nil
             self.flags = []
             self.incidents = []
-            self.events = []
             self.guardRules = []
             self.posture = nil
             self.pendingGuard = nil
@@ -1153,10 +1150,6 @@ public final class AppState: ObservableObject {
     }
 
     // MARK: - Process tree
-
-    /// Incremented on every successful fetch; the process detail sheet keys
-    /// its live-tail task on this so each poll appends fresh transcript rows.
-    @Published public private(set) var eventsRefreshTick = 0
 
     public var activeAgents: [AgentSummaryModel] { status?.agents ?? [] }
 

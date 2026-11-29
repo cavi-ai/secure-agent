@@ -438,6 +438,15 @@ public struct CoverageProbeChallengeModel: Codable, Sendable {
     public let hookPath: String
     public let path: String
     public let expiresAt: String
+
+    public init(id: String, harness: String, hookPath: String, path: String = "", expiresAt: String = "") {
+        self.id = id
+        self.harness = harness
+        self.hookPath = hookPath
+        self.path = path
+        self.expiresAt = expiresAt
+    }
+
     enum CodingKeys: String, CodingKey { case id, harness, path; case hookPath = "hook_path", expiresAt = "expires_at" }
 }
 
@@ -447,6 +456,15 @@ public struct CoverageProbeReceiptModel: Codable, Sendable {
     public let checkedAt: String
     public let state: String
     public let detail: String
+
+    public init(harness: String, hookPath: String = "", checkedAt: String = "", state: String = "passed", detail: String = "") {
+        self.harness = harness
+        self.hookPath = hookPath
+        self.checkedAt = checkedAt
+        self.state = state
+        self.detail = detail
+    }
+
     enum CodingKeys: String, CodingKey { case harness, state, detail; case hookPath = "hook_path", checkedAt = "checked_at" }
 }
 
@@ -590,6 +608,10 @@ public struct DaemonDoctorCheckModel: Codable, Sendable, Equatable {
 /// list decodes as no checks.
 public struct DaemonDoctorReportModel: Codable, Sendable {
     public let checks: [DaemonDoctorCheckModel]
+
+    public init(checks: [DaemonDoctorCheckModel] = []) {
+        self.checks = checks
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

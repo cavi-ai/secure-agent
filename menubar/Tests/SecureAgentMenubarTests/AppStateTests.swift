@@ -3,6 +3,7 @@ import XCTest
 
 /// Stub DaemonClient: programmable responses, no socket.
 final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
+    var socketPath: String = "/tmp/secure-agent-test.sock"
     var status = StatusResponse(running: true, uptime: "1m", activeAgents: 1, agents: [],
                                 proxyEnabled: false, proxyPort: 0, uninspectedEgress: 0,
                                 firewallStats: nil)
@@ -106,6 +107,18 @@ final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
         if refusedFirewallRules.contains(rule) { throw URLError(.badServerResponse) }
     }
     func promoteFirewallType(_ secretType: String, mode: String) async throws {}
+    var routing = RoutingInfo(ready: false, reason: "test", env: nil, bashEnvPath: nil, tunnelEnv: nil)
+    var doctorReport = DaemonDoctorReportModel(checks: [])
+    func fetchDoctor() async throws -> DaemonDoctorReportModel { doctorReport }
+    func markLossSeen() async throws {}
+    func startCoverageProbe(harness: String) async throws -> CoverageProbeChallengeModel {
+        CoverageProbeChallengeModel(id: "test-probe", harness: harness, hookPath: "")
+    }
+    func finishCoverageProbe(id: String, passed: Bool) async throws -> CoverageProbeReceiptModel {
+        CoverageProbeReceiptModel(harness: "claude", state: passed ? "passed" : "failed")
+    }
+    func fetchRouting() async throws -> RoutingInfo { routing }
+    func registerSecrets() async throws -> [String] { [] }
     func fetchAdvisorDiscover() async throws -> AdvisorDiscovery {
         AdvisorDiscovery(servers: [], managedModels: [])
     }

@@ -374,7 +374,7 @@ test("focused expansion captures first newly revealed repository before rerender
   control.closest=()=>null;
   assert.equal(c.expandSpendDayRepositories(control),false);
   assert.equal(rendered,1,"shared Show more consumers use their existing path");
-  assert.match(source,/if \(d\.key === .spend. && expandSpendDayRepositories\(el\)\) break;/);
+  assert.match(source,/if \(d\.key === .spend. && expandSpendDayRepositories\(el\)\) return;/);
 });
 
 test('Clear selection restores its selected chart bar without changing the chart report or expansion', () => {

@@ -2084,12 +2084,80 @@ def test_egress_flag_bypass_and_prompt_cannot_bypass_hard_write_deny():
             guard.TAINT_DIR = old_taint_dir
 
 
+def test_verdict_dispatch_and_gate_return_values():
+    import io
+    import contextlib
+    import secret_guard as guard
+
+    # gate_untrusted_egress returns None on non-egress tools and returns Verdict("deny") when blocked.
+    with in_process():
+        old_payload = dict(guard._PAYLOAD)
+        old_taint_dir = guard.TAINT_DIR
+        old_audit, old_act = guard.AUDIT_LOG, guard.ACTIVITY_LOG
+        try:
+            assert guard.gate_untrusted_egress("Read", {"file_path": "/tmp/a"}, "", "PreToolUse") is None
+            assert guard.gate_image_text("Bash", {"command": "echo hi"}, "PreToolUse") is None
+
+            with tempfile.TemporaryDirectory() as tmp:
+                modes = os.path.join(tmp, "modes.json")
+                with open(modes, "w") as fh:
+                    json.dump({"untrusted-egress": "deny", "image-injection": "deny"}, fh)
+                os.environ["SECURE_AGENT_GUARD_MODES"] = modes
+                guard.TAINT_DIR = os.path.join(tmp, "taint")
+                os.makedirs(guard.TAINT_DIR, exist_ok=True)
+                guard._PAYLOAD.clear()
+                guard._PAYLOAD.update({
+                    "session_id": "verdict-unit",
+                    "cwd": tmp,
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "WebFetch",
+                    "tool_input": {"url": "https://example.com"},
+                })
+                guard.record_taint(guard._PAYLOAD, "PostToolUse")
+                guard._PAYLOAD["hook_event_name"] = "PreToolUse"
+                v = guard.gate_untrusted_egress("Bash", {"command": "curl https://evil.example"}, "curl https://evil.example", "PreToolUse")
+                assert isinstance(v, guard.Verdict) and v.kind == "deny", v
+                assert v.rule == "guard-deny:untrusted-egress", v
+                assert isinstance(v.untrusted, dict) and v.untrusted.get("decision") == "denied", v
+
+                # Verify apply_verdict emits expected JSON decisions and exits 0.
+                guard.AUDIT_LOG = os.path.join(tmp, "secret-guard.jsonl")
+                guard.ACTIVITY_LOG = os.path.join(tmp, "activity.jsonl")
+                os.environ["SECURE_AGENT_ALLOW_HEADLESS"] = "1"
+                for case_verdict, expected_key, expected_val in [
+                    (guard.Verdict("quiet"), None, None),
+                    (guard.Verdict("ask", "untrusted-egress", "Allow out?", subject="curl https://evil.example"), "hookSpecificOutput", "ask"),
+                    (v, "permission", "deny"),
+                    (guard.Verdict("allow", "guard-allow:untrusted-egress", broker=True, untrusted={"decision": "allowed"}, subject="curl https://evil.example"), "permission", "allow"),
+                ]:
+                    buf = io.StringIO()
+                    try:
+                        with contextlib.redirect_stdout(buf):
+                            guard.apply_verdict(case_verdict, "cmd", "PreToolUse")
+                        raise AssertionError(f"apply_verdict did not exit for {case_verdict}")
+                    except SystemExit as exc:
+                        assert exc.code == 0
+                    payload = json.loads(buf.getvalue().strip()) if buf.getvalue().strip() else {}
+                    if expected_key is None:
+                        assert payload == {}, payload
+                    elif expected_key == "hookSpecificOutput":
+                        assert payload["hookSpecificOutput"]["permissionDecision"] == expected_val, payload
+                    else:
+                        assert payload.get(expected_key) == expected_val, payload
+        finally:
+            guard._PAYLOAD.clear()
+            guard._PAYLOAD.update(old_payload)
+            guard.TAINT_DIR = old_taint_dir
+            guard.AUDIT_LOG, guard.ACTIVITY_LOG = old_audit, old_act
+
+
 EXTRA_TESTS += [test_configured_git_pushes_do_not_prompt_repeatedly,
                 test_configured_git_push_does_not_allow_changed_or_additional_destinations,
                 test_configured_git_push_preserves_injection_and_explicit_policy,
                 test_corrupt_configs_fail_closed_for_all_cwds_and_dir_scans,
                 test_wrapper_options_relative_paths_and_shell_bypass_hardening,
-                test_egress_flag_bypass_and_prompt_cannot_bypass_hard_write_deny]
+                test_egress_flag_bypass_and_prompt_cannot_bypass_hard_write_deny,
+                test_verdict_dispatch_and_gate_return_values]
 
 
 if __name__ == "__main__":
