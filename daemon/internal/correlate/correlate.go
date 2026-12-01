@@ -647,7 +647,7 @@ func (c *Correlator) observeLocked(e event.Event) []model.Flag {
 		// transiting the proxy (routed traffic targets 127.0.0.1). Record it as a
 		// coverage metric; do not flag (that would alarm on every github/npm call).
 		if !isLocalhost(e.RemoteHost) {
-			key := info.Name + "|" + e.RemoteHost
+			key := info.Name + "|" + strings.ToLower(e.RemoteHost)
 			if e2, known := c.uninspected[key]; known {
 				e2.count++
 				e2.lastSeen = e.TS

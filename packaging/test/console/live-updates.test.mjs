@@ -305,3 +305,51 @@ test('ending a session cancels all refreshes and ignores already queued callback
   assert.equal(deltas, 1);
   assert.equal(f.timers.pending.size, 0);
 });
+
+test('connectConsoleStream handles CRLF frames, metadata fields, and multiline data', async () => {
+  const context = vm.createContext({ AbortController, TextDecoder });
+  vm.runInContext(source, context);
+  const timers = clock();
+  const received = [];
+  let body;
+  const stream = context.connectConsoleStream((_path, opts) => new Response(new ReadableStream({
+    start(controller) {
+      body = controller;
+      opts.signal.addEventListener('abort', () => controller.error(opts.signal.reason));
+    }
+  }), { headers: { 'Content-Type': 'text/event-stream' } }), timers);
+  stream.addEventListener('flag', frame => received.push(frame.data));
+  const part1 = 'id: 42\r\nretry: 5000\r\nevent: flag\r\ndata: line1\r';
+  const part2 = '\ndata: line2\r\n: heartbeat\r\n\r\n';
+  body.enqueue(new TextEncoder().encode(part1));
+  body.enqueue(new TextEncoder().encode(part2));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(received, ['line1\nline2']);
+  stream.close();
+});
+
+test('connectConsoleStream retries transient 502 responses instead of closing permanently', async () => {
+  const context = vm.createContext({ AbortController, TextDecoder });
+  vm.runInContext(source, context);
+  const timers = clock();
+  let attempts = 0, opened = 0, errored = 0;
+  const stream = context.connectConsoleStream((_path, opts) => {
+    attempts++;
+    if (attempts === 1) return new Response('bad gateway', { status: 502 });
+    return new Response(new ReadableStream({
+      start(controller) {
+        opts.signal.addEventListener('abort', () => controller.error(opts.signal.reason));
+      }
+    }), { headers: { 'Content-Type': 'text/event-stream' } });
+  }, timers);
+  stream.onopen = () => { opened++; };
+  stream.onerror = () => { errored++; };
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stream.closed, false);
+  assert.equal(errored, 1);
+  timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(attempts, 2);
+  assert.equal(opened, 1);
+  stream.close();
+});

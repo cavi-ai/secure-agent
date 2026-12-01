@@ -324,3 +324,22 @@ test('findings markup: muted rows', () => {
   assert.equal(h.ctx.muteRowHTML({ rule: H, host: H, agent: H }), row(`${E} · ${E} · ${E}`, E, E));
   assert.equal(h.ctx.muteRowHTML({ rule: H, host: '*' }), row(`${E} · all hosts`, '*', ''));
 });
+
+test('findings search matches session_id and structured evidence items', () => {
+  const flag = {
+    id: 'f-search', rule: 'sensitive-read', agent: 'claude', session_id: 'sess-alpha-99',
+    workspace: '/repo/app', evidence: [{ label: 'keyfile', sub: 'secret_token.env' }]
+  };
+  let rendered = 0;
+  const setup = search => load({
+    ...flagsSA({ globalSearchTerm: () => search }),
+    t: { flags: [flag], patterns: [], flagsView: [flag], routine: [], reviews: { reviews: [] } }
+  }, ['flags-list', 'badge-flags-count']);
+  for (const needle of ['sess-alpha-99', 'secret_token.env']) {
+    const h = setup(needle);
+    h.ctx.patchLog = (_c, rows) => { rendered = rows.length; return rows; };
+    h.ctx.flagRow = f => ({ key: f.id });
+    h.ctx.renderFlags();
+    assert.equal(rendered, 1, `expected match for ${needle}`);
+  }
+});

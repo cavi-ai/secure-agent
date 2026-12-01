@@ -1757,3 +1757,70 @@ test('harness All resets exclusions and only represents the unfiltered harness s
   const subset = harnessPillsHTML(['claude', 'codex'], {codex:false});
   assert.match(subset, /data-action="all-harnesses" aria-pressed="false">All/);
 });
+
+test('patchList skips rendering unchanged hashed items', () => {
+  let htmlCalls = 0;
+  const makeNode = (htmlText = '') => {
+    const node = {
+      nodeType: 1, tagName: 'LI', innerHTML: htmlText, childNodes: [],
+      nextSibling: null,
+      replaceWith(fresh) {
+        const idx = container.childNodes.indexOf(node);
+        if (idx >= 0) container.childNodes[idx] = fresh;
+      },
+      remove() {
+        const idx = container.childNodes.indexOf(node);
+        if (idx >= 0) container.childNodes.splice(idx, 1);
+      },
+      querySelectorAll: () => [],
+    };
+    return node;
+  };
+  const container = {
+    childNodes: [],
+    get firstChild() { return this.childNodes[0] || null; },
+    ownerDocument: {
+      createElement() {
+        return {
+          _html: '',
+          firstElementChild: null,
+          set innerHTML(v) {
+            this._html = v;
+            this.firstElementChild = makeNode(v);
+          },
+          querySelectorAll: () => [],
+        };
+      }
+    },
+    insertBefore(node, ref) {
+      const existing = this.childNodes.indexOf(node);
+      if (existing >= 0) this.childNodes.splice(existing, 1);
+      const idx = ref ? this.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) this.childNodes.splice(idx, 0, node);
+      else this.childNodes.push(node);
+      for (let i = 0; i < this.childNodes.length; i++) {
+        this.childNodes[i].nextSibling = this.childNodes[i + 1] || null;
+      }
+    },
+  };
+  const items = [{ id: '1', v: 'a' }, { id: '2', v: 'b' }];
+  const opts = { key: x => x.id, hash: x => x.v, html: x => { htmlCalls++; return `<li>${x.v}</li>`; } };
+  ctx.patchList(container, items, opts);
+  assert.equal(htmlCalls, 2);
+  ctx.patchList(container, items, opts);
+  assert.equal(htmlCalls, 2, 'unchanged hashed items must not re-run opts.html');
+  ctx.patchList(container, [{ id: '1', v: 'a' }, { id: '2', v: 'c' }], opts);
+  assert.equal(htmlCalls, 3, 'only changed item re-runs opts.html');
+});
+
+test('ruleTitle reflects updated SA.t.flags arrays and eventWho accepts Map or Array sessions', () => {
+  vm.runInContext('var window = { SA: { t: { flags: [{ rule: "custom-r", title: "First Title" }] } } };', ctx);
+  assert.equal(ctx.ruleTitle('custom-r'), 'First Title');
+  vm.runInContext('window.SA.t.flags = [{ rule: "custom-r", title: "Updated Title" }];', ctx);
+  assert.equal(ctx.ruleTitle('custom-r'), 'Updated Title');
+
+  const sessions = [{ id: 's-1', harness: 'claude', repo: 'app', branch: 'main' }];
+  const sessionMap = new Map(sessions.map(s => [s.id, s]));
+  assert.equal(ctx.eventWho({ pid: 0, session_id: 's-1' }, sessions, '').harness, 'claude');
+  assert.equal(ctx.eventWho({ pid: 0, session_id: 's-1' }, sessionMap, '').text, 'app@main');
+});

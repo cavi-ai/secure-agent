@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UserNotifications
 
 public final class NotificationManager: NSObject, @unchecked Sendable {
@@ -16,11 +17,13 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     /// clock and reconcile seam.
     override init() { super.init() }
 
+    private let authState = OSAllocatedUnfairLock(initialState: (granted: false, resolved: false))
+
     /// Whether the user granted notification permission. When denied, security
     /// alerts would vanish silently — the app surfaces this state instead.
-    public private(set) var authorizationGranted = false
+    public var authorizationGranted: Bool { authState.withLock { $0.granted } }
     /// Set after the first authorization query completes.
-    public private(set) var authorizationResolved = false
+    public var authorizationResolved: Bool { authState.withLock { $0.resolved } }
 
     public func requestAuthorization() {
         guard isSupported else {
@@ -32,8 +35,10 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
             if let error = error {
                 print("[secure-agent-menubar] Notification auth error: \(error)")
             }
-            self.authorizationGranted = granted
-            self.authorizationResolved = true
+            self.authState.withLock { state in
+                state.granted = granted
+                state.resolved = true
+            }
             if !granted {
                 NSLog("[secure-agent] WARNING: notification permission denied — security alerts will not be shown")
             }

@@ -1101,6 +1101,7 @@ function createSessionWorkbench({ apiFetch, renderNow, onSelect = () => {} }) {
     sessionOutcomesAt: 0,
     sessionHooks: null,
     sessionHooksState: { loading: false, error: '' },
+    sessionHooksGeneration: 0,
     sessionHooksAt: 0,
     sessionHookHistory: { query: '', outcome: 'all', sort: 'runs' },
     // Reading state belongs to a session and a mode, not to a telemetry render.
@@ -1209,8 +1210,8 @@ async function sessionWorkbenchLoadHooks(s, id, force = true) {
   if (!id || id !== s.selectedSessionId || s.sessionHooksState.loading) return;
   if (!force && Date.now() - s.sessionHooksAt < 5000) return;
   s.sessionHooksAt = Date.now();
-  const generation = s.sessionMemoryGeneration;
-  const current = () => id === s.selectedSessionId && generation === s.sessionMemoryGeneration;
+  const generation = ++s.sessionHooksGeneration;
+  const current = () => id === s.selectedSessionId && generation === s.sessionHooksGeneration;
   s.sessionHooksState = { loading: true, error: s.sessionHooksState.error };
   s.renderNow(['sessions']);
   try {
@@ -1271,6 +1272,7 @@ function sessionWorkbenchResetMemory(s) {
   s.sessionOutcomesAt = 0;
   s.sessionHooks = null;
   s.sessionHooksState = { loading: false, error: '' };
+  s.sessionHooksGeneration++;
   s.sessionHooksAt = 0;
   s.sessionHookHistory = { query: '', outcome: 'all', sort: 'runs' };
 }
@@ -1359,7 +1361,7 @@ async function sessionWorkbenchLoadTimeline(s, id, force) {
   s.sessionTimelineAt = Date.now();
   const request = ++s.sessionTimelineRequest;
   const current = () => id === s.selectedSessionId && generation === s.sessionMemoryGeneration
-    && request === s.sessionTimelineRequest && s.sessionView === 'trace';
+    && request === s.sessionTimelineRequest;
   s.sessionTimelineState = { ...s.sessionTimelineState, loading: true };
   s.renderNow(['sessions']);
   try {
@@ -1374,7 +1376,7 @@ async function sessionWorkbenchLoadTimeline(s, id, force) {
     if (!current()) return;
     s.sessionTimelineState = { ...s.sessionTimelineState, loading: false, error: 'unavailable' };
   }
-  if (current()) s.renderNow(['sessions']);
+  if (current() && s.sessionView === 'trace') s.renderNow(['sessions']);
 }
 
 function sessionWorkbenchRetryTrace(s) {
@@ -1691,6 +1693,7 @@ function sessionWorkbenchInvalidate(s) {
   s.sessionTimelineRequest++;
   s.sessionOverviewGeneration++;
   s.sessionOutcomesGeneration++;
+  s.sessionHooksGeneration++;
   s.sessionMemoryState = { ...s.sessionMemoryState, loading: false, loadingEarlier: false };
   s.sessionTimelineState = { ...s.sessionTimelineState, loading: false, error: 'unavailable' };
   s.sessionOverviewState = { loading: false, error: 'unavailable' };

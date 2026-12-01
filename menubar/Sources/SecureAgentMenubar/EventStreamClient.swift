@@ -17,6 +17,9 @@ public struct SSEParser {
     /// buffer without bound. The daemon's frames are small JSON objects.
     private static let maxBufferedBytes = 1 << 20
 
+    private static let lfSep = Data("\n\n".utf8)
+    private static let crlfSep = Data("\r\n\r\n".utf8)
+
     public init() {}
 
     public mutating func append(_ chunk: Data) -> [SSEFrame] {
@@ -26,8 +29,7 @@ public struct SSEParser {
             return []
         }
         var frames: [SSEFrame] = []
-        let separator = Data("\n\n".utf8)
-        while let range = buffer.range(of: separator) {
+        while let range = Self.nextSeparatorRange(in: buffer) {
             let block = buffer.subdata(in: 0..<range.lowerBound)
             buffer.removeSubrange(0..<range.upperBound)
             if let frame = Self.parse(block) {
@@ -37,11 +39,27 @@ public struct SSEParser {
         return frames
     }
 
+    private static func nextSeparatorRange(in data: Data) -> Range<Data.Index>? {
+        let lf = data.range(of: lfSep)
+        let crlf = data.range(of: crlfSep)
+        switch (lf, crlf) {
+        case let (.some(a), .some(b)):
+            return a.lowerBound <= b.lowerBound ? a : b
+        case let (.some(a), .none):
+            return a
+        case let (.none, .some(b)):
+            return b
+        case (.none, .none):
+            return nil
+        }
+    }
+
     static func parse(_ block: Data) -> SSEFrame? {
         var event = "message"
         var dataLines: [String] = []
-        for lineBytes in block.split(separator: 0x0A, omittingEmptySubsequences: false) {
-            guard let line = String(data: Data(lineBytes), encoding: .utf8) else { continue }
+        for rawLine in block.split(separator: 0x0A, omittingEmptySubsequences: false) {
+            let trimmed = rawLine.last == 0x0D ? rawLine.dropLast() : rawLine[...]
+            guard let line = String(data: Data(trimmed), encoding: .utf8) else { continue }
             if line.hasPrefix(":") { continue } // comment / heartbeat
             if let v = line.dropPrefix("event:") {
                 event = v
@@ -145,9 +163,11 @@ public extension DaemonClient {
                 var noSignal: Int32 = 1
                 setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
 
-                // Recv timeout implements the idle watchdog: heartbeats reset it.
+                // Send/recv timeouts implement the idle watchdog: heartbeats reset recv.
                 var tv = timeval(tv_sec: DaemonClient.streamIdleTimeoutSeconds, tv_usec: 0)
                 setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+                var sndTv = timeval(tv_sec: DaemonClient.ioTimeoutSeconds, tv_usec: 0)
+                setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sndTv, socklen_t(MemoryLayout<timeval>.size))
 
                 var addr = sockaddr_un()
                 addr.sun_family = sa_family_t(AF_UNIX)
@@ -162,15 +182,44 @@ public extension DaemonClient {
                 }
                 let addrLen = socklen_t(MemoryLayout<sa_family_t>.size + pathBytes.count)
                 try fdBox.checkCancellation()
+                let flags = fcntl(fd, F_GETFL)
+                _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
                 let connRes = withUnsafePointer(to: &addr) {
                     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                         Darwin.connect(fd, $0, addrLen)
                     }
                 }
                 try fdBox.checkCancellation()
-                guard connRes == 0 else {
-                    throw DaemonClientError.transport("connect failed: \(String(cString: strerror(errno)))")
+                if connRes != 0 {
+                    guard errno == EINPROGRESS else {
+                        throw DaemonClientError.transport("connect failed: \(String(cString: strerror(errno)))")
+                    }
+                    let deadline = DispatchTime.now().uptimeNanoseconds &+ UInt64(DaemonClient.ioTimeoutSeconds) * 1_000_000_000
+                    var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    while true {
+                        try fdBox.checkCancellation()
+                        let now = DispatchTime.now().uptimeNanoseconds
+                        guard now < deadline else {
+                            throw DaemonClientError.transport("connect timed out")
+                        }
+                        let remainingMs = Int32(min((deadline - now + 999_999) / 1_000_000, UInt64(Int32.max)))
+                        let ready = Darwin.poll(&pfd, 1, remainingMs)
+                        try fdBox.checkCancellation()
+                        if ready > 0 { break }
+                        if ready == 0 {
+                            throw DaemonClientError.transport("connect timed out")
+                        }
+                        if errno == EINTR { continue }
+                        throw DaemonClientError.transport("connect failed: \(String(cString: strerror(errno)))")
+                    }
+                    var soErr: Int32 = 0
+                    var soLen = socklen_t(MemoryLayout<Int32>.size)
+                    getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen)
+                    guard soErr == 0 else {
+                        throw DaemonClientError.transport("connect failed: \(String(cString: strerror(soErr)))")
+                    }
                 }
+                _ = fcntl(fd, F_SETFL, flags)
 
                 var reqData = Data(DaemonClient.streamRequest.utf8)
                 try reqData.withUnsafeBytes { ptr in
@@ -178,10 +227,15 @@ public extension DaemonClient {
                     while written < reqData.count {
                         let res = Darwin.write(fd, ptr.baseAddress! + written, reqData.count - written)
                         try fdBox.checkCancellation()
-                        guard res > 0 else {
+                        if res > 0 {
+                            written += res
+                        } else if res < 0 && errno == EINTR {
+                            continue
+                        } else if res < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                            throw DaemonClientError.transport("write timed out")
+                        } else {
                             throw DaemonClientError.transport("write error: \(String(cString: strerror(errno)))")
                         }
-                        written += res
                     }
                 }
                 reqData = Data()
@@ -235,12 +289,20 @@ public extension DaemonClient {
                             && head.lowercased().contains("chunked")
                         let rest = headerBuf.subdata(in: headerEnd.upperBound..<headerBuf.count)
                         if rest.isEmpty { continue }
-                        for body in dechunker.append(rest) {
+                        let bodies = dechunker.append(rest)
+                        if dechunker.framingError {
+                            throw DaemonClientError.transport("malformed chunked SSE stream")
+                        }
+                        for body in bodies {
                             for frame in parser.append(body) { onEvent(frame) }
                         }
                         continue
                     }
-                    for body in dechunker.append(chunk) {
+                    let bodies = dechunker.append(chunk)
+                    if dechunker.framingError {
+                        throw DaemonClientError.transport("malformed chunked SSE stream")
+                    }
+                    for body in bodies {
                         for frame in parser.append(body) { onEvent(frame) }
                     }
                 }
@@ -254,11 +316,12 @@ public extension DaemonClient {
 /// Incremental chunked-transfer decoder for the SSE body: feed it arbitrary
 /// read() chunks, it emits decoded body bytes. Tracks state across reads
 /// (size line, payload, trailing CRLF) because chunk boundaries do NOT
-/// align with read boundaries. Malformed framing is a transport error, never
-/// silently-decoded garbage.
+/// align with read boundaries. Malformed framing sets `framingError` so live
+/// streams treat it as a transport error rather than silently dropping data.
 struct ChunkedBodyDechunker {
     /// False when the response wasn't chunk-encoded (pass through).
     var isChunked = false
+    private(set) var framingError = false
     private var buffer = Data()
     private enum Phase { case sizeLine, payload, trailingCRLF, done }
     private var phase: Phase = .sizeLine
@@ -277,6 +340,7 @@ struct ChunkedBodyDechunker {
             case .sizeLine:
                 guard let nl = buffer.range(of: Data("\r\n".utf8)) else {
                     if buffer.count > 32 { // hex size lines are tiny
+                        framingError = true
                         buffer.removeAll(keepingCapacity: true)
                     }
                     return out
@@ -285,9 +349,8 @@ struct ChunkedBodyDechunker {
                 buffer.removeSubrange(0..<nl.upperBound)
                 let size = Int(hex.split(separator: ";").first.map(String.init) ?? "", radix: 16) ?? -1
                 guard size >= 0 else {
-                    // Malformed framing: reset the session (drop buffered
-                    // bytes, restart at size-line). The SSE reconnect loop
-                    // re-establishes cleanly rather than parsing garbage.
+                    // Malformed framing: flag error and reset buffer/state.
+                    framingError = true
                     buffer.removeAll(keepingCapacity: false)
                     phase = .sizeLine
                     remaining = 0
@@ -311,6 +374,7 @@ struct ChunkedBodyDechunker {
             case .trailingCRLF:
                 if buffer.count >= 2 {
                     guard buffer.starts(with: Data("\r\n".utf8)) else {
+                        framingError = true
                         buffer.removeAll(keepingCapacity: false)
                         phase = .sizeLine
                         remaining = 0

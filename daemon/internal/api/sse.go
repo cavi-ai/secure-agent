@@ -63,11 +63,15 @@ func (a *API) handleEventStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprint(w, ": secure-agent event stream\n\n")
+	if _, err := fmt.Fprint(w, ": secure-agent event stream\n\n"); err != nil {
+		return
+	}
 	if len(types) > 0 {
 		// A filtered stream can stay quiet for hours; this frame tells the
 		// client it is live, as the first delta does on an unfiltered one.
-		fmt.Fprint(w, "event: ready\ndata: {}\n\n")
+		if _, err := fmt.Fprint(w, "event: ready\ndata: {}\n\n"); err != nil {
+			return
+		}
 	}
 	fl.Flush()
 
@@ -88,10 +92,14 @@ func (a *API) handleEventStream(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", d.Type, data)
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", d.Type, data); err != nil {
+				return
+			}
 			fl.Flush()
 		case <-heartbeat.C:
-			fmt.Fprint(w, ": ping\n\n")
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
 			fl.Flush()
 		}
 	}

@@ -381,3 +381,32 @@ func TestSnapshotReadersSeeEveryCompletedWrite(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestSnapshotCacheCoalescesConcurrentColdMisses(t *testing.T) {
+	clock := cacheTestClock()
+	a, _ := cacheTestAPI(t, &clock)
+	populateSnapshotStore(t, a, clock)
+	const workers = 6
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, err := getBody(a, "/snapshot"); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if _, ok := a.flagReads.snapshot.get(a.store.WriteGeneration(), clock); !ok {
+		t.Fatal("expected snapshot cache to be populated after concurrent cold misses")
+	}
+}

@@ -5,10 +5,16 @@ import sys
 import time
 import unittest
 
-from run_dom_tests import read_dump
+from run_dom_tests import chrome_command, read_dump
 
 
 class ReadDumpTests(unittest.TestCase):
+    def test_chrome_command_disables_keychain_prompts(self):
+        argv = chrome_command("/usr/bin/chrome", "/tmp/profile", ["--dump-dom"], "http://127.0.0.1:8080/harness.html")
+        self.assertIn("--use-mock-keychain", argv)
+        self.assertIn("--password-store=basic", argv)
+        self.assertIn("--user-data-dir=/tmp/profile", argv)
+        self.assertEqual(argv[-2:], ["--dump-dom", "http://127.0.0.1:8080/harness.html"])
     def start_child(self, script):
         proc = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE)
 

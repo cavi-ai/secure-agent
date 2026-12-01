@@ -126,7 +126,7 @@ def main():
         payload["tool_name"] = aliases.get(tool, tool)
         path = inputs.get("file_path") or inputs.get("path") or inputs.get("filePath") or inputs.get("notebook_path")
         if isinstance(path, str) and path:
-            inputs["file_path"] = os.path.normpath(os.path.join(payload.get("cwd") or os.getcwd(), os.path.expanduser(path)))
+            inputs["file_path"] = os.path.normpath(os.path.join(payload.get("cwd") or os.getcwd(), secret_guard.norm(path)))
         payload["tool_input"] = inputs
         calls = [payload]
         patch_call = tool == "apply_patch" or (tool == "patch" and inputs.get("mode") == "patch")
@@ -136,7 +136,7 @@ def main():
             if not paths:
                 raise ValueError("patch targets could not be checked")
             calls = [{**payload, "tool_name": "Write", "tool_input": {
-                "file_path": os.path.normpath(os.path.join(payload.get("cwd") or os.getcwd(), os.path.expanduser(path.strip())))}} for path in paths]
+                "file_path": os.path.normpath(os.path.join(payload.get("cwd") or os.getcwd(), secret_guard.norm(path.strip())))}} for path in paths]
         response = {}
         for call in calls:
             # Run in this process so audit/handshake parent identity remains

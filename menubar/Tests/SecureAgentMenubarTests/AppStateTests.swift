@@ -3,9 +3,13 @@ import XCTest
 
 /// Stub DaemonClient: programmable responses, no socket.
 final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
+    var socketPath: String = "/tmp/secure-agent-test.sock"
     var status = StatusResponse(running: true, uptime: "1m", activeAgents: 1, agents: [],
                                 proxyEnabled: false, proxyPort: 0, uninspectedEgress: 0,
                                 firewallStats: nil)
+    var sectionDelayNanoseconds: UInt64 = 0
+    private(set) var maxConcurrentFetches = 0
+    private var activeFetches = 0
     var flags: [FlagModel] = []
     var pending: [GuardPending] = []
     var statusError: Error?
@@ -20,16 +24,27 @@ final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
 	var notifyRulesError: Error?
     var resources = ResourceSnapshotModel(host: nil)
 
+    private func trackConcurrency() async {
+        guard sectionDelayNanoseconds > 0 else { return }
+        activeFetches += 1
+        maxConcurrentFetches = max(maxConcurrentFetches, activeFetches)
+        defer { activeFetches -= 1 }
+        try? await Task.sleep(nanoseconds: sectionDelayNanoseconds)
+    }
+
     func fetchStatus() async throws -> StatusResponse {
+        await trackConcurrency()
         if let statusError { throw statusError }
         return status
     }
     func fetchResources() async throws -> ResourceSnapshotModel {
+        await trackConcurrency()
 		if let resourcesError { throw resourcesError }
 		return resources
 	}
     var fetchFlagsCalls = 0
     func fetchFlags(limit: Int) async throws -> [FlagModel] {
+        await trackConcurrency()
         fetchFlagsCalls += 1
         if let flagsError { throw flagsError }
         return flags
@@ -92,6 +107,18 @@ final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
         if refusedFirewallRules.contains(rule) { throw URLError(.badServerResponse) }
     }
     func promoteFirewallType(_ secretType: String, mode: String) async throws {}
+    var routing = RoutingInfo(ready: false, reason: "test", env: nil, bashEnvPath: nil, tunnelEnv: nil)
+    var doctorReport = DaemonDoctorReportModel(checks: [])
+    func fetchDoctor() async throws -> DaemonDoctorReportModel { doctorReport }
+    func markLossSeen() async throws {}
+    func startCoverageProbe(harness: String) async throws -> CoverageProbeChallengeModel {
+        CoverageProbeChallengeModel(id: "test-probe", harness: harness, hookPath: "")
+    }
+    func finishCoverageProbe(id: String, passed: Bool) async throws -> CoverageProbeReceiptModel {
+        CoverageProbeReceiptModel(harness: "claude", state: passed ? "passed" : "failed")
+    }
+    func fetchRouting() async throws -> RoutingInfo { routing }
+    func registerSecrets() async throws -> [String] { [] }
     func fetchAdvisorDiscover() async throws -> AdvisorDiscovery {
         AdvisorDiscovery(servers: [], managedModels: [])
     }
@@ -980,6 +1007,91 @@ final class SessionBoardRowTests: XCTestCase {
         XCTAssertTrue(state.showFleetPanel)
     }
 
+    func testProcessResourceTransitionsHandlesDuplicateSessionKeysWithoutTrapping() async {
+        let stub = StubDaemonClient()
+        let control = ResourceSessionControlModel(
+            state: "grace", pendingID: "p1", lastAction: nil, lastError: nil, nextAction: "pause"
+        )
+        let sessionA = ResourceSessionModel(
+            key: "dup-session", name: "claude", kind: "agent", control: control
+        )
+        let sessionB = ResourceSessionModel(
+            key: "dup-session", name: "claude", kind: "agent", control: control
+        )
+        stub.resources = ResourceSnapshotModel(host: nil, sessions: [sessionA, sessionB])
+        let state = AppState(client: stub)
+        await state.performFetch()
+        XCTAssertTrue(state.connected)
+        XCTAssertEqual(state.resources?.sessions?.count, 2)
+    }
+
+    func testActionErrorPersistsAcrossImmediatePerformFetchUntilCleared() async {
+        let stub = StubDaemonClient()
+        stub.refusedFirewallRules = ["aws-key"]
+        let state = AppState(client: stub)
+        await state.setFirewallMode(rules: ["aws-key"], mode: "block")
+        XCTAssertEqual(state.lastError, "could not set aws-key to block")
+        await state.performFetch()
+        XCTAssertEqual(state.lastError, "could not set aws-key to block")
+        state.refresh()
+        await state.performFetch()
+        XCTAssertNil(state.lastError)
+    }
+
+    func testLightRefreshFlagsReconcilesPendingRetriage() async {
+        let stub = StubDaemonClient()
+        let initialFlag = FlagModel(
+            id: "f-rt", rule: "proxy-secret-leak", severity: 3, ts: "2026-09-20T00:00:00Z",
+            pid: 42, agent: "claude", evidence: [.legacy("e")],
+            advisor: AdvisorVerdictModel(assessment: "suspicious", confidence: 0.7, rationale: "initial", suggestedAction: nil)
+        )
+        stub.flags = [initialFlag]
+        let state = AppState(client: stub)
+        await state.performFetch()
+        await state.retriageFlagWithFeedback(initialFlag)
+        XCTAssertNotNil(state.pendingRetriage["f-rt"])
+
+        // Same signature fields for id/acknowledged/disposition/explain.assessment,
+        // updated legacy advisor rationale/assessment triggers reconciliation in lightRefresh.
+        stub.flags = [
+            FlagModel(
+                id: "f-rt", rule: "proxy-secret-leak", severity: 3, ts: "2026-09-20T00:00:00Z",
+                pid: 42, agent: "claude", evidence: [.legacy("e")],
+                advisor: AdvisorVerdictModel(assessment: "benign", confidence: 0.9, rationale: "rechecked", suggestedAction: nil)
+            )
+        ]
+        await state.lightRefresh([.flags])
+        XCTAssertNil(state.pendingRetriage["f-rt"])
+        XCTAssertEqual(state.advisorNotice, "Advisor verdict updated for proxy-secret-leak")
+    }
+
+    func testEventTimeParseConcurrentCalls() async throws {
+        let inputs = ["2026-09-15T01:02:03.456789Z", "2026-09-15T01:02:03Z"]
+        try await withThrowingTaskGroup(of: [Date?].self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    var parsed: [Date?] = []
+                    for i in 0..<50 {
+                        parsed.append(EventTime.parse(inputs[i % inputs.count]))
+                    }
+                    return parsed
+                }
+            }
+            for try await dates in group {
+                XCTAssertTrue(dates.allSatisfy { $0 != nil })
+            }
+        }
+    }
+
+    func testPerformFetchRunsSectionRequestsConcurrently() async {
+        let stub = StubDaemonClient()
+        stub.sectionDelayNanoseconds = 30_000_000
+        let state = AppState(client: stub)
+        await state.performFetch()
+        XCTAssertTrue(state.connected)
+        XCTAssertGreaterThan(stub.maxConcurrentFetches, 1)
+    }
+
 }
 
 // MARK: - SSE chunked-body decoding (the reconnect-loop fix)
@@ -1011,10 +1123,11 @@ final class SSEDechunkerTests: XCTestCase {
         XCTAssertEqual(out.map { String(decoding: $0, as: UTF8.self) }.joined(), ": raw\n\n")
     }
 
-    func testMalformedSizeResetsInsteadOfGarbage() {
+    func testMalformedSizeSetsFramingErrorAndResets() {
         var d = ChunkedBodyDechunker()
         d.isChunked = true
-        _ = d.append(Data("zzz\r\n".utf8)) // bad hex → reset
+        _ = d.append(Data("zzz\r\n".utf8)) // bad hex → framingError + reset
+        XCTAssertTrue(d.framingError)
         let out = d.append(Data("5\r\nhello\r\n0\r\n\r\n".utf8))
         XCTAssertEqual(out.map { String(decoding: $0, as: UTF8.self) }.joined(), "hello")
     }

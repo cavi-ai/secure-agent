@@ -6,18 +6,22 @@ package session
 
 import (
 	"fmt"
+	"io"
+	"io/fs"
 	"log"
 	"maps"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/cavi-ai/secure-agent/daemon/internal/agents"
 	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/event"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
+	"github.com/cavi-ai/secure-agent/daemon/internal/safefile"
 	"github.com/cavi-ai/secure-agent/daemon/internal/store"
 )
 
@@ -54,8 +58,7 @@ type gitInfo struct {
 // workspaces are often subdirectories of a checkout, and the repo is the
 // root's basename, not the workspace's. A path with no enclosing .git yields
 // empty strings ("" is honest; the basename of a non-repo is noise like "/"
-// or ".config"). Results memoize per workspace for gitCacheTTL. Call sites
-// hold the resolver mutex, so the map needs no lock of its own. Exported for
+// or ".config"). Results memoize per workspace for gitCacheTTL. Exported for
 // the store's repair pass over rows written by older resolvers.
 func GitInfoFor(workspace string) (repo, branch string) {
 	// A workspace label that is not an absolute path ("openclaw:<agent>")
@@ -63,19 +66,26 @@ func GitInfoFor(workspace string) (repo, branch string) {
 	if workspace == "" || !filepath.IsAbs(workspace) {
 		return "", ""
 	}
+	gitCacheMu.Lock()
+	if gitCache != nil {
+		if v, ok := gitCache[workspace]; ok && time.Since(v.at) < gitCacheTTL {
+			gitCacheMu.Unlock()
+			return v.repo, v.branch
+		}
+	}
+	gitCacheMu.Unlock()
+	repo, branch = resolveGitInfo(workspace)
+	gitCacheMu.Lock()
 	if gitCache == nil {
 		gitCache = map[string]gitInfo{}
 	}
-	if v, ok := gitCache[workspace]; ok && time.Since(v.at) < gitCacheTTL {
-		return v.repo, v.branch
-	}
-	repo, branch = resolveGitInfo(workspace)
 	gitCache[workspace] = gitInfo{repo: repo, branch: branch, at: time.Now()}
+	gitCacheMu.Unlock()
 	return repo, branch
 }
 
 // IsGitWorkspace checks eligibility for repo-attribution diagnostics without
-// touching the resolver's cache, which is protected by its own mutex.
+// touching the resolver's cache.
 func IsGitWorkspace(workspace string) bool {
 	if !filepath.IsAbs(workspace) {
 		return false
@@ -84,50 +94,96 @@ func IsGitWorkspace(workspace string) bool {
 	return repo != ""
 }
 
+const maxGitMetaBytes = 8192
+
+func readBoundedRegularAt(parent int, name string) ([]byte, error) {
+	f, err := safefile.OpenRegularNoFollowAt(parent, name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > maxGitMetaBytes {
+		return nil, fs.ErrInvalid
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxGitMetaBytes+1))
+	if len(data) > maxGitMetaBytes {
+		return nil, fs.ErrInvalid
+	}
+	return data, err
+}
+
 // resolveGitInfo walks up from workspace looking for a .git entry (directory
-// or worktree link file), the same rule git itself applies.
+// or worktree link file), refusing symlinked .git entries and oversized files.
 func resolveGitInfo(workspace string) (repo, branch string) {
 	dir := filepath.Clean(workspace)
 	for {
-		// Detached worktrees and submodule checkouts carry the real git dir
-		// in the .git FILE ("gitdir: ..."); a normal checkout is a directory.
-		gitDir := filepath.Join(dir, ".git")
-		st, err := os.Stat(gitDir)
+		parent, err := safefile.OpenLookupDir(dir)
 		if err == nil {
-			if !st.IsDir() {
-				if data, rerr := os.ReadFile(gitDir); rerr == nil {
+			var st unix.Stat_t
+			statErr := unix.Fstatat(parent, ".git", &st, unix.AT_SYMLINK_NOFOLLOW)
+			if statErr == nil {
+				gitDir := filepath.Join(dir, ".git")
+				switch st.Mode & unix.S_IFMT {
+				case unix.S_IFDIR:
+					unix.Close(parent)
+				case unix.S_IFREG:
+					data, rerr := readBoundedRegularAt(parent, ".git")
+					unix.Close(parent)
+					if rerr != nil {
+						return "", ""
+					}
 					line := strings.TrimSpace(string(data))
-					if rest, ok := strings.CutPrefix(line, "gitdir:"); ok {
-						gitDir = strings.TrimSpace(rest)
-						if !filepath.IsAbs(gitDir) {
-							gitDir = filepath.Join(dir, gitDir)
+					rest, ok := strings.CutPrefix(line, "gitdir:")
+					if !ok {
+						return "", ""
+					}
+					gitDir = strings.TrimSpace(rest)
+					if gitDir == "" {
+						return "", ""
+					}
+					if !filepath.IsAbs(gitDir) {
+						gitDir = filepath.Join(dir, gitDir)
+					}
+				default:
+					unix.Close(parent)
+					return "", ""
+				}
+				repo = filepath.Base(dir)
+				if gd, gerr := safefile.OpenLookupDir(gitDir); gerr == nil {
+					if head, herr := readBoundedRegularAt(gd, "HEAD"); herr == nil {
+						line := strings.TrimSpace(string(head))
+						if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
+							branch = strings.TrimSpace(ref)
 						}
 					}
+					unix.Close(gd)
 				}
+				return repo, branch
 			}
-			repo = filepath.Base(dir)
-			if head, herr := os.ReadFile(filepath.Join(gitDir, "HEAD")); herr == nil {
-				line := strings.TrimSpace(string(head))
-				if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
-					branch = strings.TrimSpace(ref)
-				}
-			}
-			return repo, branch
+			unix.Close(parent)
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
+		parentDir := filepath.Dir(dir)
+		if parentDir == dir {
 			return "", ""
 		}
-		dir = parent
+		dir = parentDir
 	}
 }
 
-var gitCache map[string]gitInfo
+var (
+	gitCacheMu sync.Mutex
+	gitCache   map[string]gitInfo
+)
 
 // pruneGitCacheLocked drops lookups past gitCacheTTL, so the cache holds the
-// workspaces seen within it rather than every path ever seen. Caller holds
-// the resolver mutex.
+// workspaces seen within it rather than every path ever seen.
 func pruneGitCacheLocked() {
+	gitCacheMu.Lock()
+	defer gitCacheMu.Unlock()
 	for ws, v := range gitCache {
 		if time.Since(v.at) >= gitCacheTTL {
 			delete(gitCache, ws)

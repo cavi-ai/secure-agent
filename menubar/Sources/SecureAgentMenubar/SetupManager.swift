@@ -47,7 +47,7 @@ public final class SetupManager: ObservableObject {
     @Published public private(set) var hookProbeResults: [CoverageProbeReceiptModel] = []
     @Published private(set) var firstUseState = FirstUseSetupState()
     private var deferAutomaticTelemetry: Bool
-    @Published public private(set) var lastError: String?
+    @Published public internal(set) var lastError: String?
     /// Local advisor: whether a model server answers on the loopback endpoint
     /// and whether the daemon config has the advisor enabled.
     @Published public private(set) var advisorEnabled = false
@@ -118,8 +118,8 @@ public final class SetupManager: ObservableObject {
     /// Spool mtime when this app last registered the collector; a later
     /// write proves the registered daemon holds its privacy grant.
     private var esRegisterSpoolMtime: Date?
-    private let esService: any ESServiceControl
-    private let prefs: UserDefaults
+    let esService: any ESServiceControl
+    let prefs: UserDefaults
     private let esMemory: ESAutopilotMemory
     private let esPlistCheck: () -> Bool
     private let esOpenPane: (ESSettingsPane) -> Void
@@ -128,10 +128,10 @@ public final class SetupManager: ObservableObject {
     /// Reads the collector's launchd job; called off the main actor.
     private let esLaunchdProbe: @Sendable () -> LaunchdProbe
     /// Whether that job's process predates the helper on disk; off the main actor.
-    private let esHelperStaleProbe: @Sendable (LaunchdProbe) -> Bool
+    let esHelperStaleProbe: @Sendable (LaunchdProbe) -> Bool
     /// This copy's bundle; only the copy in /Applications manages the helper.
-    private let appURL: URL
-    private let esLocationAllowed: Bool
+    let appURL: URL
+    let esLocationAllowed: Bool
     /// The launchd probe behind the autopilot's re-register while it runs,
     /// and when the last one started.
     private(set) var esRepairProbe: Task<Void, Never>?
@@ -144,16 +144,16 @@ public final class SetupManager: ObservableObject {
     /// The 1 s poll while a System Settings switch is pending.
     private var esPollTask: Task<Void, Never>?
     /// Telemetry Doctor results, in check order.
-    @Published private(set) var doctorChecks: [DoctorCheck] = []
-    @Published private(set) var doctorRunning = false
+    @Published var doctorChecks: [DoctorCheck] = []
+    @Published var doctorRunning = false
     /// Id of the check whose fix is running.
-    @Published private(set) var doctorFixing: String?
+    @Published var doctorFixing: String?
     /// What the Doctor is doing. Rows read this so a run is a phase per
     /// check, not one spinner for the whole section.
-    @Published private(set) var doctorActivity: DoctorActivity = .idle
+    @Published var doctorActivity: DoctorActivity = .idle
     /// True while Fix all owns the activity, so a finished check does not
     /// clear the phase before the next check starts.
-    private var doctorFixBatch = false
+    var doctorFixBatch = false
     /// Loopback model servers + the curated managed list, from the daemon's
     /// /advisor/discover. Drives the Advisor settings dropdowns.
     @Published public private(set) var advisorDiscovery = AdvisorDiscovery(servers: [], managedModels: [])
@@ -162,14 +162,15 @@ public final class SetupManager: ObservableObject {
     /// the menubar only ever probes this one).
     public nonisolated static let advisorEndpoint = "http://127.0.0.1:8080"
 
-    private let fm = FileManager.default
-    private let home: String
+    let daemonClient: DaemonClientProtocol
+    let fm = FileManager.default
+    let home: String
 
     private var launchAgentsDir: String { "\(home)/Library/LaunchAgents" }
     /// Path of the legacy daemon LaunchAgent. Older versions installed a
     /// KeepAlive=true agent here that respawned the daemon behind the user's
     /// back; it is now migrated away on launch (see `migrateLegacyLaunchAgent`).
-    private var daemonPlistPath: String { "\(launchAgentsDir)/\(Self.daemonLabel).plist" }
+    var daemonPlistPath: String { "\(launchAgentsDir)/\(Self.daemonLabel).plist" }
 
     /// Path to the daemon inside the app bundle. Nil when running unbundled
     /// (e.g. `swift run` during development).
@@ -218,8 +219,10 @@ public final class SetupManager: ObservableObject {
          launchdProbe: (@Sendable () -> LaunchdProbe)? = nil,
          helperStaleProbe: (@Sendable (LaunchdProbe) -> Bool)? = nil,
          appURL: URL = Bundle.main.bundleURL,
-         deferAutomaticTelemetry: Bool = false) {
+         deferAutomaticTelemetry: Bool = false,
+         daemonClient: DaemonClientProtocol = DaemonClient()) {
         self.esService = esService
+        self.daemonClient = daemonClient
         home = configurationHome ?? NSHomeDirectory()
         configStore = ConfigStore(home: configurationHome ?? NSHomeDirectory())
         self.appURL = appURL
@@ -248,7 +251,7 @@ public final class SetupManager: ObservableObject {
     // MARK: - State
 
     public func refreshState() async {
-        let status = try? await DaemonClient().fetchStatus()
+        let status = try? await daemonClient.fetchStatus()
         if let status, !hookSelfTestRunning {
             hookProbeResults = status.coverage?.probes ?? []
         }
@@ -295,7 +298,7 @@ public final class SetupManager: ObservableObject {
             advisorPreferencesError = nil
         } catch { advisorPreferencesError = error.localizedDescription }
         disabledAgents = (try? config.list("disabled_agents")) ?? []
-        advisorDiscovery = (try? await DaemonClient().fetchAdvisorDiscover())
+        advisorDiscovery = (try? await daemonClient.fetchAdvisorDiscover())
             ?? AdvisorDiscovery(servers: [], managedModels: [])
     }
 
@@ -573,7 +576,7 @@ public final class SetupManager: ObservableObject {
         do {
             let target = try AgentLauncher.target(for: harness, home: home)
             if FirstUseSetupState.supportsHook(harness) { try await configureHooks(for: harness) }
-            let routing = try await DaemonClient().fetchRouting()
+            let routing = try await daemonClient.fetchRouting()
             guard routing.ready, let environment = routing.tunnelEnv else {
                 throw NSError(domain: "SetupManager", code: 5, userInfo: [NSLocalizedDescriptionKey: "Start the monitor to finish routing setup."])
             }
@@ -614,7 +617,7 @@ public final class SetupManager: ObservableObject {
         return plugin
     }
 
-    private func openClawArguments(_ args: [String]) -> [String] {
+    func openClawArguments(_ args: [String]) -> [String] {
         let paths = [home + "/.local/bin", home + "/.openclaw/npm/bin", home + "/.npm-global/bin",
                      "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] +
             (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
@@ -622,7 +625,7 @@ public final class SetupManager: ObservableObject {
                 "OPENCLAW_CONFIG_PATH=" + home + "/.openclaw/openclaw.json", "openclaw"] + args
     }
 
-    private func hookDirectories() -> [String] {
+    func hookDirectories() -> [String] {
         [
             home + "/.claude/hooks",
             home + "/.cursor/hooks",
@@ -702,7 +705,10 @@ public final class SetupManager: ObservableObject {
         hookSelfTestRunning = true
         hookSelfTestHarness = harness
         hookProbeResults.removeAll { harness == nil || $0.harness == harness }
-        defer { hookSelfTestRunning = false }
+        defer {
+            hookSelfTestRunning = false
+            hookSelfTestHarness = nil
+        }
         hookSelfTestFailure = await selfTestHooks(harness: harness)
         await refreshState()
     }
@@ -712,7 +718,7 @@ public final class SetupManager: ObservableObject {
     /// protocol intact — the whole chain a silent failure would otherwise hide.
     /// Returns nil on success, or a human-readable reason on failure.
     public func selfTestHooks(harness: String? = nil) async -> String? {
-        let client = DaemonClient()
+        let client = daemonClient
         let home = fm.homeDirectoryForCurrentUser.path
         let marketplaceEnabled = HookRegistry.Claude.marketplaceEnabled(home: home)
         var failures: [String] = []
@@ -1196,462 +1202,14 @@ public final class SetupManager: ObservableObject {
     public func registerSecrets() async {
         lastError = nil
         do {
-            registeredSecrets = try await DaemonClient().registerSecrets()
+            registeredSecrets = try await daemonClient.registerSecrets()
             didRegisterSecrets = true
         } catch {
             report(error)
         }
     }
 
-    // MARK: - Guard the classics (opt-in promotion from monitor to prompt)
-
-    public struct GuardClassic: Sendable {
-        public let ruleID: String
-        public let mode: String
-    }
-
-    /// SSH keys, cloud creds, the keychain, and the harness's own enforcement
-    /// plane ship `monitor` (quiet by default); this is the user's explicit
-    /// opt-in to promote them to `prompt`. No silent deny.
-    public nonisolated static let guardClassics: [GuardClassic] = [
-        .init(ruleID: "ssh-keys", mode: "prompt"),
-        .init(ruleID: "cloud-creds", mode: "prompt"),
-        .init(ruleID: "keychain", mode: "prompt"),
-        .init(ruleID: "harness-config", mode: "prompt"),
-    ]
-
-    @Published public private(set) var didGuardClassics = false
-
-    private var guardModesDir: String { "\(home)/.config/secure-agent" }
-    private var guardModesPath: String { "\(guardModesDir)/guard-modes.json" }
-
-    /// The rule ids the guard ships with (mirrors DEFAULT_GUARD_RULES in
-    /// secret_guard.py; the hook owns the authoritative copy).
-    public static let guardRuleIDs = ["ssh-keys", "cloud-creds", "keychain", "env-files", "shell-rc", "harness-config"]
-
-    /// Current effective mode overrides (empty = the rule ships monitor).
-    /// Missing file → empty; corrupt file → the hook fails closed, so report
-    /// it here too instead of pretending everything is monitor.
-    public func currentGuardModes() -> (modes: [String: String], corrupt: Bool) {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: guardModesPath)) else {
-            return ([:], fm.fileExists(atPath: guardModesPath))
-        }
-        guard let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
-            return ([:], true)
-        }
-        guard decoded.values.allSatisfy({ ["monitor", "prompt", "deny"].contains($0) }) else { return ([:], true) }
-        return (decoded, false)
-    }
-
-    /// Set one rule's mode, atomically, merging over the user's other pins.
-    /// The hook reads this file on every guarded tool call — no daemon
-    /// round-trip is needed (or possible: the hook is the enforcement point).
-    public func setGuardMode(ruleID: String, mode: String) throws {
-        guard ruleID.range(of: "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$", options: .regularExpression) != nil else {
-            throw NSError(domain: "SetupManager", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "unknown guard rule \(ruleID)"])
-        }
-        guard ["monitor", "prompt", "deny"].contains(mode) else {
-            throw NSError(domain: "SetupManager", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "unknown mode \(mode)"])
-        }
-        try fm.createDirectory(atPath: guardModesDir, withIntermediateDirectories: true)
-        let current = currentGuardModes()
-        guard !current.corrupt else {
-            throw NSError(domain: "SetupManager", code: 3,
-                          userInfo: [NSLocalizedDescriptionKey: "guard-modes.json is unreadable; repair it before editing"])
-        }
-        var modes = current.modes
-        modes[ruleID] = mode // custom rules may ship prompt/deny; monitor must be explicit
-        // Atomic: a torn file makes the hook fail closed (deny everything
-        // guarded) until fixed.
-        try JSONEncoder().encode(modes).write(to: URL(fileURLWithPath: guardModesPath), options: .atomic)
-    }
-
-    private var guardCategoriesPath: String { "\(guardModesDir)/guard-categories.json" }
-    static let guardCategoryModes = ["monitor", "session", "prompt", "deny"]
-
-    /// Per-kind modes for untrusted-egress sends (`_category_modes` in
-    /// secret_guard.py): {"untrusted-egress": {"git-push": "session"}}. A kind
-    /// without an entry follows the rule's mode; a corrupt file fails closed.
-    public func currentGuardCategoryModes() -> (modes: [String: String], corrupt: Bool) {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: guardCategoriesPath)) else {
-            return ([:], fm.fileExists(atPath: guardCategoriesPath))
-        }
-        guard let decoded = try? JSONDecoder().decode([String: [String: String]].self, from: data) else {
-            return ([:], true)
-        }
-        let modes = decoded["untrusted-egress"] ?? [:]
-        guard modes.values.allSatisfy({ Self.guardCategoryModes.contains($0) }) else { return ([:], true) }
-        return (modes, false)
-    }
-
-    /// Sets one kind's mode, or removes it (nil) so the kind follows the rule.
-    public func setGuardCategoryMode(kind: String, mode: String?) throws {
-        guard kind.range(of: "^(git-push|gh-write|network-send|mcp-send|mcp:[A-Za-z0-9_.-]{1,64})$", options: .regularExpression) != nil else {
-            throw NSError(domain: "SetupManager", code: 1, userInfo: [NSLocalizedDescriptionKey: "unknown send kind \(kind)"])
-        }
-        if let mode, !Self.guardCategoryModes.contains(mode) {
-            throw NSError(domain: "SetupManager", code: 2, userInfo: [NSLocalizedDescriptionKey: "unknown mode \(mode)"])
-        }
-        try fm.createDirectory(atPath: guardModesDir, withIntermediateDirectories: true)
-        let current = currentGuardCategoryModes()
-        guard !current.corrupt else {
-            throw NSError(domain: "SetupManager", code: 3,
-                          userInfo: [NSLocalizedDescriptionKey: "guard-categories.json is unreadable; repair it before editing"])
-        }
-        var modes = current.modes
-        modes[kind] = mode
-        try JSONEncoder().encode(["untrusted-egress": modes]).write(to: URL(fileURLWithPath: guardCategoriesPath), options: .atomic)
-    }
-
-    /// Writes the three classics as `prompt` into `guard-modes.json` — the
-    /// same mode-override file the hook reads (`_mode_overrides` in
-    /// secret_guard.py). Merges over any existing entries so the user's own
-    /// edits are never clobbered.
-    public func enableGuardClassics() {
-        lastError = nil
-        do {
-            try fm.createDirectory(atPath: guardModesDir, withIntermediateDirectories: true)
-            var modes = currentGuardModes().modes
-            for c in Self.guardClassics { modes[c.ruleID] = c.mode }
-            // Atomic: a torn guard-modes.json (app killed mid-write) would make
-            // the hook's config load fail — and the hook fails CLOSED on
-            // corrupt config, so a torn write turns every guarded action into
-            // a deny until the file is fixed.
-            try JSONEncoder().encode(modes).write(to: URL(fileURLWithPath: guardModesPath), options: .atomic)
-            didGuardClassics = true
-        } catch {
-            report(error)
-        }
-    }
-
-    // MARK: - Telemetry Doctor
-
-    /// The collector's stderr log (StandardErrorPath in its plist).
-    nonisolated static let esHelperLogPath = "/var/log/secure-agent-esd.log"
-
-    /// Collects the Doctor's facts: signatures, the launchd job, the helper's
-    /// log tail and the spool on disk (off the main actor), then the daemon's
-    /// `/status` and `/doctor`. Publishes each step as it starts. `focus` is
-    /// the check a fix is rechecking; nil is a full run.
-    func collectTelemetryFacts(focus: String? = nil) async -> TelemetryFacts {
-        func step(_ next: DoctorCollectStep) {
-            if let focus {
-                doctorActivity = .rechecking(checkID: focus, step: next)
-            } else {
-                doctorActivity = .collecting(next)
-            }
-        }
-        let appPath = appURL.path
-        let helperPath = appURL.appendingPathComponent(Self.esCollectorExecutable).path
-        let thisCopy = appURL.resolvingSymlinksInPath().path
-        let otherCopies = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: AppIdentity.bundleIdentifier)
-            .map { $0.resolvingSymlinksInPath().path }
-            .filter { $0 != thisCopy }
-        step(.signatures)
-        let signatures = await Task.detached { () -> (CodeSignature?, CodeSignature?) in
-            let app = CodeSignature.parse(Self.capture(["/usr/bin/codesign", "-dv", appPath]))
-            let helper = CodeSignature.parse(Self.capture(["/usr/bin/codesign", "-dv", helperPath]))
-            return (app, helper)
-        }.value
-        step(.launchd)
-        let staleProbe = esHelperStaleProbe
-        let job = await Task.detached { () -> (LaunchdProbe, Bool) in
-            let job = Self.esLaunchdJob()
-            return (job, staleProbe(job))
-        }.value
-        step(.spool)
-        let spool = await Task.detached { () -> (String?, Date?) in
-            let logLine = TelemetryDoctor.lastLine(ofFileAt: Self.esHelperLogPath)
-            let mtime = (try? FileManager.default.attributesOfItem(atPath: Self.esSpoolPath))?[.modificationDate] as? Date
-            return (logLine, mtime)
-        }.value
-        step(.daemon)
-        let client = DaemonClient()
-        let status = try? await client.fetchStatus()
-        let doctor = try? await client.fetchDoctor()
-        return TelemetryFacts(
-            now: Date(), appSignature: signatures.0, helperSignature: signatures.1,
-            plistPresent: esPlistPresent, serviceStatus: esService.status, launchd: job.0,
-            helperLogLastLine: spool.0, spoolMtime: spool.1, esService: status?.esService,
-            legacyInstalled: fm.fileExists(atPath: Self.legacyESPlistPath), daemonChecks: doctor?.checks,
-            locationAllowed: esLocationAllowed, otherCopies: otherCopies, helperStale: job.1)
-    }
-
-    /// Runs the Doctor once and publishes its checks.
-    public func runDoctor() async {
-        guard doctorActivity == .idle else { return }
-        await runDoctor(focus: nil, resetWhenDone: true)
-    }
-
-    /// `focus` keeps a fix's phase pointed at that check while facts are
-    /// collected again. `resetWhenDone` returns the section to idle; Fix all
-    /// leaves it up until the batch ends.
-    private func runDoctor(focus: String?, resetWhenDone: Bool) async {
-        doctorRunning = true
-        defer {
-            doctorRunning = false
-            if resetWhenDone { doctorActivity = .idle }
-        }
-        if focus == nil {
-            doctorActivity = .collecting(.local)
-            await Task.yield()
-        }
-        refreshESState()
-        doctorChecks = TelemetryDoctor.evaluate(await collectTelemetryFacts(focus: focus))
-    }
-
-    /// Applies one check's fix and re-runs the Doctor. With `waitForUser`, a
-    /// fix that needs a System Settings switch polls every 2 s until the check
-    /// passes or 5 minutes pass.
-    func fixDoctorCheck(_ check: DoctorCheck, waitForUser: Bool) async {
-        guard doctorActivity == .idle else { return }
-        await performDoctorFix(check, waitForUser: waitForUser)
-    }
-
-    private func performDoctorFix(_ check: DoctorCheck, waitForUser: Bool) async {
-        guard let fix = check.fix else { return }
-        doctorFixing = check.id
-        doctorActivity = .fixing(checkID: check.id, fix: fix)
-        defer {
-            if !doctorFixBatch {
-                doctorFixing = nil
-                doctorActivity = .idle
-            }
-        }
-        await applyDoctorFix(fix)
-        await runDoctor(focus: check.id, resetWhenDone: false)
-        guard waitForUser, fix.needsUser else { return }
-        let deadline = Date().addingTimeInterval(300)
-        while !Task.isCancelled, Date() < deadline,
-              doctorChecks.first(where: { $0.id == check.id })?.state != .pass {
-            doctorActivity = .waiting(checkID: check.id, fix: fix)
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            await runDoctor(focus: check.id, resetWhenDone: false)
-        }
-    }
-
-    /// Runs every offered fix in check order, each check at most once; later
-    /// checks are re-evaluated after each fix.
-    public func fixAllDoctorChecks() async {
-        guard doctorActivity == .idle else { return }
-        doctorFixBatch = true
-        defer {
-            doctorFixBatch = false
-            doctorFixing = nil
-            doctorActivity = .idle
-        }
-        await runDoctor(focus: nil, resetWhenDone: false)
-        var tried: Set<String> = []
-        while let next = doctorChecks.first(where: { $0.state != .pass && $0.fix != nil && !tried.contains($0.id) }) {
-            tried.insert(next.id)
-            await performDoctorFix(next, waitForUser: true)
-        }
-    }
-
-    private func applyDoctorFix(_ fix: DoctorFix) async {
-        lastError = nil
-        switch fix {
-        case .register:
-            do { try installESCollector() } catch { report(error) }
-        case .reregister:
-            await reregisterESService()
-        case .openLoginItems:
-            openESLoginItems()
-        case .openFullDiskAccess:
-            openESPermissions()
-        case .setAsideSpool:
-            do { _ = try TelemetryDoctor.setAsideSpool(spoolPath: Self.esSpoolPath, now: Date()) }
-            catch { report(error) }
-        case .removeLegacy:
-            await removeLegacyESHelper()
-        case .openHarnessSetup:
-            OnboardingWindowController.shared.show()
-        case .restartDaemon:
-            DaemonSupervisor.shared.restart()
-        case .unregisterOtherCopies:
-            await unregisterOtherCopies()
-        case .markLossSeen:
-            do { try await DaemonClient().markLossSeen() } catch { report(error) }
-        case .openTraffic:
-            SettingsWindowController.shared.show(tab: .traffic)
-        }
-        refreshESState()
-    }
-
-    /// Launch Services' registration tool.
-    nonisolated static let lsregisterPath =
-        "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister"
-
-    /// Removes every other copy of the app from Launch Services, so the app's
-    /// identifier resolves to this copy alone; the copies stay on disk.
-    func unregisterOtherCopies() async {
-        let thisCopy = appURL.resolvingSymlinksInPath().path
-        let others = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: AppIdentity.bundleIdentifier)
-            .map { $0.resolvingSymlinksInPath().path }
-            .filter { $0 != thisCopy }
-        await Task.detached {
-            for path in others {
-                _ = Self.capture([Self.lsregisterPath, "-u", path])
-            }
-        }.value
-    }
-
-    /// `launchctl print` for the collector's job.
-    nonisolated static func esLaunchdJob() -> LaunchdProbe {
-        LaunchdProbe.parse(capture(["/bin/launchctl", "print", "system/\(esCollectorLabel)"]))
-    }
-
-    /// Whether the job's running process started before the helper at
-    /// `helperPath` last changed on disk.
-    nonisolated static func esHelperStale(job: LaunchdProbe, helperPath: String) -> Bool {
-        guard case let .loaded(_, .some(pid), _) = job else { return false }
-        return TelemetryDoctor.helperStale(launchd: job, processStart: processStart(pid: pid),
-                                           helperChanged: statusChangeDate(path: helperPath))
-    }
-
-    /// The start time of `pid`; nil when no such process.
-    nonisolated static func processStart(pid: Int) -> Date? {
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, Int32(pid)]
-        var info = kinfo_proc()
-        var size = MemoryLayout<kinfo_proc>.stride
-        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
-        let start = info.kp_proc.p_un.__p_starttime
-        return Date(timeIntervalSince1970: TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000)
-    }
-
-    /// The file's ctime: copies that keep the source mtime still set it.
-    nonisolated static func statusChangeDate(path: String) -> Date? {
-        var st = stat()
-        guard stat(path, &st) == 0 else { return nil }
-        return Date(timeIntervalSince1970: TimeInterval(st.st_ctimespec.tv_sec) + TimeInterval(st.st_ctimespec.tv_nsec) / 1_000_000_000)
-    }
-
-    /// Runs a read-only tool and returns stdout and stderr together.
-    private nonisolated static func capture(_ args: [String]) -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: args[0])
-        p.arguments = Array(args.dropFirst())
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = pipe
-        do {
-            try p.run()
-        } catch {
-            return ""
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    // MARK: - Full Disk Access
-
-    public func openFullDiskAccessSettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
-    }
-
-    /// Reveal the daemon binary in Finder so the user can DRAG it into the
-    /// Full Disk Access list — macOS offers no API to add the app ourselves,
-    /// and "click + and navigate to a hidden Helpers path" is where users
-    /// give up. Drag-and-drop into the FDA list works.
-    public func revealDaemonInFinder() {
-        guard let path = bundledDaemonPath else { return }
-        NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
-    }
-
-    // MARK: - Uninstall
-
-    /// The single uninstall confirmation, shared by the right-click menu and
-    /// Settings — one copy, one button order, one place to evolve.
-    /// Returns true when the user confirmed.
-    @discardableResult
-    public func confirmUninstall() -> Bool {
-        let alert = NSAlert()
-        alert.messageText = "Uninstall Secure Agent?"
-        alert.informativeText = "This stops the background daemon, removes harness hooks, the login item, and the CLI symlink. The app itself and your logs/config are left in place."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Uninstall")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return false }
-        do {
-            try uninstallAll()
-        } catch {
-            report(error)
-        }
-        Task { await refreshState() }
-        return true
-    }
-
-    /// Unregisters every harness's hooks before removing their scripts, then
-    /// stops the daemon. One failing step does not stop the others; a
-    /// harness whose registration could not be removed keeps its scripts,
-    /// since a registered hook whose script is gone blocks the harness.
-    public func uninstallAll() throws {
-        lastError = nil
-        var failures: [String] = []
-        func step(_ name: String, _ body: () throws -> Void) -> Bool {
-            do { try body(); return true } catch {
-                failures.append("\(name): \(error.localizedDescription)")
-                return false
-            }
-        }
-        // The legacy OpenCode hook directory has no registration left.
-        var cleared: Set<String> = [home + "/.config/opencode/hooks"]
-        func unregister(_ harness: String, _ body: () throws -> Void) {
-            if step(harness, body) { cleared.insert(HookRegistry.hookDirectory(harness: harness, home: home)) }
-        }
-        unregister("claude") { try unregisterClaudeHooks() }
-        unregister("cursor") { try HookRegistry.Cursor.unregister(at: Self.cursorHooksPath, command: Self.cursorHookCommand) }
-        unregister("codex") { try HookRegistry.Codex.unregister(at: home + "/.codex/hooks.json", command: HookRegistry.selectedHookCommand(harness: "codex", home: home)) }
-        unregister("antigravity") {
-            try HookRegistry.Antigravity.unregister(at: home + "/.gemini/config/hooks.json",
-                command: HookRegistry.selectedHookCommand(harness: "antigravity", home: home),
-                legacyCommand: HookRegistry.legacyAntigravityCommand(home: home))
-            cleared.insert(home + "/.gemini/secure-agent/hooks")
-        }
-        for harness in ["hermes", "opencode"] {
-            _ = step(harness) { try HookRegistry.uninstallAdditionalPlugin(harness: harness, home: home) }
-        }
-        if HookRegistry.selectedHooksInstalled(harness: "openclaw", home: home) {
-            // OpenClaw keeps its entry in its own config, so the disabled
-            // plugin's files stay; its plugin manager owns full removal.
-            _ = step("openclaw") {
-                guard Self.run(["/usr/bin/env"] + openClawArguments(["plugins", "disable", "secure-agent"]), timeout: 10) == 0 else {
-                    throw NSError(domain: "SetupManager", code: 5, userInfo: [NSLocalizedDescriptionKey: "Disable the Secure Agent plugin in OpenClaw, then uninstall again."])
-                }
-            }
-        }
-        for target in hookDirectories() where cleared.contains(target) {
-            for hook in ["secret_guard.py", "injection_scan.py", "activity_log.py", "harness_guard.py", "guard-rules.json"] {
-                try? fm.removeItem(atPath: "\(target)/\(hook)")
-            }
-        }
-        _ = step("agent launchers") { try AgentLauncher.removeManagedFiles(home: home) }
-        withdrawClaudeRouting()
-        prefs.removeObject(forKey: Self.routeClaudeCodeKey)
-        try? fm.removeItem(atPath: "\(home)/.local/bin/secure-agent")
-
-        // Stop the child daemon this app is running.
-        DaemonSupervisor.shared.stop()
-        // Unregister the in-bundle ES collector daemon (best-effort: a
-        // collector that was never registered has nothing to remove).
-        try? uninstallESCollector()
-        // Tear down any legacy LaunchAgent from an older install.
-        let uid = getuid()
-        Self.run(["/bin/launchctl", "bootout", "gui/\(uid)/\(Self.daemonLabel)"])
-        _ = step("legacy launch agent") {
-            if fm.fileExists(atPath: daemonPlistPath) { try fm.removeItem(atPath: daemonPlistPath) }
-        }
-        if SMAppService.mainApp.status == .enabled {
-            try? SMAppService.mainApp.unregister()
-        }
-        if !failures.isEmpty {
-            throw NSError(domain: "SetupManager", code: 6, userInfo: [NSLocalizedDescriptionKey:
-                "Uninstall finished, except: " + failures.joined(separator: "; ")])
-        }
-    }
+    @Published public internal(set) var didGuardClassics = false
 
     // MARK: - Claude Code routing
 
@@ -1672,7 +1230,7 @@ public final class SetupManager: ObservableObject {
         lastError = nil
         do {
             if on {
-                let info = try await DaemonClient().fetchRouting()
+                let info = try await daemonClient.fetchRouting()
                 try ClaudeRouting.update(at: Self.claudeSettingsPath, info: info)
             } else {
                 try ClaudeRouting.update(at: Self.claudeSettingsPath, info: nil)
@@ -1695,7 +1253,7 @@ public final class SetupManager: ObservableObject {
             claudeRoutingApplied = ClaudeRouting.isApplied(at: Self.claudeSettingsPath)
         }
         for _ in 0..<20 {
-            if let info = try? await DaemonClient().fetchRouting(), info.ready {
+            if let info = try? await daemonClient.fetchRouting(), info.ready {
                 do {
                     try ClaudeRouting.update(at: Self.claudeSettingsPath, info: info)
                 } catch {
@@ -1719,7 +1277,7 @@ public final class SetupManager: ObservableObject {
     /// Runs a command to completion, or terminates it after `timeout`
     /// seconds and returns -1.
     @discardableResult
-    private static func run(_ args: [String], timeout: TimeInterval? = nil) -> Int32 {
+    static func run(_ args: [String], timeout: TimeInterval? = nil) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: args[0])
         p.arguments = Array(args.dropFirst())

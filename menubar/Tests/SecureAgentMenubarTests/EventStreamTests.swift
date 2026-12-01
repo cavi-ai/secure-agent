@@ -76,6 +76,12 @@ final class EventStreamTests: XCTestCase {
         XCTAssertEqual(frames, [SSEFrame(event: "x", data: "y")])
     }
 
+    func testParserHandlesCRLFFrameBoundaries() {
+        var p = SSEParser()
+        let frames = p.append(Data("event: flag\r\ndata: {\"ok\":true}\r\n\r\n".utf8))
+        XCTAssertEqual(frames, [SSEFrame(event: "flag", data: "{\"ok\":true}")])
+    }
+
     // MARK: - live stream over a real unix socket
 
     func testCancelledLiveStreamReturnsCancellation() async throws {

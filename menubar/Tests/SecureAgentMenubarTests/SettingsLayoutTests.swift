@@ -98,10 +98,20 @@ final class SettingsLayoutTests: XCTestCase {
                     wouldBlock: $0, blocked: 0, legit: 1, mode: $0 < 4 ? "block" : "monitor",
                     type: $0 < 10 ? "vendor-key" : "cloud-key"))
             })))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "NativeSettingsLayoutTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let setup = SetupManager(esService: FakeESService(), defaults: defaults, configurationHome: root.path,
+            plistPresent: { false }, openPane: { _ in },
+            appURL: URL(fileURLWithPath: "/fixture/Secure Agent.app"),
+            deferAutomaticTelemetry: true, daemonClient: StubDaemonClient())
         #endif
         let priorWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
         let controller = SettingsWindowController()
-        controller.show(state: state)
+        controller.show(state: state, setup: setup)
         let window = try XCTUnwrap(NSApp.windows.first { !priorWindows.contains(ObjectIdentifier($0)) })
         let hosting = try XCTUnwrap(window.contentView as? NSHostingView<SettingsView>)
         XCTAssertEqual(hosting.bounds.size, NSSize(width: 860, height: 640))
@@ -165,7 +175,17 @@ final class SettingsLayoutTests: XCTestCase {
         let priorTab = SettingsNavigation.shared.tab
         SettingsNavigation.shared.tab = .analysis
         defer { SettingsNavigation.shared.tab = priorTab }
-        let controller = NSHostingController(rootView: SettingsView(state: .preview(), advisorOptionsExpanded: true))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "AdvisorOptionsLayoutTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let setup = SetupManager(esService: FakeESService(), defaults: defaults, configurationHome: root.path,
+            plistPresent: { false }, openPane: { _ in },
+            appURL: URL(fileURLWithPath: "/fixture/Secure Agent.app"),
+            deferAutomaticTelemetry: true, daemonClient: StubDaemonClient())
+        let controller = NSHostingController(rootView: SettingsView(state: .preview(), setup: setup, advisorOptionsExpanded: true))
         let window = NSWindow(contentViewController: controller)
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 760, height: 520))

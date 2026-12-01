@@ -624,3 +624,21 @@ func TestTranscriptReviewDoesNotSuppressStrongerFlags(t *testing.T) {
 		t.Fatalf("identical registered repeat: got %d flags", len(got))
 	}
 }
+
+func TestUninspectedEgressNormalizesHostCaseForAllowlistRemoval(t *testing.T) {
+	c := newTestCorrelator(t)
+	c.Observe(event.Event{
+		Kind:       event.KindConnOpen,
+		PID:        200,
+		TS:         time.Now(),
+		RemoteHost: "API.Example.COM",
+		RemotePort: 443,
+	})
+	if c.UninspectedEgressCount() != 1 {
+		t.Fatalf("expected 1 uninspected host, got %d", c.UninspectedEgressCount())
+	}
+	c.NoteAllowlistAdded("cursor", "API.Example.COM")
+	if c.UninspectedEgressCount() != 0 {
+		t.Fatalf("allowlist removal left mixed-case uninspected entry: %+v", c.UninspectedEgressSummary())
+	}
+}

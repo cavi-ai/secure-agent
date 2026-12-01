@@ -83,25 +83,43 @@ func (a *API) currentSnapshot() (Snapshot, error) {
 	now := a.clock()
 	gen := a.store.WriteGeneration()
 	reads, cached := a.flagReads.snapshot.get(gen, now)
+	var flags postureFlags
 	if !cached {
 		var err error
-		if reads, err = a.readSnapshotRecords(now); err != nil {
+		key := snapshotFlightKey{gen: gen, win: dayWindow(now).UnixNano()}
+		reads, flags, err = a.flagReads.doSnapshot(key, func() (snapshotReads, postureFlags, error) {
+			if r, ok := a.flagReads.snapshot.get(gen, now); ok {
+				return r, a.readPostureFlags(now), nil
+			}
+			r, err := a.readSnapshotRecords(now)
+			if err != nil {
+				return snapshotReads{}, postureFlags{}, err
+			}
+			pf := a.readPostureFlags(now)
+			if pf.patternErr != nil {
+				return snapshotReads{}, postureFlags{}, pf.patternErr
+			}
+			if pf.routineErr != nil {
+				return snapshotReads{}, postureFlags{}, pf.routineErr
+			}
+			a.readSnapshotRest(&r, now)
+			if r.healthy() {
+				a.flagReads.snapshot.put(gen, now, r)
+				a.flagReads.posture.put(gen, now, r.evidence)
+			}
+			return r, pf, nil
+		})
+		if err != nil {
 			return Snapshot{}, err
 		}
+	} else {
+		flags = a.readPostureFlags(now)
 	}
-	flags := a.readPostureFlags(now)
 	if flags.patternErr != nil {
 		return Snapshot{}, flags.patternErr
 	}
 	if flags.routineErr != nil {
 		return Snapshot{}, flags.routineErr
-	}
-	if !cached {
-		a.readSnapshotRest(&reads, now)
-		if reads.healthy() {
-			a.flagReads.snapshot.put(gen, now, reads)
-			a.flagReads.posture.put(gen, now, reads.evidence)
-		}
 	}
 	return a.snapshotFrom(now, reads, flags), nil
 }

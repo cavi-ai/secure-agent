@@ -305,10 +305,10 @@ test('Clear filter preserves Live only and resets shared controls before returni
     assert.equal(calls.at(-1), fromSessions ? 'sessions' : originKind === 'agents' ? 'agents' : 'agents-render');
     if (!fromSessions) assert.equal(panel.dataset.pane, 'detail', 'Agents and unrelated origins never change the Sessions pane');
   }
-  const actionStart = app.indexOf("      case 'clear-harness-filter':");
-  const action = app.slice(actionStart, app.indexOf("      case 'copy-report':", actionStart));
+  const actionStart = app.indexOf("    'clear-harness-filter':");
+  const action = app.slice(actionStart, app.indexOf("\n    'copy-report':", actionStart));
   const origin = {}, invocations = [];
-  vm.runInNewContext('switch ("clear-harness-filter") {' + action + '}', {el: origin, clearHarnessFilter: el => invocations.push(el)});
+  vm.runInNewContext('({' + action + "})['clear-harness-filter']({ el })", {el: origin, clearHarnessFilter: el => invocations.push(el)});
   assert.deepEqual(invocations, [origin], 'the delegated action passes its actual origin to the recovery helper');
 });
 
@@ -836,4 +836,32 @@ test('normal console refresh reloads the selected Hooks view without timeline ac
   assert.equal(c.workbench.sessionHooks[0].runs, 4);
   c.workbench.refreshCurrent(false);
   assert.equal(c.requests.length, 3, 'automatic refresh respects the existing interval');
+});
+
+test('hooks loading survives a concurrent memory refresh and trace clears loading on view switch', async () => {
+  const c = controller();
+  const select = c.actions.selectSession('a');
+  c.answer(0, { rows: [{ id: 'm1', at: '2026-09-23T10:00:00Z' }], has_earlier: true, next_cursor: 'cur1' }); await select;
+  const hooksView = c.actions.setSessionView('hooks');
+  const hooksReq = c.requests.find(r => r.url === '/sessions/a/hooks');
+  // Concurrent memory load bumps sessionMemoryGeneration while /hooks is in flight.
+  const memReq = c.workbench.refresh('memory');
+  c.answer(c.requests.length - 1, { rows: [], has_earlier: false, next_cursor: '' });
+  await memReq;
+  hooksReq.resolve({ ok: true, json: async () => [hookRow()] });
+  await hooksView;
+  assert.equal(c.workbench.sessionHooksState.loading, false);
+  assert.equal(c.workbench.sessionHooks?.length, 1);
+
+  const traceView = c.actions.setSessionView('trace');
+  const traceReq = c.requests.find(r => r.url.startsWith('/sessions/a/timeline'));
+  assert.equal(c.workbench.sessionTimelineState.loading, true);
+  // Switch away from trace before timeline finishes loading.
+  const backHooks = c.actions.setSessionView('hooks');
+  const backHooksReq = c.requests.find((r, idx) => idx > c.requests.indexOf(traceReq) && r.url === '/sessions/a/hooks');
+  traceReq.resolve({ ok: true, json: async () => [] });
+  backHooksReq?.resolve({ ok: true, json: async () => [] });
+  await traceView;
+  await backHooks;
+  assert.equal(c.workbench.sessionTimelineState.loading, false);
 });

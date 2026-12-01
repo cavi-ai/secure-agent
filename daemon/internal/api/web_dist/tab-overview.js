@@ -1005,6 +1005,16 @@ function renderEvents() {
   }
 
   const now = new Date();
+  const sessionById = new Map((SA.t.sessions || []).filter(Boolean).map(s => [s.id, s]));
+  const statusAgents = SA.t.status && SA.t.status.agents;
+  const agentByPid = Array.isArray(statusAgents)
+    ? new Map(statusAgents.map(a => [Number(a.pid), a.name || '']))
+    : null;
+  const resolveAgent = pid => {
+    const n = Number(pid);
+    if (!n) return '';
+    return agentByPid ? (agentByPid.get(n) || '') : (SA.agentNameFor ? SA.agentNameFor(pid) : '');
+  };
   const row = (e, freshCls) => {
     const { label, cls, detail } = eventRow(e);
     // eventTime (lib.js): locale-proof HH:MM:SS today, "Mon DD HH:MM" on
@@ -1012,7 +1022,7 @@ function renderEvents() {
     const timeStr = eventTime(new Date(e.ts), now);
     // A bare PID is the ambiguous-process complaint: a trace row names its
     // session, any other row prefixes the agent name the tagged tree gives.
-    const who = eventWho(e, SA.t.sessions, Number(e.pid) ? SA.agentNameFor(e.pid) : '');
+    const who = eventWho(e, sessionById, resolveAgent(e.pid));
     const mark = who.harness ? harnessChipHTML(who.harness) : '';
 
     return html`

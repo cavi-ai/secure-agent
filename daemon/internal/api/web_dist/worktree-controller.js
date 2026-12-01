@@ -781,7 +781,9 @@ async function worktreeCtlRemoveClutter(s, path) {
     const { r, text, json } = await worktreeCtlPostWorktree(s, '/cleanup/remove', { path }, WORKTREE_TIMEOUT_MS + 10 * 60 * 1000);
     if (!r.ok) throw new Error(text.trim() || String(r.status));
     const bytes = Number(json && json.result && json.result.bytes) || 0;
-    clutterState.report.items = clutterState.report.items.filter(x => x.path !== path);
+    if (clutterState.report && Array.isArray(clutterState.report.items)) {
+      clutterState.report.items = clutterState.report.items.filter(x => x.path !== path);
+    }
     toast(`Deleted ${path} — ${json && json.result && json.result.bytes_partial ? 'at least ' : ''}${fmtDisk(bytes)} cleared`, 'success');
     worktreeCtlLoadLedger(s);
   } catch (err) {

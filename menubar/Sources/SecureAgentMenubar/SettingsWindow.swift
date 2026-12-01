@@ -27,14 +27,14 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         show()
     }
 
-    public func show(state: AppState) {
+    public func show(state: AppState, setup: SetupManager = .shared) {
         appState = state
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let view = SettingsView(state: state)
+        let view = SettingsView(state: state, setup: setup)
         let hosting = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: hosting)
         window.title = "Secure Agent Settings"
@@ -157,21 +157,30 @@ final class SettingsNavigation: ObservableObject {
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @StateObject private var protection: ProtectionSettings
-    @ObservedObject private var setup = SetupManager.shared
+    @ObservedObject var setup: SetupManager
     @ObservedObject private var nav = SettingsNavigation.shared
-    @State private var recommendationsExpanded = false
+    @State var recommendationsExpanded = false
     @State private var trafficHarness = "claude"
-    @State private var advisorSelectionInitialized = false
-    @State private var advisorOptionsExpanded = false
+    @State var advisorSelectionInitialized = false
+    @State var advisorOptionsExpanded = false
     @State private var ruleEdit: ProtectionRuleEdit?
     @State private var removal: ProtectionRuleEdit?
     @State private var confirmRemoval = false
     @State private var policyError: String?
     @State private var guardModeOverrides: [String: String]?
     @State private var sendKindOverrides: [String: String]?
+    @State var pathAllows: [GuardPathAllowModel] = []
+    @State var mutes: [Mute] = []
+    @State var exceptionsError: String?
+    @State var advisorMode: SetupManager.AdvisorMode = .managed
+    @State var selectedManagedModel = ""
+    @State var selectedServerID = ""
+    @State var serverAddressDraft = ""
+    @State var selectedModel = ""
 
-    init(state: AppState, protection: ProtectionSettings? = nil, advisorOptionsExpanded: Bool = false) {
+    init(state: AppState, setup: SetupManager = .shared, protection: ProtectionSettings? = nil, advisorOptionsExpanded: Bool = false) {
         self.state = state
+        self.setup = setup
         _protection = StateObject(wrappedValue: protection ?? ProtectionSettings())
         _advisorOptionsExpanded = State(initialValue: advisorOptionsExpanded)
     }
@@ -540,82 +549,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Exceptions — everything the operator has granted, each revocable
-
-    private var exceptionsPane: some View {
-        Form {
-            Section {
-                SettingsStatusCard(
-                    symbol: "eye.slash",
-                    tint: .orange,
-                    headline: mutes.isEmpty ? "Nothing muted"
-                        : "\(mutes.count) muted rule and host pair\(mutes.count == 1 ? "" : "s")",
-                    detail: mutes.isEmpty
-                        ? "“Dismiss this flag class” on a critical alert mutes its rule and host."
-                        : "New flags for a muted pair are counted, not shown. Unmute one to see them again."
-                )
-            }
-            ForEach(Self.muteGroups(mutes), id: \.rule) { group in
-                Section {
-                    ForEach(Array(group.rows.enumerated()), id: \.offset) { _, m in
-                        HStack(spacing: 10) {
-                            SettingsRowIcon(symbol: m.host == "*" ? "globe" : "network")
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(m.host == "*" ? "All hosts" : m.host)
-                                    .font(m.host == "*" ? .body : .body.monospaced())
-                                    .lineLimit(1).truncationMode(.middle)
-                                Text(m.agent ?? "All agents")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Unmute") {
-                                Task {
-                                    try? await state.uiClient.muteRemove(rule: m.rule, host: m.host, agent: m.agent)
-                                    loadMutes()
-                                }
-                            }
-                            .controlSize(.small)
-                            .accessibilityLabel("Unmute \(group.title) for \(m.host == "*" ? "all hosts" : m.host)")
-                        }
-                    }
-                } header: {
-                    Text(group.title)
-                }
-            }
-            Section {
-                if pathAllows.isEmpty {
-                    SettingsEmptyRow(symbol: "doc", title: "No allowed files",
-                                     detail: "“Always allow this file” on an incident adds one.")
-                }
-                ForEach(pathAllows) { g in
-                    HStack(spacing: 10) {
-                        SettingsRowIcon(symbol: "doc")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text((g.path as NSString).lastPathComponent)
-                                .font(.body.monospaced())
-                                .lineLimit(1)
-                                .help(g.path)
-                            Text("\(g.agent) · \(g.ruleID)")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Revoke") {
-                            revokeGuardPathAllow(agent: g.agent, ruleID: g.ruleID, path: g.path)
-                        }
-                        .controlSize(.small)
-                        .accessibilityLabel("Revoke \(g.path)")
-                    }
-                }
-            } header: {
-                Text("Allowed files")
-            } footer: {
-                Text("An agent opens these exact files without a prompt. Revoking one brings the prompt back.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-    }
-
     // MARK: Providers — which harnesses are monitored
 
     /// Per-provider monitoring toggle, backed by disabled_agents in
@@ -731,15 +664,6 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    private var analysisPane: some View {
-        Form {
-            analysisSections
-                .disabled(!advisorSelectionInitialized)
-            setupError
-        }
-        .formStyle(.grouped)
-    }
-
     private var trafficPane: some View {
         Form {
             HarnessTrafficSetupSection(setup: setup, harness: $trafficHarness) { harness in
@@ -754,7 +678,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private var setupError: some View {
+    var setupError: some View {
         if let err = setup.lastError {
             Text(err).foregroundStyle(.red).font(.caption)
         }
@@ -835,58 +759,6 @@ struct SettingsView: View {
         }
     }
 
-    // SettingsView owns this draft so navigating away never restores over
-    // unapplied edits. A fresh window hydrates once from persisted config.
-    private func initializeAdvisorSelection() {
-        guard !advisorSelectionInitialized else {
-            fillEmptyAdvisorSelections()
-            return
-        }
-        advisorSelectionInitialized = true
-        let persisted = setup.advisorPersisted
-        if let mode = persisted.mode {
-            advisorMode = mode == "managed" ? .managed : .existing
-        }
-        if let endpoint = persisted.endpoint {
-            selectedServerID = AdvisorPreferences.normalizedLoopback(endpoint) ?? endpoint
-            if serverAddressDraft.isEmpty { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
-        }
-        if let model = persisted.model, !model.isEmpty {
-            if persisted.mode == "managed" {
-                selectedManagedModel = model
-            } else {
-                selectedModel = model
-            }
-        }
-        if persisted.mode == nil, let recommendation = setup.advisorDiscovery.recommended {
-            let choice = SetupManager.advisorChoice(for: recommendation)
-            advisorMode = choice.mode
-            if choice.mode == .managed {
-                selectedManagedModel = choice.model
-            } else {
-                selectedServerID = AdvisorPreferences.normalizedLoopback(choice.endpoint ?? "") ?? (choice.endpoint ?? "")
-                if let endpoint = choice.endpoint { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
-                selectedModel = choice.model
-            }
-        }
-        fillEmptyAdvisorSelections()
-    }
-
-    private func fillEmptyAdvisorSelections() {
-        let discovery = setup.advisorDiscovery
-        if selectedManagedModel.isEmpty { selectedManagedModel = discovery.managedModels.first ?? "" }
-        if serverAddressDraft.isEmpty, let first = discovery.servers.first {
-            serverAddressDraft = AdvisorPreferences.displayAddress(first.endpoint)
-            selectedServerID = AdvisorPreferences.normalizedLoopback(first.endpoint) ?? first.endpoint
-        }
-        if selectedModel.isEmpty {
-            let server = discovery.servers.first {
-                AdvisorPreferences.normalizedLoopback($0.endpoint) == AdvisorPreferences.normalizedLoopback(serverAddressDraft)
-            }
-            selectedModel = AdvisorModelList.preferred(in: server?.models ?? [], keeping: "")
-        }
-    }
-
     private func confirmUninstall() {
         // Shared confirmation lives in SetupManager; terminate mirrors the
         // right-click menu path (uninstalling without quitting leaves a
@@ -907,50 +779,6 @@ struct SettingsView: View {
     }
 
     // MARK: Guard
-
-    typealias Mute = (rule: String, host: String, agent: String?, title: String?)
-
-    @State private var pathAllows: [GuardPathAllowModel] = []
-    @State private var mutes: [Mute] = []
-
-    /// Mutes grouped by rule, in rule order, each group titled once.
-    static func muteGroups(_ mutes: [Mute]) -> [(rule: String, title: String, rows: [Mute])] {
-        var groups: [(rule: String, title: String, rows: [Mute])] = []
-        for m in mutes {
-            if let i = groups.firstIndex(where: { $0.rule == m.rule }) {
-                groups[i].rows.append(m)
-            } else {
-                groups.append((m.rule, m.title ?? m.rule, [m]))
-            }
-        }
-        return groups
-    }
-
-    private func loadMutes() {
-        Task {
-            let rows = (try? await state.uiClient.fetchMutes()) ?? []
-            await MainActor.run { mutes = rows.sorted { ($0.rule, $0.host, $0.agent ?? "") < ($1.rule, $1.host, $1.agent ?? "") } }
-        }
-    }
-
-    private func loadPathAllows() {
-        Task {
-            let rows = (try? await state.uiClient.fetchGuardPathAllows()) ?? []
-            await MainActor.run { pathAllows = rows }
-        }
-    }
-
-    private func revokeGuardPathAllow(agent: String, ruleID: String, path: String) {
-        Task {
-            do {
-                try await state.uiClient.deleteGuardPathAllow(agent: agent, ruleID: ruleID, path: path)
-            } catch {
-                setup.report(error)
-            }
-            loadPathAllows()
-            state.refresh()
-        }
-    }
 
     static let guardRules: [(id: String, label: String, symbol: String)] = [
         ("ssh-keys", "SSH private keys", "key"),
@@ -1125,268 +953,6 @@ struct SettingsView: View {
             }
         }
         .toggleStyle(.switch)
-    }
-
-    // MARK: Advisor
-
-    @State private var advisorMode: SetupManager.AdvisorMode = .managed
-    @State private var selectedManagedModel = ""
-    @State private var selectedServerID = ""
-    @State private var serverAddressDraft = ""
-    @State private var selectedModel = ""
-
-    /// Point the pickers at a recommendation and write the config.
-    private func useRecommendation(_ r: ModelRecommendationModel) {
-        let c = SetupManager.advisorChoice(for: r)
-        advisorMode = c.mode
-        if c.mode == .managed {
-            selectedManagedModel = c.model
-        } else {
-            selectedServerID = c.endpoint ?? selectedServerID
-            if let endpoint = c.endpoint { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
-            selectedModel = c.model
-        }
-        setup.applyRecommendation(r)
-    }
-
-    private var analysisUnapplied: Bool {
-        guard setup.advisorEnabled else { return false }
-        let saved = setup.advisorPersisted
-        let savedMode: SetupManager.AdvisorMode? = switch saved.mode {
-        case "managed": .managed
-        case "existing": .existing
-        case nil: nil
-        default: nil
-        }
-        if savedMode != advisorMode { return true }
-        let savedModel = saved.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        switch advisorMode {
-        case .managed:
-            return selectedManagedModel.trimmingCharacters(in: .whitespacesAndNewlines) != savedModel
-        case .existing:
-            let savedEndpoint = AdvisorPreferences.normalizedLoopback(saved.endpoint ?? "")
-            let draft = AdvisorPreferences.normalizedLoopback(serverAddressDraft)
-            return draft != savedEndpoint || selectedModel.trimmingCharacters(in: .whitespacesAndNewlines) != savedModel
-        }
-    }
-
-    private var analysisStatus: AnalysisStanding {
-        let health = state.advisorHealth.map {
-            AnalysisStanding.Health(
-                enabled: $0.enabled, circuitOpen: $0.circuitOpen == true,
-                lastError: $0.lastError ?? "", queueDepth: $0.queueDepth ?? 0,
-                model: $0.model ?? "", state: $0.state ?? "")
-        }
-        let saved = setup.advisorPersisted
-        return AnalysisStanding.report(
-            configured: setup.advisorEnabled, mode: saved.mode, endpoint: saved.endpoint, model: saved.model,
-            health: health, reported: state.status != nil, unapplied: analysisUnapplied)
-    }
-
-    private func analysisTint(_ kind: AnalysisStanding.Kind) -> Color {
-        switch kind {
-        case .off: return .secondary
-        case .on: return .ok
-        case .working: return .brand
-        case .paused: return .bad
-        case .notRunning, .unreported: return .warn
-        }
-    }
-
-    private func serverChoice(_ srv: DiscoveredServerModel, selected: Bool) -> some View {
-        let name = srv.kind == "ollama" ? "Ollama" : "Local server"
-        let address = AdvisorPreferences.displayAddress(srv.endpoint)
-        let count = srv.models.count
-        return Button {
-            serverAddressDraft = address
-            selectedServerID = AdvisorPreferences.normalizedLoopback(srv.endpoint) ?? srv.endpoint
-            selectedModel = AdvisorModelList.preferred(in: srv.models, keeping: selectedModel)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(selected ? Color.brand : Color.secondary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(address).font(.body.monospaced())
-                    Text("\(name) · \(count) model\(count == 1 ? "" : "s")")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(name), \(address), \(count) models")
-        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
-        .accessibilityIdentifier("settings.analysis.server.\(address)")
-    }
-
-    @ViewBuilder
-    private func analysisModelPicker(_ server: DiscoveredServerModel?) -> some View {
-        if let server, !server.models.isEmpty {
-            let groups = AdvisorModelList.ordered(server.models)
-            Picker("Model", selection: $selectedModel) {
-                if !selectedModel.isEmpty && !server.models.contains(selectedModel) {
-                    Text(selectedModel).tag(selectedModel)
-                }
-                ForEach(groups.chat, id: \.self) { Text($0).tag($0) }
-                if !groups.chat.isEmpty, !groups.other.isEmpty {
-                    Divider()
-                }
-                ForEach(groups.other, id: \.self) { Text($0).tag($0) }
-            }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("settings.analysis.model")
-            if !selectedModel.isEmpty && !server.models.contains(selectedModel) {
-                Text("This model is no longer available. Choose another model.")
-                    .font(.caption).foregroundStyle(Color.warn)
-            }
-            if !selectedModel.isEmpty, !AdvisorModelList.isChat(selectedModel) {
-                Text("This model does not write. Analysis needs a chat model, not an embedding or speech model.")
-                    .font(.caption).foregroundStyle(Color.warn)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } else {
-            TextField("Model", text: $selectedModel, prompt: Text("model name"))
-                .accessibilityIdentifier("settings.analysis.model")
-        }
-    }
-
-    private var analysisSections: some View {
-        let discovery = setup.advisorDiscovery
-        let endpoint = AdvisorPreferences.normalizedLoopback(serverAddressDraft)
-        let selectedServer = discovery.servers.first { AdvisorPreferences.normalizedLoopback($0.endpoint) == endpoint }
-        return Group {
-            Section("Analysis model") {
-                Text("Secure Agent uses a local model to analyze flags and write incident reports. Choose its model separately from chat. Analysis never changes enforcement.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Picker("Model source", selection: $advisorMode) {
-                    Text("Managed local model").tag(SetupManager.AdvisorMode.managed)
-                    Text("Use my existing server").tag(SetupManager.AdvisorMode.existing)
-                }
-                .pickerStyle(.radioGroup)
-            }
-
-            if advisorMode == .managed {
-                Section("Managed model") {
-                    Button(setup.modelRuntimeInstalling ? "Installing runtime…" : "Install private model runtime") {
-                        Task { await setup.installModelRuntime() }
-                    }
-                    .disabled(setup.modelRuntimeInstalling)
-                    if !setup.modelRuntimeInstallStatus.isEmpty {
-                        Text(setup.modelRuntimeInstallStatus).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if discovery.managedModels.isEmpty {
-                        Text("Daemon discovery unavailable — restart the app to refresh.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Picker("Model", selection: $selectedManagedModel) {
-                            ForEach(discovery.managedModels, id: \.self) { Text($0).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        Text("Managed analysis uses mlx-agent over a private connection. Prepare the selected model locally before enabling analysis; this path does not download weights.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            } else {
-                Section("Existing server") {
-                    if discovery.servers.isEmpty {
-                        Text("No server answered on the usual Ollama, MLX, or LM Studio ports. Enter an address on this Mac, or start one and recheck.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text(discovery.servers.count == 1
-                             ? "This server was found on this Mac. Choose it, or edit the address to use a different one."
-                             : "Choose a server found on this Mac, or edit the address.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        ForEach(discovery.servers) { srv in
-                            serverChoice(srv, selected: AdvisorPreferences.normalizedLoopback(srv.endpoint) == endpoint)
-                        }
-                    }
-                    TextField("Address", text: $serverAddressDraft, prompt: Text("127.0.0.1:11434"))
-                        .onChange(of: serverAddressDraft) { _, value in
-                            selectedServerID = AdvisorPreferences.normalizedLoopback(value) ?? ""
-                        }
-                        .accessibilityIdentifier("settings.analysis.address")
-                    if !serverAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, endpoint == nil {
-                        Text("Use a loopback address on this Mac, such as 127.0.0.1:11434.")
-                            .font(.caption).foregroundStyle(Color.warn)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    analysisModelPicker(selectedServer)
-                    Button("Recheck servers") { Task { await setup.refreshState() } }
-                }
-            }
-
-            Section("Automatic analysis") {
-                let standing = analysisStatus
-                SettingsStatusCard(symbol: standing.symbol, tint: analysisTint(standing.kind),
-                                   headline: standing.headline, detail: standing.detail)
-                let modelName = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
-                let canEnable = advisorMode == .managed
-                    ? !discovery.managedModels.isEmpty
-                    : endpoint != nil && !modelName.isEmpty && (selectedServer?.models.isEmpty != false || selectedServer?.models.contains(modelName) == true)
-                Button(setup.advisorEnabled ? "Apply configuration" : "Enable automatic analysis") {
-                    switch advisorMode {
-                    case .managed:
-                        setup.setAdvisorConfig(mode: .managed, endpoint: nil,
-                                               model: selectedManagedModel.isEmpty ? (discovery.managedModels.first ?? "") : selectedManagedModel)
-                    case .existing:
-                        if let endpoint {
-                            setup.setAdvisorConfig(mode: .existing, endpoint: endpoint, model: modelName)
-                        }
-                    }
-                }
-                .disabled(!canEnable)
-                if setup.advisorEnabled {
-                    Button("Disable automatic analysis") { setup.setAdvisorEnabled(false) }
-                }
-                if let note = setup.advisorNote {
-                    Text(note).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-
-            Section {
-                DisclosureGroup("Advisor tools and diagnostics", isExpanded: $advisorOptionsExpanded) {
-                    Text("Reviews start fresh with bounded context and read-only evidence tools. Tool calls never execute commands or change protection.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    AdvisorOptionsView()
-                }
-            }
-
-            if let recs = discovery.recommendations, !recs.isEmpty {
-                Section {
-                    DisclosureGroup("Recommended for this Mac", isExpanded: $recommendationsExpanded) {
-                        if let m = discovery.machine {
-                            Text(m.summary).font(.caption).foregroundStyle(.secondary)
-                        }
-                        ForEach(Array(recs.prefix(4))) { r in
-                            HStack(alignment: .firstTextBaseline) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(r.label).font(.callout.weight(r.recommended == true ? .semibold : .regular))
-                                        if r.recommended == true {
-                                            Text("Recommended").font(.caption2.weight(.semibold))
-                                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                                .background(Capsule().fill(Color.accentColor.opacity(0.18)))
-                                        }
-                                    }
-                                    Text((r.source == "installed" ? "On your server · " : "Managed · ") + r.note)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                Spacer()
-                                Button("Use") { useRecommendation(r) }
-                                    .disabled(r.fit == "too-big")
-                                    .accessibilityLabel("Use \(r.label) for analysis")
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     // MARK: Updates

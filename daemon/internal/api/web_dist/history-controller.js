@@ -76,7 +76,7 @@ function createHistoryController({ state, actions }) {
 
   function wireFilter(id, obj, key) {
     const el = actions.document.getElementById(id);
-    if (el) el.addEventListener('change', () => { obj[key] = el.value; actions.suppressFresh(); actions.fetchTelemetry(); });
+    if (el) el.addEventListener('change', () => { obj[key] = el.value; actions.suppressFresh(); actions.fetchTelemetry({ slow: false }); });
   }
   function bindFilters() {
   wireFilter('event-filter', state.filters.events, 'kind');
@@ -94,13 +94,14 @@ function createHistoryController({ state, actions }) {
     Object.assign(state.filters.flags, view.flags || {});
     Object.assign(state.filters.events, view.events || {});
     const search = actions.document.getElementById('global-search');
-    if (search) search.value = view.search || '';
+    if (actions.setGlobalSearch) actions.setGlobalSearch(view.search || '');
+    else if (search) search.value = view.search || '';
     actions.syncFilterControls();
     const pop = actions.document.getElementById('views-pop');
     if (pop) pop.hidden = true;
     if (view.tab && actions.isConsoleRoute(view.tab)) actions.switchTab(view.tab);
     actions.suppressFresh();
-    actions.fetchTelemetry();
+    actions.fetchTelemetry({ slow: false });
     actions.showToast(`View applied: ${name}`, 'info');
   };
 

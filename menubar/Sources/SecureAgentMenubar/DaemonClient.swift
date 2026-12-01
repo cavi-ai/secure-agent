@@ -39,7 +39,14 @@ extension DaemonClientError: LocalizedError {
 
 /// The surface AppState (and tests) use. DaemonClient conforms; tests stub it.
 public protocol DaemonClientProtocol: Sendable {
+    var socketPath: String { get }
     func fetchStatus() async throws -> StatusResponse
+    func fetchDoctor() async throws -> DaemonDoctorReportModel
+    func markLossSeen() async throws
+    func startCoverageProbe(harness: String) async throws -> CoverageProbeChallengeModel
+    func finishCoverageProbe(id: String, passed: Bool) async throws -> CoverageProbeReceiptModel
+    func fetchRouting() async throws -> RoutingInfo
+    func registerSecrets() async throws -> [String]
     func fetchResources() async throws -> ResourceSnapshotModel
     func fetchFlags(limit: Int) async throws -> [FlagModel]
     func fetchIncidents(limit: Int) async throws -> [IncidentReportModel]
@@ -453,12 +460,20 @@ public final class DaemonClient: Sendable {
                 throw DaemonClientError.transport("connect failed: \(String(cString: strerror(errno)))")
             }
             if connRes != 0 {
-                var wset = fd_set()
-                self.fdZero(&wset)
-                self.fdSet(fd, &wset)
-                var ctv = timeval(tv_sec: DaemonClient.ioTimeoutSeconds, tv_usec: 0)
-                let sel = select(fd + 1, nil, &wset, nil, &ctv)
-                guard sel > 0 else {
+                let deadline = DispatchTime.now().uptimeNanoseconds &+ UInt64(DaemonClient.ioTimeoutSeconds) * 1_000_000_000
+                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                while true {
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    guard now < deadline else {
+                        throw DaemonClientError.transport("connect timed out")
+                    }
+                    let remainingMs = Int32(min((deadline - now + 999_999) / 1_000_000, UInt64(Int32.max)))
+                    let ready = Darwin.poll(&pfd, 1, remainingMs)
+                    if ready > 0 { break }
+                    if ready == 0 {
+                        throw DaemonClientError.transport("connect timed out")
+                    }
+                    if errno == EINTR { continue }
                     throw DaemonClientError.transport("connect timed out")
                 }
                 var soErr: Int32 = 0
@@ -598,22 +613,5 @@ public final class DaemonClient: Sendable {
             i = after
         }
         return out
-    }
-
-    // fd_set helpers (Darwin's fd_set is a fixed-size struct, not a set type).
-    private func fdZero(_ set: inout fd_set) {
-        set.fds_bits = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-    }
-
-    private func fdSet(_ fd: Int32, _ set: inout fd_set) {
-        let int32Count = MemoryLayout<fd_set>.size / MemoryLayout<Int32>.size
-        withUnsafeMutableBytes(of: &set) { ptr in
-            let words = ptr.baseAddress!.assumingMemoryBound(to: Int32.self)
-            let idx = Int(fd) / 32
-            if idx < int32Count {
-                words[idx] |= Int32(1) << (Int32(fd) % 32)
-            }
-        }
     }
 }

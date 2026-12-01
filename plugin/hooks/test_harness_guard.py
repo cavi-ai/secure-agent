@@ -154,6 +154,28 @@ class HarnessGuardTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(json.loads(result.stdout).get("permission"), "deny")
 
+    def test_harness_guard_expands_home_vars_and_logs_runtime(self):
+        with tempfile.TemporaryDirectory() as home, running_app(home):
+            act = os.path.join(home, "activity.jsonl")
+            modes = os.path.join(home, "guard-modes.json")
+            with open(modes, "w") as fh:
+                json.dump({"cloud-creds": "deny"}, fh)
+            env = {**os.environ, "HOME": home, "SECURE_AGENT_ACTIVITY_LOG": act,
+                   "SECURE_AGENT_GUARD_MODES": modes}
+            script = str(Path(__file__).with_name("harness_guard.py"))
+            payload = {"hook_event_name": "PreToolUse", "tool_name": "read_file",
+                       "tool_input": {"file_path": "$HOME/.aws/credentials"},
+                       "cwd": home}
+            result = subprocess.run([sys.executable, script, "codex"],
+                                    input=json.dumps(payload), text=True,
+                                    capture_output=True, env=env, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout).get("permission"), "deny")
+            audit_log = Path(home, ".agents/logs/secret-guard.jsonl")
+            self.assertTrue(audit_log.exists())
+            rec = json.loads(audit_log.read_text().strip().splitlines()[-1])
+            self.assertEqual(rec.get("runtime"), "codex")
+
 
 if __name__ == "__main__":
     unittest.main()

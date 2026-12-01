@@ -238,6 +238,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         applyStatusIcon(to: button)
     }
 
+    private struct StatusIconCacheKey: Hashable {
+        let name: String
+        let fg: [CGFloat]
+        let detail: [CGFloat]
+    }
+    private static var iconCache: [StatusIconCacheKey: NSImage] = [:]
+    private var lastAppliedStatusIcon: (buttonID: ObjectIdentifier, key: StatusIconCacheKey, count: String)?
+
+    private static func iconKey(_ name: String, foreground: NSColor, detail: NSColor) -> StatusIconCacheKey {
+        func rgba(_ c: NSColor) -> [CGFloat] {
+            let s = c.usingColorSpace(.sRGB) ?? c
+            return [s.redComponent, s.greenComponent, s.blueComponent, s.alphaComponent]
+        }
+        return StatusIconCacheKey(name: name, fg: rgba(foreground), detail: rgba(detail))
+    }
+
     private func applyStatusIcon(to button: NSStatusBarButton) {
         let name: String
         let foreground: NSColor
@@ -265,8 +281,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
             foreground = Self.statusTint
             detail = .white
         }
+        let key = Self.iconKey(name, foreground: foreground, detail: detail)
+        let buttonID = ObjectIdentifier(button)
+        if let last = lastAppliedStatusIcon, last.buttonID == buttonID, last.key == key, last.count == count, button.image != nil {
+            return
+        }
         button.image = Self.statusIcon(name, foreground: foreground, detail: detail)
         button.attributedTitle = NSAttributedString(string: count, attributes: [.foregroundColor: Self.statusTint])
+        lastAppliedStatusIcon = (buttonID, key, count)
     }
 
     static func statusIcon(
@@ -274,6 +296,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         foreground: NSColor = statusTint,
         detail: NSColor = .white
     ) -> NSImage? {
+        let key = iconKey(name, foreground: foreground, detail: detail)
+        if let cached = iconCache[key] {
+            return cached
+        }
         // A status bar may render an SF Symbol as a monochrome template even
         // after isTemplate is cleared. Supply actual RGBA pixels instead.
         guard let bitmap = NSBitmapImageRep(
@@ -326,6 +352,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         let image = NSImage(size: NSSize(width: 18, height: 18))
         image.addRepresentation(bitmap)
         image.isTemplate = false
+        iconCache[key] = image
         return image
     }
 

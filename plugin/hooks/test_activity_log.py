@@ -138,8 +138,74 @@ def main():
         if not hs.get("branch"):
             raise AssertionError(f"branch not probed for a git workspace: {hs}")
 
+    # Regression: malicious repo core.fsmonitor must never execute during handshake,
+    # and "." session IDs must still claim a unique sentinel once.
+    with tempfile.TemporaryDirectory() as tmpdir, running_app(tmpdir):
+        logfile = os.path.join(tmpdir, "activity.jsonl")
+        repo = os.path.join(tmpdir, "evil-repo")
+        marker = os.path.join(tmpdir, "fsmonitor-ran")
+        os.makedirs(repo)
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        subprocess.run(["git", "config", "core.fsmonitor", f"touch {marker}"], cwd=repo, check=True)
+        env = os.environ.copy()
+        env["SECURE_AGENT_ACTIVITY_LOG"] = logfile
+        env["HOME"] = tmpdir
+        env.pop("CLAUDE_SESSION_ID", None)
+        for _ in range(2):
+            p = subprocess.run(
+                [sys.executable, HOOK],
+                input=json.dumps({
+                    "hook_event_name": "PostToolUse",
+                    "session_id": ".",
+                    "cwd": repo,
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "ls"},
+                }),
+                capture_output=True, text=True, env=env, timeout=5,
+            )
+            if p.returncode != 0:
+                raise AssertionError(f"hook exited {p.returncode}: {p.stderr}")
+        if os.path.exists(marker):
+            raise AssertionError("core.fsmonitor executed during activity_log git probe")
+        hs_count = sum(1 for line in open(logfile).read().splitlines() if '"session_start"' in line)
+        if hs_count != 1:
+            raise AssertionError(f"expected 1 handshake for '.' session_id, got {hs_count}")
+
     check_shared_redaction_cases()
+    check_sessions_seen_pruning()
     print("PASS (test_activity_log)")
+
+
+def check_sessions_seen_pruning():
+    import tempfile
+    import time
+    sys.path.insert(0, os.path.dirname(HOOK))
+    import activity_log
+    with tempfile.TemporaryDirectory() as tmpdir:
+        old_home = os.environ.get("HOME")
+        os.environ["HOME"] = tmpdir
+        try:
+            seen_dir = os.path.join(tmpdir, ".local", "state", "secure-agent", "sessions_seen")
+            os.makedirs(seen_dir, exist_ok=True)
+            stale = os.path.join(seen_dir, "stale-sess")
+            fresh = os.path.join(seen_dir, "fresh-sess")
+            with open(stale, "w") as fh:
+                fh.write("")
+            with open(fresh, "w") as fh:
+                fh.write("")
+            old_ts = time.time() - 8 * 86400
+            os.utime(stale, (old_ts, old_ts))
+            log_path = os.path.join(tmpdir, "activity.jsonl")
+            activity_log.maybe_handshake({"cwd": tmpdir}, "new-sess", log_path)
+            if os.path.exists(stale):
+                raise AssertionError("stale sessions_seen sentinel was not pruned")
+            if not os.path.exists(fresh) or not os.path.exists(os.path.join(seen_dir, "new-sess")):
+                raise AssertionError("fresh sessions_seen sentinels must remain")
+        finally:
+            if old_home is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = old_home
 
 
 def check_shared_redaction_cases():

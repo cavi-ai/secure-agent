@@ -39,6 +39,7 @@ INJECTION_PATTERNS = [
 # fail behavior is harness-defined). 64 levels is far past real payloads.
 MAX_DEPTH = 64
 MAX_STRING_CHARS = 1_000_000
+MAX_TOTAL_CHARS = 2_000_000
 
 
 # Classic Cyrillic/Greek homoglyphs of Latin letters (а е о р с х ...). NFKC
@@ -52,43 +53,70 @@ _HOMOGLYPHS = str.maketrans({
 })
 
 
+_INVISIBLE_CHARS_RE = re.compile(r"[\u034f\u180e\u200b-\u200f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
 def _normalize(s: str) -> str:
     # Fast path for pure ASCII: NFKC, Cf-stripping, and Cyrillic/Greek homoglyph
     # translation are all strict no-ops on ASCII strings.
     if s.isascii():
         return s
     # NFKC folds full-width/compatibility chars to ASCII; then drop
-    # zero-width/format chars (category Cf) that visually split keywords;
-    # then fold homoglyphs so `disregаrd` matches `disregard`.
+    # zero-width/format chars (category Cf + invisible joiners/variation selectors)
+    # that visually split keywords; then fold homoglyphs so `disregаrd` matches `disregard`.
     s = unicodedata.normalize("NFKC", s)
     s = "".join(c for c in s if unicodedata.category(c) != "Cf")
+    s = _INVISIBLE_CHARS_RE.sub("", s)
     return s.translate(_HOMOGLYPHS)
 
 
-def scan_text(obj: any, _depth: int = 0) -> list[str]:
-    hits = []
-    if _depth > MAX_DEPTH:
+def extract_tool_result(data: dict):
+    """Return the first non-None tool result field, or data itself when none is set."""
+    for key in ("tool_response", "tool_output", "tool_result", "content"):
+        if data.get(key) is not None:
+            return data[key]
+    return data
+
+
+def _scan_text(obj: any, depth: int, budget: list[int]) -> list[str]:
+    hits: list[str] = []
+    if depth > MAX_DEPTH or budget[0] <= 0:
         return hits
     if isinstance(obj, str):
-        text = _normalize(obj[:MAX_STRING_CHARS])
+        take = min(len(obj), MAX_STRING_CHARS, budget[0])
+        budget[0] -= take
+        if take <= 0:
+            return hits
+        text = _normalize(obj[:take])
         for pattern in INJECTION_PATTERNS:
             if pattern.search(text):
                 hits.append(pattern.pattern)
     elif isinstance(obj, dict):
         for val in obj.values():
-            hits.extend(scan_text(val, _depth + 1))
+            if budget[0] <= 0:
+                break
+            hits.extend(_scan_text(val, depth + 1, budget))
     elif isinstance(obj, list):
         for item in obj:
-            hits.extend(scan_text(item, _depth + 1))
+            if budget[0] <= 0:
+                break
+            hits.extend(_scan_text(item, depth + 1, budget))
     return hits
 
-def first_match(obj: any, _depth: int = 0) -> str:
-    """The first matched injection phrase with up to 40 characters either
-    side, whitespace collapsed; "" when nothing matches."""
-    if _depth > MAX_DEPTH:
+
+def scan_text(obj: any, _depth: int = 0) -> list[str]:
+    return _scan_text(obj, _depth, [MAX_TOTAL_CHARS])
+
+
+def _first_match(obj: any, depth: int, budget: list[int]) -> str:
+    if depth > MAX_DEPTH or budget[0] <= 0:
         return ""
     if isinstance(obj, str):
-        text = _normalize(obj[:MAX_STRING_CHARS])
+        take = min(len(obj), MAX_STRING_CHARS, budget[0])
+        budget[0] -= take
+        if take <= 0:
+            return ""
+        text = _normalize(obj[:take])
         for pattern in INJECTION_PATTERNS:
             m = pattern.search(text)
             if m:
@@ -96,10 +124,18 @@ def first_match(obj: any, _depth: int = 0) -> str:
         return ""
     values = obj.values() if isinstance(obj, dict) else obj if isinstance(obj, list) else ()
     for item in values:
-        found = first_match(item, _depth + 1)
+        if budget[0] <= 0:
+            break
+        found = _first_match(item, depth + 1, budget)
         if found:
             return found
     return ""
+
+
+def first_match(obj: any, _depth: int = 0) -> str:
+    """The first matched injection phrase with up to 40 characters either
+    side, whitespace collapsed; "" when nothing matches."""
+    return _first_match(obj, _depth, [MAX_TOTAL_CHARS])
 
 
 def main():
@@ -119,8 +155,7 @@ def main():
             log_payload(payload)
         except Exception:
             pass
-        result = (payload.get("tool_response") or payload.get("tool_output")
-                  or payload.get("tool_result") or payload.get("content") or payload)
+        result = extract_tool_result(payload)
         hits = scan_text(result)
     except Exception:
         # A scanner crash must never break the harness's tool loop — emit the
