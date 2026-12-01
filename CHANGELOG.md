@@ -6,6 +6,8 @@ All notable changes to `secure-agent` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-01
+
 ### Added
 - Daemon: a run record stores how each run started and ended; quitting the app and the new `secure-agent stop` command record an owner stop before the daemon exits.
 - Findings: `monitor-stopped` (severity 3) is raised at start when a previous run since the last boot ended without an owner stop, or its record reports an owner stop the event store holds no stop intent for; it names the pid, how the run ended and its times.
@@ -17,6 +19,9 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Control API: `GET /snapshot` and posture reuse their store reads until the next store write, for at most 10 seconds.
 - Console: values served by the daemon are escaped by default in every tab, the drawer and the shared render helpers.
 - Directory Guard: deny replies to the agent name the path that matched the rule.
+- Proxy: an inspected CONNECT tunnel keeps its upstream TLS connection across keep-alive requests and retries a replayable request once on a new connection when the reused one fails.
+- Control API: concurrent snapshot requests for the same store generation share one store read.
+- Hooks: `~/.agents/logs/secret-guard.jsonl` rotates to `secret-guard.jsonl.1` at 10 MiB; `SECURE_AGENT_MAX_AUDIT_BYTES` overrides the limit.
 
 ### Fixed
 - Control API: an owner-uid socket peer whose process family is an agent gets the agent role on every route.
@@ -30,6 +35,12 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Control API and console: the detached-process fallback uses observations of currently enabled coding agents. A process with unresolved ancestry can lose owner access when it started at or after an observed coding agent's family began.
 - Hooks: commands and file-tool writes that change files under ~/.local/state/secure-agent/ (the evidence store, hook activity log and run record) are denied; reads stay allowed, and sqlite3 on the store is denied in favor of querying a copy.
 - Local model services: metadata probes and model requests that use an API key file reject paths with empty or dot segments, control characters or backslashes. Exposure reports display IPv6 loopback addresses in canonical form while probes use the validated IP spelling.
+- Hooks: quitting the app releases its instance lock before the daemon stops, so hooks disengage at once instead of denying calls during shutdown; a guard decision interrupted by daemon shutdown returns 503 instead of a deny.
+- Guard prompts: a prompt is queued before its live event is sent, so the app finds it pending; prompts still show while alerts are paused.
+- Control API: `GET /sessions` caps `limit` at 1000.
+- Menu bar: CRLF-delimited event-stream frames are parsed, and a malformed chunked stream ends the connection with a transport error.
+- Egress correlation: remote host names are compared case-insensitively.
+- Sessions: git metadata reads refuse symlinked `.git` entries and `.git` files over 8 KiB.
 
 ## [1.7.0] - 2026-11-21
 
@@ -1888,7 +1899,8 @@ scanning of the repository itself.
 Development history lives in the git log; this changelog starts at the first
 tagged release.
 
-[Unreleased]: https://github.com/cavi-ai/secure-agent/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/cavi-ai/secure-agent/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/cavi-ai/secure-agent/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/cavi-ai/secure-agent/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/cavi-ai/secure-agent/compare/v1.5.4...v1.6.0
 [1.5.4]: https://github.com/cavi-ai/secure-agent/compare/v1.5.3...v1.5.4
