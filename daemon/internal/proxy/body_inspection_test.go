@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,18 +131,25 @@ func TestMonitorReplaysLargeBodyUnchangedAndReportsOnce(t *testing.T) {
 }
 
 func TestSuffixSecretIsBlockedBeforeUpstreamReceivesRequest(t *testing.T) {
-	called := false
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(200) }))
+	// Only this request's path counts: other loopback clients can reach the port.
+	const path = "/suffix-secret-upload"
+	var received atomic.Bool
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == path {
+			received.Store(true)
+		}
+		w.WriteHeader(200)
+	}))
 	defer backend.Close()
 	b := bus.New(64)
 	defer b.Close()
 	ps := NewProxyServer(0, b, nil, bodyEngine(t, "block"))
-	r := httptest.NewRequest("POST", backend.URL, strings.NewReader(strings.Repeat(" ", (1<<20)+123)+bodyFixture+" "))
+	r := httptest.NewRequest("POST", backend.URL+path, strings.NewReader(strings.Repeat(" ", (1<<20)+123)+bodyFixture+" "))
 	w := httptest.NewRecorder()
 	ps.inspectAndForwardHTTP(w, r)
 	defer r.Body.Close()
-	if w.Code != http.StatusForbidden || called {
-		t.Fatalf("status=%d, upstream called=%v", w.Code, called)
+	if w.Code != http.StatusForbidden || received.Load() {
+		t.Fatalf("status=%d, upstream received=%v", w.Code, received.Load())
 	}
 }
 
