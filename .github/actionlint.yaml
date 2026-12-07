@@ -1,5 +1,6 @@
 self-hosted-runner:
   labels:
+    - linux-x64
     - xcode-27
 
 paths:
