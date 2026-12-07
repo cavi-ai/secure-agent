@@ -43,7 +43,7 @@ jobs:
   docs:
     name: Documentation sync and artifacts
     needs: [merged-pr]
-    if: ${{ always() && !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
+    if: ${{ always() && !cancelled() && needs.merged-pr.result != 'failure' && needs.merged-pr.outputs.tested != 'true' }}
     runs-on: linux-x64
     timeout-minutes: 10
     steps:
@@ -71,7 +71,7 @@ jobs:
   go:
     name: Go vet + test + fmt
     needs: [merged-pr]
-    if: ${{ always() && !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
+    if: ${{ always() && !cancelled() && needs.merged-pr.result != 'failure' && needs.merged-pr.outputs.tested != 'true' }}
     runs-on: linux-x64
     timeout-minutes: 20
     steps:
@@ -97,7 +97,7 @@ jobs:
   hooks:
     name: Python hook tests (3.15)
     needs: [merged-pr]
-    if: ${{ always() && !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
+    if: ${{ always() && !cancelled() && needs.merged-pr.result != 'failure' && needs.merged-pr.outputs.tested != 'true' }}
     runs-on: linux-x64
     timeout-minutes: 10
     steps:
@@ -113,7 +113,7 @@ jobs:
   linux:
     name: Linux CGO=0 build + vet + test
     needs: [merged-pr]
-    if: ${{ always() && !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
+    if: ${{ always() && !cancelled() && needs.merged-pr.result != 'failure' && needs.merged-pr.outputs.tested != 'true' }}
     runs-on: linux-x64
     timeout-minutes: 15
     env:
@@ -150,7 +150,7 @@ jobs:
   console:
     name: Console asset lint
     needs: [merged-pr]
-    if: ${{ always() && !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
+    if: ${{ always() && !cancelled() && needs.merged-pr.result != 'failure' && needs.merged-pr.outputs.tested != 'true' }}
     runs-on: linux-x64
     timeout-minutes: 10
     steps:
