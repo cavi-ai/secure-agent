@@ -23,9 +23,6 @@ on:
         required: false
         default: false
         type: boolean
-    secrets:
-      CONSUMER_DISPATCH_TOKEN:
-        required: false
 
 permissions: {}
 
