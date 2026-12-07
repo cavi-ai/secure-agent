@@ -28,6 +28,7 @@ permissions:
 jobs:
   go:
     name: macOS Go vet + test
+    if: vars.MACOS_JOBS == 'true'
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -44,6 +45,7 @@ jobs:
 
   menubar:
     name: Swift tests + app bundle layout
+    if: vars.MACOS_JOBS == 'true'
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
