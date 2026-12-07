@@ -59,7 +59,7 @@ jobs:
       - name: Validate documentation and build artifact
         run: make docs-check docs-test docs-archive
       - name: Retain documentation preview
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
         with:
           name: secure-agent-docs-preview-${{ github.sha }}
           path: |
