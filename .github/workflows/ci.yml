@@ -19,7 +19,7 @@ jobs:
   merged-pr:
     # A main push whose exact tree passed this workflow on its merged pull request skips the suites.
     if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
+    runs-on: linux-x64
     timeout-minutes: 2
     permissions:
       actions: read
@@ -44,7 +44,7 @@ jobs:
     name: Documentation sync and artifacts
     needs: [merged-pr]
     if: ${{ !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: linux-x64
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,7 +55,7 @@ jobs:
           go-version-file: go.mod
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Validate documentation and build artifact
         run: make docs-check docs-test docs-archive
       - name: Retain documentation preview
@@ -72,7 +72,7 @@ jobs:
     name: Go vet + test + fmt
     needs: [merged-pr]
     if: ${{ !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: linux-x64
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,10 +95,10 @@ jobs:
         run: make test-agent-scenarios
 
   hooks:
-    name: Python hook tests (3.12)
+    name: Python hook tests (3.15)
     needs: [merged-pr]
     if: ${{ !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: linux-x64
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: make test-hooks
         run: make test-hooks
 
@@ -114,7 +114,7 @@ jobs:
     name: Linux CGO=0 build + vet + test
     needs: [merged-pr]
     if: ${{ !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: linux-x64
     timeout-minutes: 15
     env:
       CGO_ENABLED: "0"
@@ -133,7 +133,7 @@ jobs:
 
   govulncheck:
     name: govulncheck
-    runs-on: ubuntu-24.04
+    runs-on: linux-x64
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,7 +151,7 @@ jobs:
     name: Console asset lint
     needs: [merged-pr]
     if: ${{ !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: linux-x64
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,7 +164,7 @@ jobs:
 
   secrets:
     name: Secret scan (self)
-    runs-on: ubuntu-24.04
+    runs-on: linux-x64
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
