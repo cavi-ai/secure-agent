@@ -34,6 +34,7 @@ func TestPayloadOutcomeMatchesActualForwardingGate(t *testing.T) {
 				e.SetRuleMode("bearer-token", firewall.ModeBlock)
 			}
 			ps := NewProxyServer(0, b, nil, e)
+			ps.allowLoopbackForTest = true
 			r := httptest.NewRequest("POST", upstream.URL+"/upload", strings.NewReader(tc.body))
 			w := httptest.NewRecorder()
 			ps.inspectAndForwardHTTP(w, r)
