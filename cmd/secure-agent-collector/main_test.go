@@ -341,7 +341,8 @@ func TestCollectorRejectsMalformedConfigOnStartup(t *testing.T) {
 
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "bad.conf")
-	if err := os.WriteFile(cfgPath, []byte("broken-line-without-equals\n"), 0o600); err != nil {
+	const credentialFragment = "fixture-credential-fragment"
+	if err := os.WriteFile(cfgPath, []byte("# node secrets\n\n"+credentialFragment+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store := filepath.Join(dir, "store")
@@ -358,8 +359,11 @@ func TestCollectorRejectsMalformedConfigOnStartup(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Fatalf("collector did not fail startup promptly on malformed -config; output=%s", out)
 	}
-	if err == nil || !strings.Contains(string(out), "secrets file:") {
-		t.Fatalf("expected startup failure citing secrets file, got err=%v output=%s", err, out)
+	if err == nil || !strings.Contains(string(out), "secrets file: malformed line 3") {
+		t.Fatalf("expected startup failure citing line 3 of the secrets file, got err=%v output=%s", err, out)
+	}
+	if strings.Contains(string(out), credentialFragment) {
+		t.Fatal("startup diagnostics include the malformed credential contents")
 	}
 	if _, statErr := os.Stat(store); !os.IsNotExist(statErr) {
 		t.Fatalf("malformed -config created store directory: %v", statErr)
@@ -432,5 +436,14 @@ func TestLoadSecrets(t *testing.T) {
 				t.Fatalf("loadSecrets(%q) expected error, got nil", raw)
 			}
 		})
+	}
+
+	const credentialFragment = "fixture-credential-fragment"
+	_, err = loadSecrets("", "n1=valid, ="+credentialFragment)
+	if err == nil || !strings.Contains(err.Error(), "malformed -secrets entry 2") {
+		t.Fatal("expected an error identifying the malformed second entry")
+	}
+	if strings.Contains(err.Error(), credentialFragment) {
+		t.Fatal("flag diagnostics include the malformed credential contents")
 	}
 }

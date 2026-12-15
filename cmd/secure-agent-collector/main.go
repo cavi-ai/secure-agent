@@ -95,13 +95,13 @@ func loadSecrets(cfgPath, secretsRaw string) (map[string]string, error) {
 		if secrets == nil {
 			secrets = map[string]string{}
 		}
-		for _, kv := range strings.Split(secretsRaw, ",") {
+		for i, kv := range strings.Split(secretsRaw, ",") {
 			kv = strings.TrimSpace(kv)
 			k, v, ok := strings.Cut(kv, "=")
 			k = strings.TrimSpace(k)
 			v = strings.TrimSpace(v)
 			if !ok || k == "" || v == "" {
-				return nil, fmt.Errorf("malformed -secrets entry %q (want non-empty node_id=secret)", kv)
+				return nil, fmt.Errorf("malformed -secrets entry %d (want non-empty node_id=secret)", i+1)
 			}
 			secrets[k] = v
 		}
@@ -116,19 +116,16 @@ func parseSecretsFile(path string) (map[string]string, error) {
 		return nil, err
 	}
 	pairs := map[string]string{}
-	for _, line := range strings.Split(string(b), "\n") {
+	for i, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			return nil, fmt.Errorf("malformed line %q (want node_id=secret)", line)
-		}
 		k = strings.TrimSpace(k)
 		v = strings.TrimSpace(v)
-		if k == "" || v == "" {
-			return nil, fmt.Errorf("empty node_id or secret in line %q", line)
+		if !ok || k == "" || v == "" {
+			return nil, fmt.Errorf("malformed line %d (want non-empty node_id=secret)", i+1)
 		}
 		pairs[k] = v
 	}
