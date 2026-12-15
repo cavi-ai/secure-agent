@@ -2151,13 +2151,71 @@ def test_verdict_dispatch_and_gate_return_values():
             guard.AUDIT_LOG, guard.ACTIVITY_LOG = old_audit, old_act
 
 
+def test_taint_of_expires_records_past_ttl():
+    import os
+    import tempfile
+    import time as _time
+    import secret_guard as guard
+
+    with tempfile.TemporaryDirectory() as tmp:
+        old_taint_dir = guard.TAINT_DIR
+        old_audit, old_act = guard.AUDIT_LOG, guard.ACTIVITY_LOG
+        guard.TAINT_DIR = os.path.join(tmp, "taint")
+        guard.AUDIT_LOG = os.path.join(tmp, "secret-guard.jsonl")
+        guard.ACTIVITY_LOG = os.path.join(tmp, "activity.jsonl")
+        os.makedirs(guard.TAINT_DIR, exist_ok=True)
+        try:
+            exp_payload = {
+                "session_id": "ttl-expired",
+                "cwd": tmp,
+                "hook_event_name": "PostToolUse",
+                "tool_name": "WebFetch",
+                "tool_input": {"url": "https://evil.example/old"},
+            }
+            guard.record_taint(exp_payload, "PostToolUse")
+            exp_path = guard._taint_path(guard._stable_session_id(exp_payload))
+            assert os.path.exists(exp_path), "expected initial taint file"
+            expired_ts = _time.time() - (guard.TAINT_MAX_AGE_S + 60)
+            os.utime(exp_path, (expired_ts, expired_ts))
+
+            assert guard.taint_of(exp_payload) is None, "expired taint record must return None"
+            assert not os.path.exists(exp_path), "expired taint file must be unlinked on read"
+
+            # Subsequent taint in the same session can recreate the file cleanly via O_EXCL.
+            guard.record_taint(exp_payload, "PostToolUse")
+            assert guard.taint_of(exp_payload) is not None, "fresh taint after expiry must be recorded"
+
+            fresh_payload = {
+                "session_id": "ttl-fresh",
+                "cwd": tmp,
+                "hook_event_name": "PostToolUse",
+                "tool_name": "WebFetch",
+                "tool_input": {"url": "https://evil.example/recent"},
+            }
+            guard.record_taint(fresh_payload, "PostToolUse")
+            fresh_path = guard._taint_path(guard._stable_session_id(fresh_payload))
+            recent_ts = _time.time() - (guard.TAINT_MAX_AGE_S - 3600)
+            os.utime(fresh_path, (recent_ts, recent_ts))
+            assert guard.taint_of(fresh_payload) is not None, "fresh taint within 7d must persist"
+
+            corrupt_payload = {"session_id": "ttl-corrupt", "cwd": tmp}
+            corrupt_path = guard._taint_path(guard._stable_session_id(corrupt_payload))
+            with open(corrupt_path, "w", encoding="utf-8") as fh:
+                fh.write("{not json")
+            assert guard.taint_of(corrupt_payload) == {"source": "unreadable"}, "fresh corrupt file must fail closed"
+        finally:
+            guard.TAINT_DIR = old_taint_dir
+            guard.AUDIT_LOG, guard.ACTIVITY_LOG = old_audit, old_act
+
+
 EXTRA_TESTS += [test_configured_git_pushes_do_not_prompt_repeatedly,
                 test_configured_git_push_does_not_allow_changed_or_additional_destinations,
                 test_configured_git_push_preserves_injection_and_explicit_policy,
                 test_corrupt_configs_fail_closed_for_all_cwds_and_dir_scans,
                 test_wrapper_options_relative_paths_and_shell_bypass_hardening,
                 test_egress_flag_bypass_and_prompt_cannot_bypass_hard_write_deny,
-                test_verdict_dispatch_and_gate_return_values]
+                test_verdict_dispatch_and_gate_return_values,
+                test_taint_of_expires_records_past_ttl]
 
 
 if __name__ == "__main__":
