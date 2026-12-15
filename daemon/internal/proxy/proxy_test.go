@@ -135,6 +135,7 @@ func TestProxyServerDetectsPromptInjectionInResponse(t *testing.T) {
 	sub := b.Subscribe()
 
 	ps := NewProxyServer(0, b, caMgr, testProxyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -233,6 +234,7 @@ func TestDashboardServedOnProxyPort(t *testing.T) {
 	ln.Close() // free the port; Serve re-binds it
 
 	ps := NewProxyServer(port, bus.New(16), nil, nil)
+	ps.allowLoopbackForTest = true
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go ps.Serve(ctx)
@@ -290,6 +292,7 @@ func TestProxyTokenAuth(t *testing.T) {
 	ln.Close() // free the port; Serve re-binds it
 
 	ps := NewProxyServer(port, bus.New(16), nil, nil)
+	ps.allowLoopbackForTest = true
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go ps.Serve(ctx)
@@ -462,6 +465,7 @@ func TestConsoleAPIGate(t *testing.T) {
 	defer clearProxyToken()
 
 	ps := NewProxyServer(port, bus.New(16), nil, nil)
+	ps.allowLoopbackForTest = true
 	ps.SetConsoleAPI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -677,6 +681,7 @@ func TestConsolePeerLookupOncePerConnection(t *testing.T) {
 
 	var lookups atomic.Int32
 	ps := NewProxyServer(port, bus.New(16), nil, nil)
+	ps.allowLoopbackForTest = true
 	ps.SetConsoleAPI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := connpeer.PID(r.Context(), r.RemoteAddr, func(string) (int32, error) { lookups.Add(1); return 1, nil }); err != nil {
 			t.Error(err)
@@ -738,6 +743,7 @@ func TestPprofRefusedOnProxyListener(t *testing.T) {
 
 	var reached atomic.Bool
 	ps := NewProxyServer(port, bus.New(16), nil, nil)
+	ps.allowLoopbackForTest = true
 	ps.SetConsoleAPI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached.Store(true)
 		w.WriteHeader(http.StatusOK)
@@ -827,6 +833,7 @@ func startRouteProxy(t *testing.T) (*ProxyServer, string, string) {
 		t.Fatal(err)
 	}
 	ps := NewProxyServer(0, bus.New(16), caMgr, testProxyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = ps.Serve(ctx) }()

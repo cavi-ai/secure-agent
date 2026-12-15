@@ -39,6 +39,7 @@ func TestCancellationClosesHijackedConnections(t *testing.T) {
 				t.Fatal(err)
 			}
 			ps := NewProxyServer(0, b, ca, nil)
+			ps.allowLoopbackForTest = true
 			handlerDone := make(chan struct{})
 			ps.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				defer close(handlerDone)
