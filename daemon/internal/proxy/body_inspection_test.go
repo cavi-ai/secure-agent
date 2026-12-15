@@ -97,6 +97,7 @@ func TestMonitorReplaysLargeBodyUnchangedAndReportsOnce(t *testing.T) {
 	defer b.Close()
 	events := b.Subscribe()
 	ps := NewProxyServer(0, b, nil, bodyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	r := httptest.NewRequest("POST", "http://unknown.invalid/upload", bytes.NewReader(data))
 	blocked, _ := ps.inspectRequest(r, "unknown.invalid")
 	defer r.Body.Close()
@@ -203,6 +204,7 @@ func TestUnavailableReplayStoragePreservesUninspectedTail(t *testing.T) {
 	defer b.Close()
 	events := b.Subscribe()
 	ps := NewProxyServer(0, b, nil, bodyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	r := httptest.NewRequest("POST", "http://unknown.invalid/upload", bytes.NewReader(data))
 	ps.inspectRequest(r, "unknown.invalid")
 	defer r.Body.Close()
@@ -233,6 +235,7 @@ func TestTruncatedGzipReportsIncompleteInspectionAndPreservesBody(t *testing.T) 
 	defer b.Close()
 	events := b.Subscribe()
 	ps := NewProxyServer(0, b, nil, bodyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	r := httptest.NewRequest("POST", "http://unknown.invalid/upload", bytes.NewReader(data))
 	r.Header.Set("Content-Encoding", "gzip")
 	ps.inspectRequest(r, "unknown.invalid")
@@ -306,6 +309,7 @@ func TestInspectionBudgetPreservesFullUploadAndReportsGap(t *testing.T) {
 	defer b.Close()
 	events := b.Subscribe()
 	ps := NewProxyServer(0, b, nil, bodyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	r := httptest.NewRequest("POST", "http://unknown.invalid/upload", io.LimitReader(repeatedByte{' '}, size))
 	ps.inspectRequest(r, "unknown.invalid")
 	defer r.Body.Close()
@@ -342,6 +346,7 @@ func TestGzipExpansionBudgetIsVisible(t *testing.T) {
 	defer b.Close()
 	events := b.Subscribe()
 	ps := NewProxyServer(0, b, nil, bodyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	r := httptest.NewRequest("POST", "http://unknown.invalid/upload", bytes.NewReader(compressed.Bytes()))
 	r.Header.Set("Content-Encoding", "gzip")
 	ps.inspectRequest(r, "unknown.invalid")
@@ -374,6 +379,7 @@ func TestMonitorHTTPForwardsOriginalBodyAndClosesSpool(t *testing.T) {
 	b := bus.New(64)
 	defer b.Close()
 	ps := NewProxyServer(0, b, nil, bodyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	defer ps.plainHTTPClient.CloseIdleConnections()
 	r := httptest.NewRequest("POST", backend.URL, bytes.NewReader(data))
 	w := httptest.NewRecorder()
