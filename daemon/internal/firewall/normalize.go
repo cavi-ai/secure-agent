@@ -41,8 +41,15 @@ func Normalize(data []byte) []string {
 	if dec, err := url.QueryUnescape(raw); err == nil && dec != raw {
 		views = append(views, capView(dec))
 	}
-	if unq, ok := unescapeJSON(raw); ok && unq != raw {
-		views = append(views, capView(unq))
+	if strings.ContainsRune(raw, '\\') {
+		unq, ok := unescapeJSON(raw)
+		if ok && unq != raw {
+			views = append(views, capView(unq))
+		}
+		// Keep the preexisting Go string-literal view for input copied from source code.
+		if legacy, err := strconv.Unquote(`"` + strings.ReplaceAll(raw, `"`, `\"`) + `"`); err == nil && legacy != raw && legacy != unq {
+			views = append(views, capView(legacy))
+		}
 	}
 	if gz, err := gzip.NewReader(bytes.NewReader(data)); err == nil {
 		if out, err := io.ReadAll(io.LimitReader(gz, maxNormalizedBytes)); err == nil && len(out) > 0 {
