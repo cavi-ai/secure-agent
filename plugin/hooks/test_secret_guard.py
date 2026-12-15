@@ -2179,9 +2179,9 @@ def test_taint_of_expires_records_past_ttl():
             os.utime(exp_path, (expired_ts, expired_ts))
 
             assert guard.taint_of(exp_payload) is None, "expired taint record must return None"
-            assert not os.path.exists(exp_path), "expired taint file must be unlinked on read"
+            assert os.path.exists(exp_path), "a taint read must leave cleanup to the writer"
 
-            # Subsequent taint in the same session can recreate the file cleanly via O_EXCL.
+            # The locked writer prunes the old record before creating the new one.
             guard.record_taint(exp_payload, "PostToolUse")
             assert guard.taint_of(exp_payload) is not None, "fresh taint after expiry must be recorded"
 

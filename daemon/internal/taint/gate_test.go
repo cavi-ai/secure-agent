@@ -254,7 +254,7 @@ func TestSessionIDClipsByCharacter(t *testing.T) {
 	}
 }
 
-func TestExpiredTaintRecordIgnoredAndCleaned(t *testing.T) {
+func TestExpiredTaintRecordsAreIgnoredWithoutDeletion(t *testing.T) {
 	t.Run("only expired record", func(t *testing.T) {
 		f := newFixture(t)
 		f.taint(t, "sess-1", `{"source":"web: https://evil.example"}`)
@@ -265,8 +265,8 @@ func TestExpiredTaintRecordIgnoredAndCleaned(t *testing.T) {
 		if v.Mode != "" || v.Blocked() || f.lookups != 0 {
 			t.Fatalf("expired taint must allow without client lookup, got %+v (lookups=%d)", v, f.lookups)
 		}
-		if _, err := os.Stat(f.taintPath("sess-1")); !os.IsNotExist(err) {
-			t.Fatalf("expired taint file should be removed, stat err=%v", err)
+		if _, err := os.Stat(f.taintPath("sess-1")); err != nil {
+			t.Fatalf("read must leave cleanup to the writer: %v", err)
 		}
 	})
 
@@ -281,8 +281,8 @@ func TestExpiredTaintRecordIgnoredAndCleaned(t *testing.T) {
 		if v.Mode != "" || v.Blocked() {
 			t.Fatalf("session with expired taint must allow, got %+v", v)
 		}
-		if _, err := os.Stat(f.taintPath("sess-1")); !os.IsNotExist(err) {
-			t.Fatalf("expired sess-1 file should be removed, stat err=%v", err)
+		if _, err := os.Stat(f.taintPath("sess-1")); err != nil {
+			t.Fatalf("read must leave expired session records to the writer: %v", err)
 		}
 		if _, err := os.Stat(f.taintPath("sess-other")); err != nil {
 			t.Fatalf("fresh sess-other file should remain, stat err=%v", err)
@@ -303,8 +303,8 @@ func TestExpiredTaintRecordIgnoredAndCleaned(t *testing.T) {
 		if v.Mode != "monitor" || v.Blocked() || !strings.Contains(v.Detail, "fresh.example") {
 			t.Fatalf("expected monitor verdict from fresh record, got %+v", v)
 		}
-		if _, err := os.Stat(f.taintPath("sess-expired")); !os.IsNotExist(err) {
-			t.Fatalf("expired injected record should be removed, stat err=%v", err)
+		if _, err := os.Stat(f.taintPath("sess-expired")); err != nil {
+			t.Fatalf("read must leave expired injected records to the writer: %v", err)
 		}
 	})
 
