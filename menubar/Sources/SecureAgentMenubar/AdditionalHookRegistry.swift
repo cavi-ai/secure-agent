@@ -48,7 +48,8 @@ extension HookRegistry {
             files[name] = try Data(contentsOf: URL(fileURLWithPath: bundledDir + "/" + harness + "/" + name))
         }
         try fm.createDirectory(atPath: target, withIntermediateDirectories: true)
-        for (name, data) in files where fm.contents(atPath: target + "/" + name) != data {
+        for name in hookInstallOrder(Array(files.keys)) {
+            guard let data = files[name], fm.contents(atPath: target + "/" + name) != data else { continue }
             try data.write(to: URL(fileURLWithPath: target + "/" + name), options: .atomic)
         }
         if register && harness == "hermes" { try Hermes.register(at: config) }
@@ -68,7 +69,7 @@ extension HookRegistry {
         if harness == "hermes" { try Hermes.unregister(at: home + "/.hermes/config.yaml") }
         if harness == "opencode" { try OpenCode.unregister(home: home) }
         let assets = harness == "hermes" ? ["plugin.yaml", "__init__.py"] : ["package.json", "index.js"]
-        for name in assets + ["secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json", "harness_guard.py"] {
+        for name in assets + ["secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json", "harness_guard.py"] {
             if fm.fileExists(atPath: target + "/" + name) { try fm.removeItem(atPath: target + "/" + name) }
         }
     }

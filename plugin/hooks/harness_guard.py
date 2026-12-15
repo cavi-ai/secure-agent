@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 # secure-agent-hook: harness_guard
 """Adapt native Codex, OpenClaw, Antigravity, Hermes, and OpenCode tool calls to the shared guard protocol."""
-import contextlib
-import io
 import json
 import os
 import re
@@ -139,17 +137,9 @@ def main():
                 "file_path": os.path.normpath(os.path.join(payload.get("cwd") or os.getcwd(), secret_guard.norm(path.strip())))}} for path in paths]
         response = {}
         for call in calls:
-            # Run in this process so audit/handshake parent identity remains
-            # the native harness, rather than an intermediate Python process.
-            output = io.StringIO()
-            sys.stdin = io.StringIO(json.dumps(call))
-            with contextlib.redirect_stdout(output):
-                try:
-                    secret_guard.main()
-                except SystemExit as result:
-                    if result.code not in (None, 0):
-                        raise ValueError("guard did not finish successfully")
-            response = json.loads(output.getvalue())
+            # Evaluate in-process so audit/handshake parent identity remains
+            # the native harness without mutating process stdio streams.
+            response = secret_guard.evaluate_payload(call)
             if not isinstance(response, dict) or (payload.get("hook_event_name") == "PreToolUse" and response.get("permission") not in ("allow", "deny")):
                 raise ValueError("invalid guard response")
             if response.get("permission") == "deny" or response.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
