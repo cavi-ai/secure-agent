@@ -28,7 +28,7 @@ func TestClaudeMarketplaceRegistration(t *testing.T) {
 	write(filepath.Join(cache, ".claude-plugin/plugin.json"), map[string]any{"name": "secure-agent"})
 	hook := map[string]any{"matcher": "*", "hooks": []any{map[string]any{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/secret_guard.py\""}}}
 	write(filepath.Join(cache, "hooks/hooks.json"), map[string]any{"hooks": map[string]any{"PreToolUse": []any{hook}, "PostToolUse": []any{hook}}})
-	for _, name := range []string{"secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
+	for _, name := range []string{"secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
 		write(filepath.Join(cache, "hooks", name), "asset")
 	}
 	if !ClaudeHookRegistered(settings) {
