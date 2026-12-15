@@ -156,6 +156,8 @@ func (g *Gate) maxAge() time.Duration {
 }
 
 func (g *Gate) isExpired(info fs.FileInfo, now time.Time) bool {
+	// Leave cleanup to the hook's locked writer. The path may now hold a
+	// newer record than the one described by info.
 	return now.Sub(info.ModTime()) > g.maxAge()
 }
 
@@ -179,7 +181,6 @@ func (g *Gate) anyTaint() (source string, injected bool, ok bool) {
 			continue
 		}
 		if err == nil && g.isExpired(info, now) {
-			_ = os.Remove(path)
 			continue
 		}
 		found = true
@@ -217,7 +218,6 @@ func (g *Gate) anyRecord() bool {
 			return true
 		}
 		if g.isExpired(info, now) {
-			_ = os.Remove(path)
 			continue
 		}
 		return true
@@ -245,7 +245,6 @@ func (g *Gate) record(id string) (taintRecord, bool) {
 		return taintRecord{}, false
 	}
 	if err == nil && g.isExpired(info, time.Now()) {
-		_ = os.Remove(path)
 		return taintRecord{}, false
 	}
 	return g.readRecord(path), true
