@@ -63,16 +63,15 @@ document.addEventListener('DOMContentLoaded', () => {
     setTimeout(() => { liveRegion.textContent = text; }, 30);
   };
 
-  // Agent dock state (openAgentDock): the drawer closes it on open.
-  let agentDockOpen = false;
-  let agentDockOpener = null;
+  // Agent panel controller (createAgentPanel): the drawer closes the dock on open.
+  let agentPanel = null;
   let attentionGeneration = 0;
   const attentionWrites = new Set();
   const detailDrawer = createDrawer({
     request: (...args) => apiFetch(...args),
     toast: (...args) => showToast(...args),
     markDirty: (...names) => markDirty(...names),
-    closeAgentDock: () => closeAgentDock(),
+    closeAgentDock: () => agentPanel?.closeDock(),
     auth: { ended: () => sessionEnded, generation: () => handoffGeneration },
     attention: { select: key => selectAttention(key), bumpGeneration: () => { attentionGeneration++; } },
     family: {
@@ -435,9 +434,7 @@ document.addEventListener('DOMContentLoaded', () => {
       actions: {
         clearGuardResult: () => guardDecisions.clear(),
         stopBackgroundPolls: () => {
-          clearTimeout(agentPollTimer);
-          agentPollTimer = null;
-          agentState.polls = 0;
+          agentPanel?.stopPolling();
           for (const timer of planPolls.values()) clearTimeout(timer);
           planPolls.clear();
           planFlagCache.clear();
@@ -1022,7 +1019,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ['endpoints', renderEndpoints], ['recurring-egress', renderEgressEpisodes], ['firewall', renderFirewall], ['incidents', renderIncidents], ['fleet', renderFleet],
     ['audit', renderAudit], ['sources', renderSources], ['flags', renderFlags], ['attention', renderAttention], ['session-daily', renderSessionDaily],
     ['events', renderEvents], ['activity', renderActivity], ['worktrees', renderWorktrees], ['clutter', renderClutter], ['tab-badges', renderTabBadges],
-    ['notify', renderNotifyRules], ['policy', renderPolicyLists], ['expected-egress', renderExpectedEgressRules], ['agent', renderAgent]
+    ['notify', renderNotifyRules], ['policy', renderPolicyLists], ['expected-egress', renderExpectedEgressRules], ['agent', () => agentPanel?.render()]
   ];
   // Panel → where it lives: tab, tab/sub-view, or tab:group (a Home
   // <details> group). A panel absent here is global (always on screen).
@@ -1044,7 +1041,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const v = PANEL_VIEW[name];
     if (!v) return true;
     // The docked conversation is on screen over any tab.
-    if (name === 'agent' && agentDockOpen) return true;
+    if (name === 'agent' && agentPanel?.isDockOpen()) return true;
     const [route, group] = v.split(':');
     const [tab, sub] = route.split('/');
     if (tab !== activeTab || (sub && sub !== (tab === 'protection' ? activeProtection : tab === 'system' ? activeSystemSub : activeSub))) return false;
@@ -1416,467 +1413,31 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  // Agent tab: the system agent's status, chat, plans and runs load when
-  // the tab opens and after each action. While the model answers or a
-  // headless run is in flight, the busy part is re-read every
-  // AGENT_POLL_MS (tab open only); when it settles, everything once more.
-  const AGENT_POLL_MS = 1500;
-  const AGENT_POLL_LIMIT = 1200;
-  const AGENT_TIMEOUT_MS = 15000;
-  const agentState = { status: null, chat: null, memory: null, plans: null, runs: null, recommendations: null, skills: null, error: '', sendError: '', sending: false, actionRequests: new Set(), readVersion: {}, polls: 0, lastCount: 0, seenMessageKeys: null, unreadMessageKeys: new Set(), reading: null, restoreReading: false };
-  // Literal paths: the proxy's console allow-list test reads them from here.
-  const AGENT_PATHS = { memory:'/agent/memory', status: '/agent/status', chat: '/agent/chat', plans: '/agent/plans', runs: '/agent/runs', recommendations: '/agent/recommendations' };
-  let agentPollTimer = null;
-  const agentReducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-  agentReducedMotion?.addEventListener('change', event => {
-    if (!event.matches) return;
-    const thread = document.getElementById('agent-thread');
-    thread?.getAnimations?.({ subtree: true }).forEach(animation => {
-      if (animation.id === 'agent-message-arrival') animation.cancel();
-    });
+  // Agent tab: wired through panel-agent.js and consoleRuntime.
+  const consoleRuntime = createConsoleRuntime({
+    apiFetch: (...args) => apiFetch(...args),
+    markDirty: (...args) => markDirty(...args),
+    renderNow: (...args) => renderNow(...args),
+    drawer: detailDrawer,
+    showToast: (...args) => showToast(...args),
+    confirm: (...args) => window.saConfirm(...args),
+    switchTab: (...args) => switchTab(...args),
+    getActiveTab: () => activeTab,
+    isSessionEnded: () => sessionEnded,
+    getTelemetryData: () => telemetryData,
   });
-  // Agent dock: the Agent tab's conversation (#agent-chat) moved beside the
-  // current page, so asking about a worktree does not navigate away. It and
-  // the inspector drawer share the right edge: one is open at a time.
-  const agentDockNarrow = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
-  // Below 900px the dock covers the page instead of narrowing it.
-  function syncAgentDockInert() {
-    const app = document.querySelector('.app');
-    if (app && !sessionEnded) app.inert = agentDockOpen && !!(agentDockNarrow && agentDockNarrow.matches);
-  }
-  agentDockNarrow?.addEventListener('change', syncAgentDockInert);
-  function captureAgentThreadReading() {
-    const thread = document.getElementById('agent-thread');
-    if (!thread?.getClientRects().length || !thread.clientHeight) return null;
-    const bounds = thread.getBoundingClientRect();
-    const anchor = Array.from(thread.children).find(node => node._saKey && node.getBoundingClientRect().bottom > bounds.top);
-    return { top: thread.scrollTop, follow: thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80,
-      anchor: anchor?._saKey, offset: anchor ? anchor.getBoundingClientRect().top - bounds.top : 0 };
-  }
-  function restoreAgentThreadReading(reading) {
-    const thread = document.getElementById('agent-thread');
-    if (!thread?.getClientRects().length || !thread.clientHeight) return;
-    if (!reading || reading.follow) thread.scrollTop = thread.scrollHeight;
-    else {
-      thread.scrollTop = reading.top;
-      const anchor = Array.from(thread.children).find(node => node._saKey === reading.anchor);
-      if (anchor) thread.scrollTop += anchor.getBoundingClientRect().top - thread.getBoundingClientRect().top - reading.offset;
-    }
-    agentState.reading = captureAgentThreadReading();
-    agentState.restoreReading = false;
-  }
-  function updateAgentJumpLatest(reading) {
-    const button = document.getElementById('agent-jump-latest');
-    if (!button) return;
-    const messages = (agentState.chat?.messages || []).filter(message => message.origin !== 'analysis');
-    const empty = !agentState.status?.enabled || !messages.length;
-    if (empty || reading?.follow) agentState.unreadMessageKeys.clear();
-    const count = agentState.unreadMessageKeys.size;
-    button.textContent = count ? `${count} new message${count === 1 ? '' : 's'} · Jump to latest` : 'Jump to latest';
-    button.hidden = empty || !reading || reading.follow;
-  }
-  function jumpToLatestAgentMessage() {
-    const thread = document.getElementById('agent-thread');
-    if (!thread?.getClientRects().length || !thread.clientHeight) return;
-    thread.scrollTop = thread.scrollHeight;
-    const input = document.getElementById('agent-input');
-    if (input?.isConnected && !input.disabled && input.getClientRects().length) input.focus({preventScroll: true});
-    agentState.unreadMessageKeys.clear();
-    agentState.reading = captureAgentThreadReading();
-    updateAgentJumpLatest(agentState.reading);
-    restoreAgentThreadReading({follow: true});
-  }
-  document.getElementById('agent-thread')?.addEventListener('scroll', () => {
-    if (agentState.restoreReading) return;
-    const reading = captureAgentThreadReading();
-    if (!reading) return;
-    agentState.reading = reading;
-    updateAgentJumpLatest(reading);
-  }, {passive: true});
-  function openAgentDock() {
-    const dock = document.getElementById('agent-dock');
-    const chat = document.getElementById('agent-chat');
-    const body = document.getElementById('agent-dock-body');
-    if (activeTab === 'agent' || !dock || !chat || !body) {
-      switchTab('agent');
-      return;
-    }
-    detailDrawer.close();
-    agentState.reading = captureAgentThreadReading() || agentState.reading;
-    agentState.restoreReading = true;
-    if (!agentDockOpen) agentDockOpener = document.activeElement;
-    if (chat.parentElement !== body) body.appendChild(chat);
-    dock.hidden = false;
-    agentDockOpen = true;
-    document.body.classList.add('agent-docked');
-    syncAgentDockInert();
-    markDirty('agent');
-    restoreAgentThreadReading(agentState.reading);
-    loadAgent();
-    const input = document.getElementById('agent-input');
-    if (input) input.focus({ preventScroll: true });
-  }
-  // restoreFocus returns focus to what opened the dock (Close, Escape); a
-  // move to the Agent tab focuses there instead.
-  function closeAgentDock(restoreFocus = false) {
-    if (!agentDockOpen) return;
-    const dock = document.getElementById('agent-dock');
-    const chat = document.getElementById('agent-chat');
-    const layout = document.querySelector('#tab-agent .agent-layout');
-    agentState.reading = captureAgentThreadReading() || agentState.reading;
-    agentState.restoreReading = true;
-    if (chat && layout) layout.insertBefore(chat, layout.firstChild);
-    if (dock) dock.hidden = true;
-    agentDockOpen = false;
-    document.body.classList.remove('agent-docked');
-    syncAgentDockInert();
-    restoreAgentThreadReading(agentState.reading);
-    const opener = agentDockOpener;
-    agentDockOpener = null;
-    if (restoreFocus && opener && opener.isConnected) opener.focus({ preventScroll: true });
-  }
-  document.addEventListener('keydown', e => {
-    const dock = document.getElementById('agent-dock');
-    if (e.key !== 'Escape' || e.defaultPrevented || sessionEnded || !agentDockOpen || !dock || !dock.contains(document.activeElement)) return;
-    // Escape while writing a message keeps the panel.
-    const a = document.activeElement;
-    if (a.matches('textarea, input') && a.value) return;
-    e.preventDefault();
-    closeAgentDock(true);
-  });
-  const agentComposer = document.getElementById('agent-composer');
-  const agentInput = document.getElementById('agent-input');
-  const agentHarnessSelect = document.getElementById('agent-harness');
-  const agentWorkdirInput = document.getElementById('agent-workdir');
-  const agentHandoffInput = document.getElementById('agent-handoff-input');
-  const agentHandoffWorkdir = document.getElementById('agent-handoff-workdir');
-  let agentActivePane = '';
-  function setAgentPanel(pane, toggle = false) {
-    if (pane === 'history') loadAgent(['memory']);
-    if (pane && !['queue', 'history', 'tools'].includes(pane)) return;
-    // The queue, history and tools live in the Agent tab: show it.
-    if (pane && agentDockOpen) switchTab('agent');
-    if (toggle && pane === agentActivePane) pane = '';
-    const previous = agentActivePane;
-    agentActivePane = pane;
-    const side = document.getElementById('agent-side');
-    if (!side) return;
-    side.hidden = !pane;
-    document.getElementById('agent-workspace').classList.toggle('has-inspector', !!pane);
-    side.querySelectorAll('[data-agent-pane]').forEach(el => { el.hidden = el.dataset.agentPane !== pane; });
-    document.querySelectorAll('[data-action="agent-panel"]').forEach(el => {
-      el.setAttribute('aria-expanded', String(el.dataset.panel === pane));
-    });
-    const title = document.getElementById('agent-panel-title');
-    if (pane) {
-      title.textContent = ({ queue: 'Review queue', history: 'History', tools: 'Tools' })[pane];
-      title.focus({ preventScroll: true });
-    } else if (previous) {
-      document.querySelector(`[data-action="agent-panel"][data-panel="${previous}"]`)?.focus({ preventScroll: true });
-    }
-  }
-  document.getElementById('agent-side')?.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setAgentPanel(''); }
-  });
-  try { if (agentWorkdirInput) agentWorkdirInput.value = sessionStorage.getItem('sa.agent-workdir') || ''; } catch { /* private mode */ }
-  async function agentFetch(path, opts = {}) {
-    const init = { timeoutMs: AGENT_TIMEOUT_MS, method: opts.method || 'GET' };
-    if (opts.body !== undefined) {
-      init.headers = { 'Content-Type': 'application/json' };
-      init.body = JSON.stringify(opts.body);
-    }
-    const r = await apiFetch(path, init);
-    const text = await r.text();
-    if (!r.ok) throw new Error(text.trim() || String(r.status));
-    try { return JSON.parse(text); } catch { return null; }
-  }
-  let agentControllerController;
-  function agentControllerControllerModule() {
-    return agentControllerController ||= createAgentController({
-      state: {
-        get AGENT_PATHS() { return AGENT_PATHS; },
-        get agentInput() { return agentInput; },
-        get agentState() { return agentState; },
-        get agentWorkdirInput() { return agentWorkdirInput; }
-      },
-      actions: {
-        get agentFetch() { return agentFetch; },
-        get fillAgentHarnesses() { return fillAgentHarnesses; },
-        get followAgent() { return followAgent; },
-        get loadAgent() { return loadAgent; },
-        get markDirty() { return markDirty; },
-        get renderNow() { return renderNow; },
-        get showToast() { return showToast; },
-        get window() { return window; }
-      }
-    });
-  }
-  function agentBusy(...args) { return agentControllerControllerModule().agentBusy(...args); }
-  function loadAgent(...args) { return agentControllerControllerModule().loadAgent(...args); }
-  window.sendAgentMessage = (...args) => agentControllerControllerModule().sendAgentMessage(...args);
-  window.runLocalAgentAction = (...args) => agentControllerControllerModule().runLocalAgentAction(...args);
-  function followAgent(wasBusy) {
-    if (sessionEnded) return;
-    if (!agentBusy()) {
-      agentState.polls = 0;
-      if (wasBusy) loadAgent(['chat', 'plans', 'runs', 'recommendations']);
-      return;
-    }
-    if (agentPollTimer || (activeTab !== 'agent' && !agentDockOpen) || agentState.polls >= AGENT_POLL_LIMIT) return;
-    agentState.polls++;
-    agentPollTimer = setTimeout(() => {
-      agentPollTimer = null;
-      if (sessionEnded) return;
-      loadAgent(agentState.chat && agentState.chat.chatting ? ['chat'] : ['runs']);
-    }, AGENT_POLL_MS);
-  }
-  // The harness picker belongs only to the separate handoff form.
-  function fillAgentHarnesses() {
-    if (!agentHarnessSelect || !agentState.status) return;
-    let pick = agentHarnessSelect.value;
-    try { pick = pick || sessionStorage.getItem('sa.agent-harness') || ''; } catch { /* private mode */ }
-    const hs = agentState.status.harnesses || [];
-    if (!hs.some(h => h.id === pick)) pick = (hs.find(h => h.ready) || hs[0] || {}).id || '';
-    agentHarnessSelect.innerHTML = agentHarnessOptionsHTML(agentState.status, pick);
-  }
-  document.getElementById('agent-memory-query')?.addEventListener('input', () => {
-    const el = document.getElementById('agent-memory');
-    if (el) el.innerHTML = agentMemoryHTML(agentState.memory, document.getElementById('agent-memory-query').value);
-  });
-  function renderAgent() {
-    const st = agentState.status;
-    const enabled = !!(st && st.enabled);
-    const runtime = document.getElementById('agent-runtime');
-    if (runtime) runtime.hidden = !st?.resources;
-    const resource = document.getElementById('agent-resource-state');
-    if (resource) resource.textContent = agentResourceText(st);
-    const sessionLabel = document.getElementById('agent-session-state');
-    if (sessionLabel) sessionLabel.textContent = st?.session?.id && !st.session.closed_at
-      ? `Session ${Number(st.session.id)} · ${Number(st.session.messages) || 0} of 8 turns · rotates after 30 minutes idle`
-      : 'Fresh session · instructions and relevant retained facts load with your message';
-    const stop = document.getElementById('agent-stop');
-    if (stop) stop.disabled = !agentBusy() && !st?.resources?.active;
-    const pause = document.getElementById('agent-pause');
-    if (pause) {
-      pause.dataset.control = st?.resources?.background_paused ? 'resume' : 'pause';
-      pause.textContent = st?.resources?.background_paused ? 'Resume background review' : 'Pause background review';
-    }
-    const classifier = document.getElementById('agent-classifier-state');
-    if (classifier) classifier.textContent = agentClassifierText(st?.classifier);
-    const policy = document.getElementById('agent-resource-policy');
-    if (policy) policy.textContent = st?.resources
-      ? `Ollama requests: ${Number(st.resources.context_tokens)} context tokens; idle expiry ${Number(st.resources.idle_seconds)} seconds. Background inference remaining: ${Math.ceil((Number(st.resources.background_remaining_ms) || 0) / 1000)} seconds. MLX reports a dynamic maximum context. Other apps can independently use a shared server.`
-      : 'Resource controls unavailable.';
-    const memoryEl = document.getElementById('agent-memory');
-    if (memoryEl) memoryEl.innerHTML = agentMemoryHTML(agentState.memory, document.getElementById('agent-memory-query')?.value || '');
-
-    const stateEl = document.getElementById('agent-state');
-    if (stateEl) stateEl.textContent = agentState.error || agentStateText(st);
-    const dockStateEl = document.getElementById('agent-dock-state');
-    if (dockStateEl) dockStateEl.textContent = agentState.error || agentStateText(st);
-    const advisorStateEl = document.getElementById('advisor-state');
-    if (advisorStateEl) advisorStateEl.textContent = advisorStateText(telemetryData.status && telemetryData.status.advisor_health);
-    const unavailable = !enabled || !!(st && st.reason) || agentBusy();
-    const feedback = document.getElementById('agent-feedback');
-    if (feedback) { feedback.hidden = !agentState.sendError; feedback.textContent = agentState.sendError; }
-    document.getElementById('agent-workspace').dataset.agentReady = String(enabled && st.reachable && !st.reason);
-    if (agentComposer) {
-      agentComposer.classList.toggle('off', !enabled);
-      agentComposer.querySelectorAll('textarea, select, input, button').forEach(el => { el.disabled = !enabled; });
-      const send = document.getElementById('agent-send');
-      send.disabled = unavailable;
-      const sendHTML = agentState.sending ? agentSpinnerHTML() + ' Sending…' : (agentBusy() ? agentSpinnerHTML() + ' Working…' : 'Send <span class="agent-send-key" aria-hidden="true">↵</span>');
-      if (send.innerHTML !== sendHTML) send.innerHTML = sendHTML;
-      agentComposer.setAttribute('aria-busy', String(agentBusy()));
-    }
-    document.querySelectorAll('.agent-quick').forEach(el => { el.disabled = unavailable; });
-    const analyzeBtn = document.getElementById('agent-analyze');
-    if (analyzeBtn) analyzeBtn.title = !enabled ? 'Enable the local system agent in Settings' : (st && st.reason) || (agentBusy() ? 'The agent is already working' : 'Review recorded flags and actions with local Ollama');
-    const thread = document.getElementById('agent-thread');
-    if (thread && st && !enabled) {
-      agentState.unreadMessageKeys.clear();
-      agentState.reading = {top: 0, follow: true};
-      updateAgentJumpLatest(agentState.reading);
-      if (thread._saEmpty !== 'off') { thread.innerHTML = agentOffHTML(); thread._saEmpty = 'off'; }
-    } else if (thread) {
-      const items = agentThreadItems(agentState.chat, st, agentState.runs, agentState);
-      const reading = (agentState.restoreReading ? agentState.reading : captureAgentThreadReading()) || agentState.reading;
-      const follow = agentState.lastCount === 0 || !reading || reading.follow;
-      patchList(thread, items, { key: i => i.key, html: i => i.html, empty: agentEmptyThreadHTML(st) });
-      const pending = items.find(item => item.key === 'pending');
-      const pendingLabel = thread.querySelector('.agent-pending-label');
-      if (pendingLabel && pendingLabel.textContent !== pending.label) pendingLabel.textContent = pending.label;
-      const arrivals = agentMessageArrivals(agentState.chat, agentState.seenMessageKeys);
-      agentState.seenMessageKeys = arrivals.seen;
-      agentState.unreadMessageKeys = agentUnreadMessageKeys(items, arrivals.arrived, agentState.unreadMessageKeys, follow);
-      updateAgentJumpLatest(reading);
-      if (arrivals.arrived.size && !(agentReducedMotion && agentReducedMotion.matches)) {
-        const motion = getComputedStyle(thread);
-        const duration = parseFloat(motion.getPropertyValue('--agent-message-enter')) || 160;
-        const easing = motion.getPropertyValue('--ease').trim() || 'ease-out';
-        items.forEach((item, index) => {
-          const node = thread.children[index];
-          if (arrivals.arrived.has(item.key) && node && node.animate) {
-            node.animate([{ opacity: 0.35, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }],
-              { id: 'agent-message-arrival', duration, easing });
-          }
-        });
-      }
-      restoreAgentThreadReading(follow ? {follow: true} : reading);
-      agentState.lastCount = items.length;
-    }
-    const plans = agentState.plans;
-    const recommendations = agentPendingRecommendations(agentState.recommendations);
-    const recommendationsEl = document.getElementById('agent-recommendations');
-    if (recommendationsEl && agentState.recommendations) {
-      patchList(recommendationsEl, recommendations, { key: m => m.id, html: m => agentRecommendationHTML(m, st),
-        empty: '<div class="agent-queue-empty"><svg class="icon"><use href="#i-shield"/></svg><h4>No actions waiting</h4><p>Choose Analyze activity below the conversation to turn recorded flags and actions into recommendations.</p></div>' });
-    }
-    const recommendationsBadge = document.getElementById('badge-agent-recommendations');
-    if (recommendationsBadge) recommendationsBadge.textContent = recommendations.filter(m => (m.review_state || 'pending') === 'pending').length;
-    const plansEl = document.getElementById('agent-plans');
-    if (plansEl && plans) {
-      patchList(plansEl, plans, { key: p => p.id, html: p => agentPlanHTML(p, st),
-        empty: '<p class="agent-history-empty">Saved handoff plans will appear here.</p>' });
-    }
-    const badge = document.getElementById('badge-agent-plans');
-    if (badge) badge.textContent = plans ? plans.length : 0;
-    const runsEl = document.getElementById('agent-runs');
-    if (runsEl && agentState.runs) {
-      const now = Date.now();
-      patchList(runsEl, agentState.runs, { key: r => r.id, html: r => agentRunHTML(r, st, now),
-        empty: '<p class="agent-history-empty">Completed and running commands will appear here.</p>' });
-    }
-    const hEl = document.getElementById('agent-harnesses');
-    if (hEl) hEl.innerHTML = agentHarnessesHTML(st);
-    const sEl = document.getElementById('agent-skills');
-    if (sEl) sEl.innerHTML = agentSkillsHTML(st);
-  }
-  window.saveAgentRequest = async function() {
-    const text = agentHandoffInput ? agentHandoffInput.value.trim() : '';
-    if (!text) { showToast("Write the request first — it becomes the plan's task", 'info'); return; }
-    const workdir = agentHandoffWorkdir.value.trim() || (agentState.status && agentState.status.home) || '';
-    try {
-      const res = await agentFetch('/agent/plans', { method: 'POST',
-        body: { harness: agentHarnessSelect.value, mode: 'terminal', workdir, task: text } });
-      agentHandoffInput.value = '';
-      showToast(`Saved as plan #${res.plan.id} — dispatch it from Plans`, 'success');
-      setAgentPanel('history');
-      document.getElementById('agent-plans-panel').open = true;
-      loadAgent(['plans']);
-    } catch (err) {
-      showToast('Not saved: ' + (err.message || err), 'danger');
-    }
-  };
-  window.analyzeAgentActivity = async function(flagIds) {
-    if (flagIds && flagIds.length) window.location.hash = 'agent';
-    setAgentPanel('queue');
-    try {
-      await agentFetch('/agent/analyze', { method: 'POST', body: flagIds && flagIds.length ? { flag_ids: flagIds } : {} });
-      showToast('Local Ollama is reviewing recorded activity; the result will appear in the queue', 'info');
-      loadAgent(['chat']);
-    } catch (err) { showToast('Analysis not started: ' + (err.message || err), 'danger'); }
-  };
-  window.saveAgentRecommendation = async function(messageId) {
-    const card = document.querySelector(`#agent-recommendations [data-message="${Number(messageId)}"]`);
-    const harness = card && card.querySelector('.agent-recommendation-harness')?.value;
-    const workdir = card && card.querySelector('.agent-recommendation-workdir')?.value.trim() || (agentState.status && agentState.status.home);
-    if (!harness || !workdir) { showToast('Choose a harness and folder for the saved plan', 'info'); return; }
-    try {
-      const res = await agentFetch('/agent/plans', { method: 'POST', body: { message_id: messageId, harness, workdir, mode: 'terminal' } });
-      showToast(`Saved as plan #${res.plan.id}; no harness was started`, 'success');
-      setAgentPanel('history');
-      document.getElementById('agent-plans-panel').open = true;
-      loadAgent(['recommendations', 'plans']);
-    } catch (err) { showToast('Plan not saved: ' + (err.message || err), 'danger'); }
-  };
-  window.dismissAgentRecommendation = async function(messageId) {
-    try {
-      await agentFetch('/agent/recommendations', { method: 'POST', body: { message_id: messageId, state: 'dismissed' } });
-      loadAgent(['recommendations']);
-    } catch (err) { showToast('Recommendation not dismissed: ' + (err.message || err), 'danger'); }
-  };
-  window.saveAgentProposal = async function(messageId) {
-    try {
-      const res = await agentFetch('/agent/plans', { method: 'POST', body: { message_id: messageId } });
-      showToast(`Saved as plan #${res.plan.id}`, 'success');
-      loadAgent(['chat', 'plans']);
-    } catch (err) {
-      showToast('Not saved: ' + (err.message || err), 'danger');
-    }
-  };
-  // dispatchAgent confirms, then (for a reply's proposal) saves it as a
-  // plan, then dispatches it.
-  window.dispatchAgent = async function({ planId, messageId, mode }) {
-    let plan = planId ? (agentState.plans || []).find(p => p.id === planId) : null;
-    if (!plan && messageId) {
-      const m = ((agentState.chat && agentState.chat.messages) || []).find(x => x.id === messageId);
-      plan = m && m.proposal ? { ...m.proposal } : null;
-    }
-    if (!plan) return;
-    const ok = await window.saConfirm(agentDispatchMessage(plan, mode, agentState.status),
-      { title: mode === 'terminal' ? 'Open in terminal' : 'Run headless', okLabel: mode === 'terminal' ? 'Open' : 'Run', danger: false });
-    if (!ok) return;
-    try {
-      if (!planId) {
-        const saved = await agentFetch('/agent/plans', { method: 'POST', body: { message_id: messageId } });
-        planId = saved.plan.id;
-      }
-      const res = await agentFetch('/agent/dispatch', { method: 'POST', body: { plan_id: planId, mode } });
-      const run = (res && res.run) || {};
-      const label = agentHarnessLabel(agentState.status, run.harness);
-      const said = { running: `${label} is running headless — its answer shows under Runs`, opened: `${label} opened in Terminal`,
-        manual: 'Run the command under Runs in a terminal' };
-      showToast(said[run.status] || 'Dispatched', run.status === 'manual' ? 'info' : 'success');
-      setAgentPanel('history');
-    } catch (err) {
-      showToast('Not dispatched: ' + (err.message || err), 'danger');
-    }
-    loadAgent(['chat', 'plans', 'runs']);
-  };
-  window.deleteAgentPlan = async function(planId) {
-    const ok = await window.saConfirm(`Delete plan #${planId}? Its runs stay listed.`, { title: 'Delete plan', okLabel: 'Delete' });
-    if (!ok) return;
-    try {
-      await agentFetch('/agent/plans?id=' + encodeURIComponent(planId), { method: 'DELETE' });
-      loadAgent(['plans']);
-    } catch (err) {
-      showToast('Not deleted: ' + (err.message || err), 'danger');
-    }
-  };
-  window.clearAgentChat = async function() {
-    const ok = await window.saConfirm('Close this session? Recorded outcomes are summarized for future sessions. Plans and runs stay.', { title: 'Start a new session', okLabel: 'New session' });
-    if (!ok) return;
-    try {
-      await agentFetch('/agent/chat', { method: 'DELETE' });
-      loadAgent(['chat','status','memory']);
-    } catch (err) {
-      showToast('Not cleared: ' + (err.message || err), 'danger');
-    }
-  };
-  window.showAgentSkill = async function(id) {
-    try {
-      if (!agentState.skills) agentState.skills = await agentFetch('/agent/skills');
-      const s = (agentState.skills || []).find(x => x.id === id);
-      if (!s) return;
-      detailDrawer.open({ title: s.title, icon: 'doc',
-        body: html`<div class="panel-body"><p>${s.summary}</p><pre class="agent-skill-body">${s.body}</pre></div>` });
-    } catch (err) {
-      showToast("Couldn't load the skill: " + (err.message || err), 'danger');
-    }
-  };
-  if (agentComposer) {
-    agentComposer.addEventListener('submit', (e) => { e.preventDefault(); window.sendAgentMessage(); });
-    agentInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); window.sendAgentMessage(); }
-    });
-    agentHarnessSelect.addEventListener('change', () => {
-      try { sessionStorage.setItem('sa.agent-harness', agentHarnessSelect.value); } catch { /* private mode */ }
-    });
-    agentWorkdirInput.addEventListener('change', () => {
-      try { sessionStorage.setItem('sa.agent-workdir', agentWorkdirInput.value.trim()); } catch { /* private mode */ }
-    });
-  }
+  agentPanel = createAgentPanel(consoleRuntime);
+  window.sendAgentMessage = (...args) => agentPanel.sendMessage(...args);
+  window.runLocalAgentAction = (...args) => agentPanel.runLocalAction(...args);
+  window.saveAgentRequest = (...args) => agentPanel.saveRequest(...args);
+  window.analyzeAgentActivity = (...args) => agentPanel.analyzeActivity(...args);
+  window.saveAgentRecommendation = (...args) => agentPanel.saveRecommendation(...args);
+  window.dismissAgentRecommendation = (...args) => agentPanel.dismissRecommendation(...args);
+  window.saveAgentProposal = (...args) => agentPanel.saveProposal(...args);
+  window.dispatchAgent = (...args) => agentPanel.dispatch(...args);
+  window.deleteAgentPlan = (...args) => agentPanel.deletePlan(...args);
+  window.clearAgentChat = (...args) => agentPanel.clearChat(...args);
+  window.showAgentSkill = (...args) => agentPanel.showSkill(...args);
 
   // Home groups: markup supplies defaults; saved booleans restore the tab. A panel
   // in a closed group does not render; opening the group renders it.
@@ -1911,7 +1472,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (protectionContext && !opts.keepProtectionContext) clearProtectionContext();
     const r = resolveConsoleRoute(id);
     // The Agent tab shows the conversation itself: take it back from the dock.
-    if (r.tab === 'agent') closeAgentDock();
+    if (r.tab === 'agent') agentPanel?.closeDock();
     const from = activeTab;
     activeTab = r.tab;
     const headings = {
@@ -1974,7 +1535,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderDirty();
     if (activeTab === 'system') worktreeController.activate(activeSystemSub);
     if (activeTab === 'protection' && activeProtection === 'rules') loadPolicy();
-    if (activeTab === 'agent' && from !== 'agent') loadAgent();
+    if (activeTab === 'agent' && from !== 'agent') agentPanel?.load();
     requestAnimationFrame(syncSidebarControls);
     const focus = r.focus === 'attention' ? document.getElementById('attention-center') : group;
     if (focus && focus.scrollIntoView) focus.scrollIntoView({ behavior: 'auto', block: 'start' });
@@ -2427,23 +1988,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
-  // Discuss: the daemon writes the question from the worktree's fresh facts
-  // (a repository's, from its cached report) and the local model answers in
-  // the conversation, docked beside the page. target is {path} or {repo}.
-  async function discussWorktreeTarget(target) {
-    try {
-      const res = await agentFetch('/agent/worktree', { method: 'POST', body: target });
-      if (res && res.message && res.message.id) {
-        const chat = agentState.chat || (agentState.chat = { messages: [] });
-        agentState.readVersion.chat = (agentState.readVersion.chat || 0) + 1;
-        if (!(chat.messages || []).some(m => m.id === res.message.id)) chat.messages = [...(chat.messages || []), res.message];
-        chat.chatting = true;
-      }
-    } catch (err) {
-      showToast(err.message || String(err), 'danger');
-      return;
-    }
-    openAgentDock();
+  // Discuss: delegates to agentPanel.discussWorktreeTarget.
+  function discussWorktreeTarget(target) {
+    return agentPanel.discussWorktreeTarget(target);
   }
   const worktreeSearch = document.getElementById('worktree-search');
   document.getElementById('worktrees-container')?.addEventListener('toggle', e => {
@@ -4154,50 +3701,22 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   const agentActions = {
-    'agent-dock-close': ({ e }) => { e.preventDefault(); closeAgentDock(true); },
+    'agent-dock-close': ({ e }) => { e.preventDefault(); agentPanel.closeDock(true); },
     'agent-dock-expand': ({ e }) => {
       e.preventDefault();
       switchTab('agent');
       document.getElementById('agent-input')?.focus({ preventScroll: true });
     },
-    'agent-refresh': ({ e }) => { e.preventDefault(); loadAgent(); },
-    'agent-jump-latest': ({ e }) => { e.preventDefault(); jumpToLatestAgentMessage(); },
-    'agent-panel': ({ e, d }) => { e.preventDefault(); setAgentPanel(d.panel, true); },
-    'agent-close-panel': ({ e }) => { e.preventDefault(); setAgentPanel(''); },
-    'agent-quick': ({ e, d }) => {
-      e.preventDefault();
-      const prompt = agentQuickPrompt(d.command);
-      if (!prompt || !agentInput || !agentState.status?.enabled || agentState.status.reason || agentBusy()) return;
-      agentInput.value = [agentInput.value.trim(), prompt].filter(Boolean).join('\n\n').slice(0, 8000);
-      agentInput.focus();
-    },
+    'agent-refresh': ({ e }) => { e.preventDefault(); agentPanel.load(); },
+    'agent-jump-latest': ({ e }) => { e.preventDefault(); agentPanel.jumpToLatest(); },
+    'agent-panel': ({ e, d }) => { e.preventDefault(); agentPanel.setPanel(d.panel, true); },
+    'agent-close-panel': ({ e }) => { e.preventDefault(); agentPanel.setPanel(''); },
+    'agent-quick': ({ e, d }) => { e.preventDefault(); agentPanel.applyQuickPrompt(d.command); },
     'agent-analyze': ({ e }) => { e.preventDefault(); window.analyzeAgentActivity(); },
     'agent-save-recommendation': ({ e, d }) => { e.preventDefault(); window.saveAgentRecommendation(Number(d.message)); },
     'agent-dismiss-recommendation': ({ e, d }) => { e.preventDefault(); window.dismissAgentRecommendation(Number(d.message)); },
-    'agent-control': ({ e, d }) => {
-      e.preventDefault();
-      (async () => {
-        try {
-          await agentFetch('/agent/control', { method: 'POST', body: { action: d.control } });
-          await loadAgent(['status', 'chat']);
-        } catch (err) {
-          showToast('Control unavailable: ' + (err.message || err), 'danger');
-        }
-      })();
-    },
-    'agent-forget-memory': ({ e }) => {
-      e.preventDefault();
-      (async () => {
-        if (!await window.saConfirm('Forget all retained facts and session summaries? Conversation records, plans and runs stay.',
-          { title: 'Forget retained facts', okLabel: 'Forget', danger: true })) return;
-        try {
-          await agentFetch('/agent/memory', { method: 'DELETE' });
-          await loadAgent(['memory', 'status']);
-        } catch (err) {
-          showToast('Memory not cleared: ' + (err.message || err), 'danger');
-        }
-      })();
-    },
+    'agent-control': ({ e, d }) => { e.preventDefault(); agentPanel.runControl(d.control); },
+    'agent-forget-memory': ({ e }) => { e.preventDefault(); agentPanel.forgetMemory(); },
     'agent-clear': ({ e }) => { e.preventDefault(); window.clearAgentChat(); },
     'agent-save-plan': ({ e }) => { e.preventDefault(); window.saveAgentRequest(); },
     'agent-run-local': ({ e, d }) => { e.preventDefault(); window.runLocalAgentAction(Number(d.message)); },
