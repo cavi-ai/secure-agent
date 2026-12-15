@@ -92,13 +92,7 @@ type API struct {
 	// stopIntent backs POST /daemon/stop-intent (stopintent.go).
 	stopIntent func() (recordedAt, validUntil time.Time, err error)
 
-	fwEngine      *firewall.Engine
-	fwModes       *firewall.ModeStore
-	fwReload      func() error
-	fwIngest      func() ([]string, error)
-	fwSources     *firewall.SourceStore
-	fwBaseSources []string
-
+	firewallHandlers
 	guardHandlers
 	worktreeHandlers
 	sysAgentHandlers
@@ -347,12 +341,6 @@ func New(d Deps) *API {
 		resources:       d.Resources.Snapshot,
 		resourceControl: d.Resources.Control,
 		resourcePolicy:  d.Resources.PolicyUpdater,
-		fwEngine:        d.Firewall.Engine,
-		fwModes:         d.Firewall.Modes,
-		fwReload:        d.Firewall.Reload,
-		fwIngest:        d.Firewall.Ingest,
-		fwSources:       d.Firewall.Sources,
-		fwBaseSources:   d.Firewall.BaseSources,
 		shellReviews:    d.Guard.ShellReviews,
 		correlator:      d.Policy.Correlator,
 		allowlist:       d.Policy.Allowlist,
@@ -376,6 +364,16 @@ func New(d Deps) *API {
 		tcpClientPID:    d.System.TCPClientPID,
 		openPath:        d.System.OpenPath,
 		stopIntent:      d.StopIntent,
+	}
+	a.firewallHandlers = firewallHandlers{
+		fwEngine:      d.Firewall.Engine,
+		fwModes:       d.Firewall.Modes,
+		fwReload:      d.Firewall.Reload,
+		fwIngest:      d.Firewall.Ingest,
+		fwSources:     d.Firewall.Sources,
+		fwBaseSources: d.Firewall.BaseSources,
+		store:         d.Store,
+		writeMu:       &a.policyWriteMu,
 	}
 	a.guardHandlers.guardBroker = d.Guard.Broker
 	a.guardHandlers.guardIdentity = d.Guard.Identity
