@@ -54,7 +54,7 @@ type Config struct {
 	ReadToken string            // bearer token for read endpoints; empty = loopback-only trust
 }
 
-func loadConfig() Config {
+func loadConfig() (Config, error) {
 	cfg := Config{Addr: "127.0.0.1:9445"}
 	home, _ := os.UserHomeDir()
 	cfg.StoreDir = strings.TrimSuffix(home, "/") + "/.local/state/secure-agent-collector"
@@ -71,24 +71,42 @@ func loadConfig() Config {
 
 	// Node secrets come from a flat file of "node_id=secret" lines, the
 	// comma list, or both (the list wins on a repeated node id).
+	secrets, err := loadSecrets(cfgPath, secretsRaw)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Secrets = secrets
+	return cfg, nil
+}
+
+// loadSecrets loads node webhook secrets from cfgPath (-config) and merges any
+// comma-separated node_id=secret pairs from secretsRaw (-secrets), which win
+// on repeated node IDs.
+func loadSecrets(cfgPath, secretsRaw string) (map[string]string, error) {
+	var secrets map[string]string
 	if cfgPath != "" {
-		if pairs, err := parseSecretsFile(cfgPath); err == nil {
-			cfg.Secrets = pairs
-		} else {
-			log.Printf("collector: secrets file: %v", err)
+		pairs, err := parseSecretsFile(cfgPath)
+		if err != nil {
+			return nil, fmt.Errorf("secrets file: %w", err)
 		}
+		secrets = pairs
 	}
 	if secretsRaw != "" {
-		if cfg.Secrets == nil {
-			cfg.Secrets = map[string]string{}
+		if secrets == nil {
+			secrets = map[string]string{}
 		}
 		for _, kv := range strings.Split(secretsRaw, ",") {
-			if k, v, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
-				cfg.Secrets[k] = v
+			kv = strings.TrimSpace(kv)
+			k, v, ok := strings.Cut(kv, "=")
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			if !ok || k == "" || v == "" {
+				return nil, fmt.Errorf("malformed -secrets entry %q (want non-empty node_id=secret)", kv)
 			}
+			secrets[k] = v
 		}
 	}
-	return cfg
+	return secrets, nil
 }
 
 // parseSecretsFile reads "node_id=secret" lines (# comments allowed).
@@ -107,7 +125,12 @@ func parseSecretsFile(path string) (map[string]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("malformed line %q (want node_id=secret)", line)
 		}
-		pairs[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if k == "" || v == "" {
+			return nil, fmt.Errorf("empty node_id or secret in line %q", line)
+		}
+		pairs[k] = v
 	}
 	if len(pairs) == 0 {
 		return nil, errors.New("no node secrets configured")
@@ -122,7 +145,10 @@ type Collector struct {
 }
 
 func main() {
-	cfg := loadConfig()
+	cfg, err := loadConfig()
+	if err != nil {
+		log.Fatalf("collector: %v", err)
+	}
 	if err := cfg.validateReadAccess(); err != nil {
 		log.Fatalf("collector: %v", err)
 	}
@@ -245,6 +271,9 @@ func (c *Collector) requireReadAuth(next http.HandlerFunc) http.HandlerFunc {
 // verifySignature does a constant-time compare of the X-SecureAgent-Signature
 // header against HMAC-SHA256(secret, body).
 func verifySignature(header string, body []byte, secret string) error {
+	if strings.TrimSpace(secret) == "" {
+		return errors.New("empty node secret")
+	}
 	if header == "" {
 		return errors.New("missing X-SecureAgent-Signature")
 	}

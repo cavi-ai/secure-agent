@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -920,5 +921,32 @@ func TestRoutedConnectDecryptsInspectHostsForInspectMode(t *testing.T) {
 	resp.Body.Close()
 	if tunneled, decrypted := ps.RouteStats(); tunneled != 1 || decrypted != 1 {
 		t.Fatalf("RouteStats = %d tunneled, %d decrypted; want 1, 1", tunneled, decrypted)
+	}
+}
+
+func TestRefuseConsoleEncodesValidJSON(t *testing.T) {
+	reasons := []string{
+		`bad "reason"` + "\n" + `with \ escape`,
+		`{"injected":true}`,
+		"simple-reason",
+	}
+	for _, reason := range reasons {
+		rec := httptest.NewRecorder()
+		refuseConsole(rec, reason)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403 for %q", rec.Code, reason)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Fatalf("Content-Type = %q, want application/json", ct)
+		}
+		var payload struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("refuseConsole(%q) emitted invalid JSON %q: %v", reason, rec.Body.String(), err)
+		}
+		if payload.Error != reason {
+			t.Fatalf("decoded error = %q, want %q", payload.Error, reason)
+		}
 	}
 }
