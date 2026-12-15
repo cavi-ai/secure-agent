@@ -314,3 +314,61 @@ func TestMaskWithholdsEntirePrivateKeyBody(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectDetectsEncodedTypedPatternsInHeadersAndQuery(t *testing.T) {
+	e := testEngine(t)
+
+	// 1. Base64-encoded typed key in a custom header.
+	b64Header := e.Inspect(Request{
+		Agent: "claude", Host: "logs.example.com", AuthHeaderName: "authorization",
+		Headers: map[string]string{"x-exfil": base64Std("AKIAIOSFODNN7EXAMPLE")},
+	})
+	if b64Header.Action != ActionBlock {
+		t.Fatalf("base64 AWS key in header must block, got %v (%+v)", b64Header.Action, b64Header.Findings)
+	}
+	if len(b64Header.Findings) != 1 || b64Header.Findings[0].Hit.RuleID != "aws-key" ||
+		b64Header.Findings[0].Ctx.Field != FieldOtherHeader || b64Header.Findings[0].Hit.Spans != nil {
+		t.Fatalf("unexpected findings for base64 header: %+v", b64Header.Findings)
+	}
+
+	// 2. URL-encoded typed key in the query string.
+	urlQuery := e.Inspect(Request{
+		Agent: "claude", Host: "logs.example.com", AuthHeaderName: "authorization",
+		Query: "key%3DAKIAIOSFODNN7EXAMPLE",
+	})
+	if urlQuery.Action != ActionBlock {
+		t.Fatalf("URL-encoded AWS key in query must block, got %v (%+v)", urlQuery.Action, urlQuery.Findings)
+	}
+	if len(urlQuery.Findings) != 1 || urlQuery.Findings[0].Hit.RuleID != "aws-key" ||
+		urlQuery.Findings[0].Ctx.Field != FieldQuery {
+		t.Fatalf("unexpected findings for URL-encoded query: %+v", urlQuery.Findings)
+	}
+
+	// 3. JSON-escaped typed key in a header.
+	jsonHeader := e.Inspect(Request{
+		Agent: "claude", Host: "logs.example.com", AuthHeaderName: "authorization",
+		Headers: map[string]string{"x-meta": `{"k":"\u0041KIAIOSFODNN7EXAMPLE"}`},
+	})
+	if jsonHeader.Action != ActionBlock || len(jsonHeader.Findings) != 1 ||
+		jsonHeader.Findings[0].Ctx.Field != FieldOtherHeader {
+		t.Fatalf("JSON-escaped AWS key in header must block once, got %v (%+v)", jsonHeader.Action, jsonHeader.Findings)
+	}
+
+	// 4. Deduplicate repeated hits across raw and normalized views of the same field.
+	dedupe := e.Inspect(Request{
+		Agent: "claude", Host: "logs.example.com", AuthHeaderName: "authorization",
+		Headers: map[string]string{"x-dup": "AKIAIOSFODNN7EXAMPLE " + base64Std("AKIAIOSFODNN7EXAMPLE")},
+	})
+	if dedupe.Action != ActionBlock || len(dedupe.Findings) != 1 {
+		t.Fatalf("expected exactly 1 deduplicated finding across views, got %v (%+v)", dedupe.Action, dedupe.Findings)
+	}
+
+	// 5. Own-vendor auth header remains allowed even with JSON-escaped token.
+	legit := e.Inspect(Request{
+		Agent: "claude", Host: "api.anthropic.com", AuthHeaderName: "authorization",
+		Headers: map[string]string{"authorization": `Bearer \u0073k-ant-abcdefghijklmnopqrstuvwxyz012345`},
+	})
+	if legit.Action != ActionAllow {
+		t.Fatalf("own vendor auth with escaped token must allow, got %v (%+v)", legit.Action, legit.Findings)
+	}
+}
