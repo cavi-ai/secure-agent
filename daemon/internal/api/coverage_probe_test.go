@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cavi-ai/secure-agent/daemon/internal/hookconfig"
 )
 
 func coverageProbeFixture(t *testing.T) (*API, string) {
@@ -23,6 +25,37 @@ func coverageProbeFixture(t *testing.T) (*API, string) {
 		}
 	}
 	return newTestAPI(Deps{SocketPath: "", Store: testStore(t), Killer: nil, Status: func() Status { return Status{Running: true, Agents: []AgentSummary{{PID: 40, Name: "claude"}}} }}), dir
+}
+
+func TestCoverageProbeIncludesSplitGuardDependency(t *testing.T) {
+	_, dir := coverageProbeFixture(t)
+	write := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rules := filepath.Join(dir, "guard_rules.py")
+	if err := os.Remove(rules); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := coverageProbeFingerprint("claude"); err != nil {
+		t.Fatalf("legacy guard must work without split rules: %v", err)
+	}
+	write("secret_guard.py", hookconfig.SplitGuardHeader)
+	if _, _, err := coverageProbeFingerprint("claude"); !os.IsNotExist(err) {
+		t.Fatalf("split guard without rules was accepted: %v", err)
+	}
+	write("guard_rules.py", "initial rules")
+	_, initial, err := coverageProbeFingerprint("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("guard_rules.py", "updated rules")
+	_, updated, err := coverageProbeFingerprint("claude")
+	if err != nil || updated == initial {
+		t.Fatalf("changed rules did not invalidate fingerprint: %v", err)
+	}
 }
 
 func probePost(a *API, path, body string) *httptest.ResponseRecorder {

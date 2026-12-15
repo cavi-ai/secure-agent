@@ -48,7 +48,8 @@ extension HookRegistry {
             files[name] = try Data(contentsOf: URL(fileURLWithPath: bundledDir + "/" + harness + "/" + name))
         }
         try fm.createDirectory(atPath: target, withIntermediateDirectories: true)
-        for (name, data) in files where fm.contents(atPath: target + "/" + name) != data {
+        for name in hookInstallOrder(Array(files.keys)) {
+            guard let data = files[name], fm.contents(atPath: target + "/" + name) != data else { continue }
             try data.write(to: URL(fileURLWithPath: target + "/" + name), options: .atomic)
         }
         if register && harness == "hermes" { try Hermes.register(at: config) }

@@ -28,11 +28,21 @@ func TestClaudeMarketplaceRegistration(t *testing.T) {
 	write(filepath.Join(cache, ".claude-plugin/plugin.json"), map[string]any{"name": "secure-agent"})
 	hook := map[string]any{"matcher": "*", "hooks": []any{map[string]any{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/secret_guard.py\""}}}
 	write(filepath.Join(cache, "hooks/hooks.json"), map[string]any{"hooks": map[string]any{"PreToolUse": []any{hook}, "PostToolUse": []any{hook}}})
-	for _, name := range []string{"secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
+	for _, name := range []string{"secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
 		write(filepath.Join(cache, "hooks", name), "asset")
 	}
 	if !ClaudeHookRegistered(settings) {
 		t.Fatal("valid user plugin not recognized")
+	}
+	if err := os.WriteFile(filepath.Join(cache, "hooks/secret_guard.py"), []byte(SplitGuardHeader), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ClaudeHookRegistered(settings) {
+		t.Fatal("split guard without its dependency was accepted")
+	}
+	write(filepath.Join(cache, "hooks/guard_rules.py"), "asset")
+	if !ClaudeHookRegistered(settings) {
+		t.Fatal("split guard with its dependency was rejected")
 	}
 	makeGroup := func(matcher string) map[string]any { return map[string]any{"matcher": matcher, "hooks": hook["hooks"]} }
 	write(filepath.Join(cache, "hooks/hooks.json"), map[string]any{"hooks": map[string]any{"PreToolUse": []any{makeGroup("Bash"), makeGroup("Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit")}, "PostToolUse": []any{makeGroup(".*")}}})
