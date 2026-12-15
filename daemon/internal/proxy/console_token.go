@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"log"
 	"net"
 	"net/http"
@@ -93,7 +94,7 @@ func consoleOriginAllowed(r *http.Request) bool {
 func refuseConsole(w http.ResponseWriter, reason string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusForbidden)
-	_, _ = w.Write([]byte(`{"error":"` + reason + `"}`))
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": reason})
 }
 
 // consoleAPIPaths is the exact endpoint set the embedded console (and only it)

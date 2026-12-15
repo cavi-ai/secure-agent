@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -258,5 +261,176 @@ func TestLogQueryIsolatesCollidingSanitizedNodeIDs(t *testing.T) {
 	got := st.Query("node1", map[string]bool{"flag": true}, 10)
 	if len(got) != 1 || got[0].Envelope.NodeID != "node1" {
 		t.Fatalf("query for node1 leaked colliding node: %+v", got)
+	}
+}
+
+func TestParseSecretsFile(t *testing.T) {
+	dir := t.TempDir()
+
+	validPath := filepath.Join(dir, "valid.secrets")
+	validBody := strings.Join([]string{
+		"# fleet node secrets",
+		"",
+		"  n1 = first-secret  ",
+		"n2=abc==",
+		"  # trailing comment",
+	}, "\n")
+	if err := os.WriteFile(validPath, []byte(validBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseSecretsFile(validPath)
+	if err != nil {
+		t.Fatalf("valid secrets file failed: %v", err)
+	}
+	if got["n1"] != "first-secret" || got["n2"] != "abc==" || len(got) != 2 {
+		t.Fatalf("unexpected parsed secrets: %+v", got)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"missing equals", "n1-without-equals\n"},
+		{"empty file", "\n"},
+		{"comments only", "# only comments\n\n# another\n"},
+		{"empty node id", "=secret-value\n"},
+		{"whitespace node id", "   =secret-value\n"},
+		{"empty secret", "n1=\n"},
+		{"whitespace secret", "n1=   \t\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_")+".secrets")
+			if err := os.WriteFile(p, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if pairs, err := parseSecretsFile(p); err == nil {
+				t.Fatalf("expected error for %s, got pairs=%+v", tc.name, pairs)
+			}
+		})
+	}
+
+	if pairs, err := parseSecretsFile(filepath.Join(dir, "does-not-exist")); err == nil {
+		t.Fatalf("expected error for missing file, got pairs=%+v", pairs)
+	}
+}
+
+func TestVerifySignatureRejectsEmptySecret(t *testing.T) {
+	body := []byte(`{"node_id":"n1"}`)
+	forged := sign(t, "", body)
+	if err := verifySignature(forged, body, ""); err == nil {
+		t.Fatal("verifySignature accepted HMAC computed with empty secret")
+	}
+	if err := verifySignature(sign(t, "   ", body), body, "   "); err == nil {
+		t.Fatal("verifySignature accepted HMAC computed with whitespace secret")
+	}
+}
+
+func TestCollectorRejectsMalformedConfigOnStartup(t *testing.T) {
+	if os.Getenv("SECURE_AGENT_TEST_MALFORMED_CONFIG") == "1" {
+		flag.CommandLine = flag.NewFlagSet("secure-agent-collector", flag.ExitOnError)
+		os.Args = []string{
+			"secure-agent-collector",
+			"-config", os.Getenv("SECURE_AGENT_TEST_CONFIG_PATH"),
+			"-secrets", "test-node=test-signing-key",
+			"-addr", "127.0.0.1:0",
+			"-store", os.Getenv("SECURE_AGENT_TEST_COLLECTOR_STORE"),
+		}
+		main()
+		return
+	}
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "bad.conf")
+	if err := os.WriteFile(cfgPath, []byte("broken-line-without-equals\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(dir, "store")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCollectorRejectsMalformedConfigOnStartup$")
+	cmd.Env = append(os.Environ(),
+		"SECURE_AGENT_TEST_MALFORMED_CONFIG=1",
+		"SECURE_AGENT_TEST_CONFIG_PATH="+cfgPath,
+		"SECURE_AGENT_TEST_COLLECTOR_STORE="+store,
+	)
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("collector did not fail startup promptly on malformed -config; output=%s", out)
+	}
+	if err == nil || !strings.Contains(string(out), "secrets file:") {
+		t.Fatalf("expected startup failure citing secrets file, got err=%v output=%s", err, out)
+	}
+	if _, statErr := os.Stat(store); !os.IsNotExist(statErr) {
+		t.Fatalf("malformed -config created store directory: %v", statErr)
+	}
+}
+
+func TestValidateReadAccessAndLoopback(t *testing.T) {
+	for _, tc := range []struct {
+		addr      string
+		wantLoop  bool
+		token     string
+		wantValid bool
+	}{
+		{"127.0.0.1:9445", true, "", true},
+		{"[::1]:9445", true, "", true},
+		{"localhost:9445", true, "   ", true},
+		{"0.0.0.0:9445", false, "", false},
+		{"0.0.0.0:9445", false, "   ", false},
+		{"0.0.0.0:9445", false, "tok", true},
+		{"[::]:9445", false, "", false},
+		{"[::]:9445", false, "tok", true},
+		{":9445", false, "", false},
+		{"192.0.2.1:9445", false, "", false},
+		{"192.0.2.1:9445", false, "tok", true},
+		{"invalid-addr", false, "", false},
+		{"invalid-addr", false, "tok", true},
+	} {
+		if got := isLoopbackAddr(tc.addr); got != tc.wantLoop {
+			t.Errorf("isLoopbackAddr(%q) = %v, want %v", tc.addr, got, tc.wantLoop)
+		}
+		err := Config{Addr: tc.addr, ReadToken: tc.token}.validateReadAccess()
+		if (err == nil) != tc.wantValid {
+			t.Errorf("Config{Addr:%q, ReadToken:%q}.validateReadAccess() err=%v, wantValid=%v", tc.addr, tc.token, err, tc.wantValid)
+		}
+	}
+}
+
+func TestLoadSecrets(t *testing.T) {
+	dir := t.TempDir()
+	validCfg := filepath.Join(dir, "nodes.conf")
+	if err := os.WriteFile(validCfg, []byte("n1=from-file\nn2=keep-me\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badCfg := filepath.Join(dir, "bad.conf")
+	if err := os.WriteFile(badCfg, []byte("n1=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := loadSecrets(validCfg, "n1=from-flag, n3 = extra==")
+	if err != nil {
+		t.Fatalf("loadSecrets valid file + flag override failed: %v", err)
+	}
+	if got["n1"] != "from-flag" || got["n2"] != "keep-me" || got["n3"] != "extra==" || len(got) != 3 {
+		t.Fatalf("unexpected merged secrets: %+v", got)
+	}
+
+	if _, err := loadSecrets(badCfg, "n1=valid-flag"); err == nil {
+		t.Fatal("malformed -config with valid -secrets must fail")
+	}
+
+	for _, raw := range []string{
+		"n1=",
+		"n1=  ",
+		"=s1",
+		"n1",
+		"n1=s1,",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := loadSecrets("", raw); err == nil {
+				t.Fatalf("loadSecrets(%q) expected error, got nil", raw)
+			}
+		})
 	}
 }
