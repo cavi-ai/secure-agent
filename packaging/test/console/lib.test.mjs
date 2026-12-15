@@ -1824,3 +1824,157 @@ test('ruleTitle reflects updated SA.t.flags arrays and eventWho accepts Map or A
   assert.equal(ctx.eventWho({ pid: 0, session_id: 's-1' }, sessions, '').harness, 'claude');
   assert.equal(ctx.eventWho({ pid: 0, session_id: 's-1' }, sessionMap, '').text, 'app@main');
 });
+
+test('createConsoleRuntime validates required seam callbacks and supplies safe defaults', () => {
+  const isTypeErr = err => err && err.name === 'TypeError' && /requires apiFetch/.test(err.message);
+  assert.throws(() => ctx.createConsoleRuntime(null), isTypeErr);
+  assert.throws(() => ctx.createConsoleRuntime({ apiFetch: async () => {} }), isTypeErr);
+  assert.throws(() => ctx.createConsoleRuntime({ markDirty: () => {} }), isTypeErr);
+
+  const apiFetch = async () => ({ ok: true });
+  const markDirty = () => {};
+  const rt = ctx.createConsoleRuntime({ apiFetch, markDirty });
+  assert.equal(Object.isFrozen(rt), true);
+  assert.equal(rt.apiFetch, apiFetch);
+  assert.equal(rt.markDirty, markDirty);
+  assert.equal(typeof rt.renderNow, 'function');
+  assert.equal(typeof rt.drawer.close, 'function');
+  assert.equal(typeof rt.drawer.open, 'function');
+  assert.equal(typeof rt.showToast, 'function');
+  assert.equal(typeof rt.confirm, 'function');
+  assert.equal(typeof rt.switchTab, 'function');
+  assert.equal(rt.getActiveTab(), 'home');
+  assert.equal(rt.isSessionEnded(), false);
+  assert.equal(JSON.stringify(rt.getTelemetryData()), '{}');
+});
+
+test('createAgentPanel renders, opens/closes dock, and dispatches through consoleRuntime without app.js closure coupling', async () => {
+  const mkClassList = () => {
+    const set = new Set();
+    return { add: (...xs) => xs.forEach(x => set.add(x)), remove: (...xs) => xs.forEach(x => set.delete(x)), toggle: (x, f) => (f === undefined ? !set.has(x) : f) ? (set.add(x), true) : (set.delete(x), false), has: x => set.has(x) };
+  };
+  const makeEl = (id = '') => {
+    const node = {
+      id, hidden: false, disabled: false, value: '', textContent: '', innerHTML: '', open: false,
+      scrollTop: 0, scrollHeight: 0, clientHeight: 0, isConnected: true,
+      dataset: {}, parentElement: null, children: [], classList: mkClassList(),
+      style: { setProperty() {} },
+      attrs: {},
+      setAttribute(k, v) { node.attrs[k] = v; },
+      addEventListener() {},
+      focus() {},
+      getClientRects() { return []; },
+      getBoundingClientRect() { return { top: 0, bottom: 0 }; },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      appendChild(child) {
+        if (child.parentElement && child.parentElement !== node) {
+          child.parentElement.children = child.parentElement.children.filter(c => c !== child);
+        }
+        if (!node.children.includes(child)) node.children.push(child);
+        child.parentElement = node;
+        return child;
+      },
+      insertBefore(child, ref) {
+        if (child.parentElement && child.parentElement !== node) {
+          child.parentElement.children = child.parentElement.children.filter(c => c !== child);
+        }
+        node.children = node.children.filter(c => c !== child);
+        const idx = ref ? node.children.indexOf(ref) : -1;
+        if (idx >= 0) node.children.splice(idx, 0, child);
+        else node.children.push(child);
+        child.parentElement = node;
+        return child;
+      },
+      get firstChild() { return node.children[0] || null; },
+    };
+    return node;
+  };
+  const ids = new Map([
+    ['agent-dock', makeEl('agent-dock')],
+    ['agent-chat', makeEl('agent-chat')],
+    ['agent-dock-body', makeEl('agent-dock-body')],
+    ['agent-input', makeEl('agent-input')],
+    ['agent-workdir', makeEl('agent-workdir')],
+    ['agent-harness', makeEl('agent-harness')],
+    ['agent-state', makeEl('agent-state')],
+    ['agent-dock-state', makeEl('agent-dock-state')],
+    ['agent-workspace', makeEl('agent-workspace')],
+    ['agent-thread', makeEl('agent-thread')],
+    ['agent-jump-latest', makeEl('agent-jump-latest')],
+    ['agent-side', makeEl('agent-side')],
+    ['agent-panel-title', makeEl('agent-panel-title')],
+    ['agent-plans-panel', makeEl('agent-plans-panel')],
+  ]);
+  ids.get('agent-dock').hidden = true;
+  const appRoot = makeEl('app-root');
+  const agentLayout = makeEl('agent-layout');
+  agentLayout.appendChild(ids.get('agent-chat'));
+  const panes = [Object.assign(makeEl('p-queue'), { dataset: { agentPane: 'queue' } }), Object.assign(makeEl('p-history'), { dataset: { agentPane: 'history' } })];
+  ids.get('agent-side').querySelectorAll = () => panes;
+  const panelCtx = vm.createContext({
+    Set, Map, Promise, JSON, Number, String, Array, Object, Error, TypeError, Date, Math,
+    setTimeout, clearTimeout,
+    sessionStorage: { getItem: () => '', setItem() {} },
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    window: { matchMedia: null },
+    document: {
+      activeElement: null,
+      body: { classList: mkClassList() },
+      getElementById: id => ids.get(id) || null,
+      querySelector: sel => sel === '.app' ? appRoot : (sel === '#tab-agent .agent-layout' ? agentLayout : null),
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+  });
+  for (const f of ['lib.js', 'tab-agent.js', 'agent-controller.js', 'panel-agent.js']) {
+    vm.runInContext(readFileSync(path.join(webDist, f), 'utf8'), panelCtx, { filename: f });
+  }
+  const calls = { fetches: [], dirty: [], toasts: [], confirms: [], drawerCloses: 0, tabs: [] };
+  const rt = panelCtx.createConsoleRuntime({
+    apiFetch: async (reqPath, init) => {
+      calls.fetches.push([reqPath, init?.method || 'GET', init?.body]);
+      if (reqPath === '/agent/dispatch') return { ok: true, text: async () => JSON.stringify({ run: { id: 9, status: 'running', harness: 'claude' } }) };
+      if (reqPath === '/agent/status') return { ok: true, text: async () => JSON.stringify({ enabled: true, reachable: true, harnesses: [{ id: 'claude', name: 'Claude', ready: true }] }) };
+      if (reqPath === '/agent/chat') return { ok: true, text: async () => JSON.stringify({ messages: [] }) };
+      if (reqPath === '/agent/plans' || reqPath === '/agent/runs' || reqPath === '/agent/recommendations') {
+        return { ok: true, text: async () => '[]' };
+      }
+      return { ok: true, text: async () => '{}' };
+    },
+    markDirty: name => calls.dirty.push(name),
+    renderNow: () => {},
+    drawer: { close: () => { calls.drawerCloses++; }, open() {} },
+    showToast: (msg, tone) => calls.toasts.push([msg, tone]),
+    confirm: async (msg, opts) => { calls.confirms.push([msg, opts]); return true; },
+    switchTab: tab => calls.tabs.push(tab),
+    getActiveTab: () => 'worktrees',
+    isSessionEnded: () => false,
+    getTelemetryData: () => ({ status: {} }),
+  });
+  const panel = panelCtx.createAgentPanel(rt);
+  panel.openDock();
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(calls.drawerCloses, 1);
+  assert.equal(panel.isDockOpen(), true);
+  assert.equal(ids.get('agent-chat').parentElement, ids.get('agent-dock-body'));
+  assert.ok(calls.dirty.includes('agent'));
+  assert.ok(calls.fetches.some(([p]) => p === '/agent/status'));
+
+  panel.closeDock(true);
+  assert.equal(panel.isDockOpen(), false);
+  assert.equal(ids.get('agent-chat').parentElement, agentLayout);
+
+  panel.state.status = { enabled: true, reachable: true, harnesses: [{ id: 'claude', name: 'Claude', ready: true }] };
+  panel.state.plans = [{ id: 7, harness: 'claude', mode: 'headless', task: 'Inspect' }];
+  await panel.dispatch({ planId: 7, mode: 'headless' });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(calls.confirms.length, 1);
+  assert.ok(calls.fetches.some(([p, m]) => p === '/agent/dispatch' && m === 'POST'));
+  assert.ok(calls.toasts.some(([, tone]) => tone === 'success'));
+  assert.equal(ids.get('agent-side').hidden, false);
+
+  panel.state.polls = 5;
+  panel.stopPolling();
+  assert.equal(panel.state.polls, 0);
+});
