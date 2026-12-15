@@ -243,11 +243,35 @@ func inspectWith(req Request, reg *Registry, det *Detector, pol *Policy) Decisio
 			return
 		}
 		ctx := RequestCtx{Agent: req.Agent, Host: req.Host, Field: field}
-		for _, h := range reg.Match([]byte(text)) {
+		type hitKey struct {
+			ruleID string
+			layer  Layer
+		}
+		seen := make(map[hitKey]struct{})
+		record := func(h Hit) {
+			k := hitKey{ruleID: h.RuleID, layer: h.Layer}
+			if _, ok := seen[k]; ok {
+				return
+			}
+			seen[k] = struct{}{}
 			findings = append(findings, Finding{Hit: h, Ctx: ctx, Verdict: pol.Classify(h, ctx)})
 		}
-		for _, h := range det.Scan(text) {
-			findings = append(findings, Finding{Hit: h, Ctx: ctx, Verdict: pol.Classify(h, ctx)})
+		hasHMAC := reg != nil && len(reg.byHMAC) > 0
+		for i, view := range Normalize([]byte(text)) {
+			if hasHMAC {
+				for _, h := range reg.matchTokens(view) {
+					if i > 0 {
+						h.Spans = nil
+					}
+					record(h)
+				}
+			}
+			for _, h := range det.Scan(view) {
+				if i > 0 {
+					h.Spans = nil
+				}
+				record(h)
+			}
 		}
 	}
 
