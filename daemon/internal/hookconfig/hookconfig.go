@@ -3,11 +3,52 @@
 package hookconfig
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
+
+const SplitGuardHeader = "#!/usr/bin/env python3\n# secure-agent-hook: secret_guard\n# secure-agent-hook-dependency: guard_rules.py\n"
+
+func validMarketplaceHookFiles(dir string) bool {
+	names := []string{"secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"}
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || real != path {
+			return false
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	fd, err := unix.Open(filepath.Join(dir, names[0]), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	f := os.NewFile(uintptr(fd), names[0])
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	header := make([]byte, len(SplitGuardHeader))
+	n, err := io.ReadFull(f, header)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return false
+	}
+	if !bytes.Equal(header[:n], []byte(SplitGuardHeader)) {
+		return true
+	}
+	info, err = os.Lstat(filepath.Join(dir, "guard_rules.py"))
+	return err == nil && info.Mode().IsRegular()
+}
 
 // ClaudeSettingsPath is the user-level Claude Code settings file the guard
 // hook registers in.
@@ -195,19 +236,7 @@ func ClaudeMarketplacePath(settings string) string {
 			return true
 		}
 		valid = (matches("PreToolUse", []string{"*"}) && matches("PostToolUse", []string{"*"})) || (matches("PreToolUse", []string{"Bash", "Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit"}) && matches("PostToolUse", []string{".*"}))
-		for _, name := range []string{"secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
-			path := filepath.Join(resolved, "hooks", name)
-			real, err := filepath.EvalSymlinks(path)
-			if err != nil || real != path {
-				valid = false
-				continue
-			}
-			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() {
-				valid = false
-			}
-		}
-		if valid {
+		if valid && validMarketplaceHookFiles(filepath.Join(resolved, "hooks")) {
 			return resolved
 		}
 	}
