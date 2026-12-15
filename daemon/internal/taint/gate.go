@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Rule is the hook's guard rule for egress after untrusted input.
@@ -65,11 +66,17 @@ func (v Verdict) Blocked() bool { return v.Mode != "" && denies(v.Mode) }
 // Asks reports whether the mode prompts the user.
 func (v Verdict) Asks() bool { return v.Mode == "prompt" || v.Mode == "session" }
 
+// DefaultMaxAge is the documented 7-day lifetime of a taint record
+// (matching secret_guard.py's TAINT_MAX_AGE_S).
+const DefaultMaxAge = 7 * 24 * time.Hour
+
 // Gate applies the hook's untrusted-egress mode to proxied connections from
 // sessions the hook recorded as having read untrusted content.
 type Gate struct {
 	// Dir holds the hook's taint records, one per session.
 	Dir string
+	// MaxAge overrides the 7-day taint record lifetime when positive.
+	MaxAge time.Duration
 	// ModesPath, CwdOverridesPath and CategoriesPath are the mode files the
 	// hook reads.
 	ModesPath        string
@@ -130,8 +137,9 @@ func (g *Gate) Check(ctx context.Context, remoteAddr, target string) Verdict {
 		}
 	}
 	if pid == 0 {
-		source, injected := g.anyTaint()
-		out = Verdict{Mode: p.modeFor(nil, injected), Detail: fmt.Sprintf("%s from a client the proxy could not identify while a session holds untrusted content (%s)", host, source)}
+		if source, injected, ok := g.anyTaint(); ok {
+			out = Verdict{Mode: p.modeFor(nil, injected), Detail: fmt.Sprintf("%s from a client the proxy could not identify while a session holds untrusted content (%s)", host, source)}
+		}
 	}
 	if out.Mode == "" {
 		return Verdict{}
@@ -140,28 +148,55 @@ func (g *Gate) Check(ctx context.Context, remoteAddr, target string) Verdict {
 	return out
 }
 
-// anyTaint returns the first source among the taint records and whether any
+func (g *Gate) maxAge() time.Duration {
+	if g.MaxAge > 0 {
+		return g.MaxAge
+	}
+	return DefaultMaxAge
+}
+
+func (g *Gate) isExpired(info fs.FileInfo, now time.Time) bool {
+	// Leave cleanup to the hook's locked writer. The path may now hold a
+	// newer record than the one described by info.
+	return now.Sub(info.ModTime()) > g.maxAge()
+}
+
+// anyTaint returns the first source among active taint records and whether any
 // of them holds an injection match.
-func (g *Gate) anyTaint() (source string, injected bool) {
+func (g *Gate) anyTaint() (source string, injected bool, ok bool) {
 	entries, err := os.ReadDir(g.Dir)
 	if err != nil {
-		return "unreadable", true
+		return "unreadable", true, true
 	}
+	now := time.Now()
+	found := false
 	for _, e := range entries {
-		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok {
+		name, cutOK := strings.CutSuffix(e.Name(), ".json")
+		if !cutOK {
 			continue
 		}
-		rec := g.readRecord(filepath.Join(g.Dir, name+".json"))
+		path := filepath.Join(g.Dir, name+".json")
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil && g.isExpired(info, now) {
+			continue
+		}
+		found = true
+		rec := g.readRecord(path)
 		if source == "" {
 			source = rec.source
 		}
 		injected = injected || rec.injected
 	}
+	if !found {
+		return "", false, false
+	}
 	if source == "" {
 		source = "unknown"
 	}
-	return source, injected
+	return source, injected, true
 }
 
 func (g *Gate) anyRecord() bool {
@@ -169,10 +204,23 @@ func (g *Gate) anyRecord() bool {
 	if err != nil {
 		return false
 	}
+	now := time.Now()
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".json") {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(g.Dir, e.Name())
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
 			return true
 		}
+		if g.isExpired(info, now) {
+			continue
+		}
+		return true
 	}
 	return false
 }
@@ -182,9 +230,9 @@ type taintRecord struct {
 	injected bool
 }
 
-// record reports whether the session has a taint record, its first source
-// and whether it holds an injection match. An unreadable record counts as
-// injected taint, as the hook fails closed on it.
+// record reports whether the session has an active taint record, its first
+// source and whether it holds an injection match. An unreadable record counts
+// as injected taint, as the hook fails closed on it.
 func (g *Gate) record(id string) (taintRecord, bool) {
 	// The hook clips session ids to 64 characters before hashing them.
 	if r := []rune(id); len(r) > 64 {
@@ -192,7 +240,11 @@ func (g *Gate) record(id string) (taintRecord, bool) {
 	}
 	sum := sha256.Sum256([]byte(id))
 	path := filepath.Join(g.Dir, hex.EncodeToString(sum[:])[:32]+".json")
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return taintRecord{}, false
+	}
+	if err == nil && g.isExpired(info, time.Now()) {
 		return taintRecord{}, false
 	}
 	return g.readRecord(path), true

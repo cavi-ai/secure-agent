@@ -1567,12 +1567,19 @@ def _can_add_source(rec: dict, inp: dict) -> bool:
 
 
 def taint_of(payload: dict):
-    """The session's taint record, or None. An unreadable record counts as taint."""
+    """The session's taint record, or None. Expired records are ignored and
+    pruned by the locked writer; unreadable fresh records count as taint."""
     sid = _stable_session_id(payload)
     if not sid:
         return None
     path = _taint_path(sid)
-    if not os.path.exists(path):
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return {"source": "unreadable"}
+    if st.st_mtime < time.time() - TAINT_MAX_AGE_S:
         return None
     try:
         with open(path, encoding="utf-8") as fh:
