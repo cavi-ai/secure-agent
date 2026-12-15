@@ -85,7 +85,7 @@ Before enabling notifications, register Secure Agent in the host's release packa
   "slug": "secure-agent",
   "kind": "product-docs",
   "displayName": "Secure Agent",
-  "repository": "https://github.com/cavi-ai/secure-agent",
+  "repository": "https://git.cavi-ai.xyz/cavi-ai/secure-agent",
   "githubRepository": "cavi-ai/secure-agent",
   "documentationTier": "released-docs",
   "tagPrefix": "v",
