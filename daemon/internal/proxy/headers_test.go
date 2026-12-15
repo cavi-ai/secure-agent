@@ -41,6 +41,7 @@ func TestProxyStripsInjectedResponseHeaders(t *testing.T) {
 	b := bus.New(100)
 	sub := b.Subscribe()
 	ps := NewProxyServer(0, b, caMgr, testProxyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = ps.Serve(ctx) }()
@@ -117,6 +118,7 @@ func TestProxyStripsProxyHeadersBeforeForwarding(t *testing.T) {
 	defer backend.Close()
 
 	ps := NewProxyServer(0, bus.New(100), nil, testProxyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	proxyServer := httptest.NewServer(ps.server.Handler)
 	defer proxyServer.Close()
 	proxyURL, err := url.Parse(proxyServer.URL)
