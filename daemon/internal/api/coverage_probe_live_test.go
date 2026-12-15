@@ -29,7 +29,7 @@ func TestCoverageProbeInstalledHookLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
+	for _, name := range []string{"secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
 		data, err := os.ReadFile(filepath.Join(src, name))
 		if err != nil {
 			t.Fatal(err)

@@ -176,6 +176,44 @@ class HarnessGuardTests(unittest.TestCase):
             rec = json.loads(audit_log.read_text().strip().splitlines()[-1])
             self.assertEqual(rec.get("runtime"), "codex")
 
+    def test_harness_guard_does_not_mutate_sys_stdin(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        hook_dir = str(Path(__file__).resolve().parent)
+        if hook_dir not in sys.path:
+            sys.path.insert(0, hook_dir)
+        import harness_guard
+        import secret_guard
+
+        with tempfile.TemporaryDirectory() as home, running_app(home):
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("SECURE_AGENT_", "CLAUDE_"))}
+            env.update(HOME=home, SECURE_AGENT_ACTIVITY_LOG=home + "/activity.jsonl")
+            patch_payload = {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "apply_patch",
+                "tool_input": {
+                    "command": f"*** Begin Patch\n*** Add File: {home}/ok.txt\n+hi\n*** Update File: {home}/.zshrc\n+bad\n*** End Patch"
+                },
+                "cwd": home,
+                "session_id": "codex-stdin-check",
+            }
+            fake_stdin = io.StringIO(json.dumps(patch_payload))
+            stdout_buf = io.StringIO()
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(secret_guard, "HOME", home), \
+                    patch.object(secret_guard, "AUDIT_LOG", home + "/audit.jsonl"), \
+                    patch.object(secret_guard, "ACTIVITY_LOG", home + "/activity.jsonl"), \
+                    patch.object(sys, "argv", ["harness_guard.py", "codex", "PreToolUse"]), \
+                    patch.object(sys, "stdin", fake_stdin), \
+                    contextlib.redirect_stdout(stdout_buf):
+                rc = harness_guard.main()
+                self.assertIs(sys.stdin, fake_stdin, "harness_guard must not reassign sys.stdin")
+            self.assertEqual(rc, 0)
+            resp = json.loads(stdout_buf.getvalue())
+            self.assertEqual(resp.get("permission"), "deny")
+
 
 if __name__ == "__main__":
     unittest.main()

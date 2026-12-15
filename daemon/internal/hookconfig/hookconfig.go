@@ -195,7 +195,7 @@ func ClaudeMarketplacePath(settings string) string {
 			return true
 		}
 		valid = (matches("PreToolUse", []string{"*"}) && matches("PostToolUse", []string{"*"})) || (matches("PreToolUse", []string{"Bash", "Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit"}) && matches("PostToolUse", []string{".*"}))
-		for _, name := range []string{"secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
+		for _, name := range []string{"secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
 			path := filepath.Join(resolved, "hooks", name)
 			real, err := filepath.EvalSymlinks(path)
 			if err != nil || real != path {

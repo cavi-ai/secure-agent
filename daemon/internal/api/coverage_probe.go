@@ -61,13 +61,14 @@ func coverageProbeFingerprint(harness string) (string, string, error) {
 		return "", "", err
 	}
 	dir := filepath.Join(home, hookDir, "hooks")
-	paths := []string{filepath.Join(dir, "secret_guard.py"), filepath.Join(dir, "activity_log.py"), filepath.Join(dir, "injection_scan.py"), filepath.Join(dir, "guard-rules.json")}
+	paths := []string{filepath.Join(dir, "secret_guard.py"), filepath.Join(dir, "guard_rules.py"), filepath.Join(dir, "activity_log.py"), filepath.Join(dir, "injection_scan.py"), filepath.Join(dir, "guard-rules.json")}
+	requiredCount := len(paths)
 	paths = append(paths, filepath.Join(home, hookDir, settings), filepath.Join(home, ".config", "secure-agent", "guard-modes.json"), filepath.Join(home, ".config", "secure-agent", "guard-cwd-overrides.json"))
 	h := sha256.New()
 	for i, path := range paths {
 		fmt.Fprintf(h, "%s\x00", path)
 		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-		if i >= 4 && os.IsNotExist(err) {
+		if i >= requiredCount && os.IsNotExist(err) {
 			io.WriteString(h, "missing\x00")
 			continue
 		}

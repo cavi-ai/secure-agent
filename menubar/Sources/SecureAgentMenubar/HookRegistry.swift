@@ -125,7 +125,7 @@ enum HookRegistry {
         let fm = FileManager.default
         if harness == "claude", Claude.marketplaceEnabled(home: home) { return Claude.marketplacePath(home: home) != nil }
         let dir = hookDirectory(harness: harness, home: home)
-        guard ["secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"].allSatisfy({ fm.fileExists(atPath: "\(dir)/\($0)") }) else { return false }
+        guard ["secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json"].allSatisfy({ fm.fileExists(atPath: "\(dir)/\($0)") }) else { return false }
         if ["antigravity", "hermes", "opencode"].contains(harness) {
             guard fm.fileExists(atPath: dir + "/harness_guard.py") else { return false }
             switch harness {
@@ -320,7 +320,7 @@ enum HookRegistry {
                 }
                 let valid = (matches("PreToolUse", ["*"]) && matches("PostToolUse", ["*"])) ||
                     (matches("PreToolUse", ["Bash", "Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit"]) && matches("PostToolUse", [".*"]))
-                guard valid, ["secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"].allSatisfy({ name in
+                guard valid, ["secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json"].allSatisfy({ name in
                     let file = real + "/hooks/" + name
                     guard URL(fileURLWithPath: file).resolvingSymlinksInPath().standardizedFileURL.path == file,
                           let attrs = try? fm.attributesOfItem(atPath: file) else { return false }
