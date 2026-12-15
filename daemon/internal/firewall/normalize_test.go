@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"encoding/base64"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -61,5 +62,13 @@ func TestNormalizeNoBackslashSkipsJSONView(t *testing.T) {
 	views := Normalize([]byte("plain text without encodings"))
 	if len(views) != 1 {
 		t.Fatalf("expected only raw view when no backslash or encoding is present, got %d views: %q", len(views), views)
+	}
+}
+
+func TestNormalizePreservesGoStringLiterals(t *testing.T) {
+	const message = "sample 🌱"
+	quoted := strconv.QuoteToASCII(message)
+	if !containsView(Normalize([]byte(quoted[1:len(quoted)-1])), message) {
+		t.Fatal("Go string literal contents should be decoded")
 	}
 }
