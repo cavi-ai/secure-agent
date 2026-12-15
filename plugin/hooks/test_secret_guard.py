@@ -902,7 +902,7 @@ def test_non_dict_tool_input_is_malformed():
 
 def test_guard_rules_load_through_a_symlinked_hook():
     linked = tempfile.mkdtemp(prefix="secret-guard-link-")
-    for name in ("secret_guard.py", "activity_log.py", "injection_scan.py"):
+    for name in ("secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py"):
         os.symlink(os.path.join(os.path.dirname(HOOK), name), os.path.join(linked, name))
     env = {**os.environ, "HOME": HOME, "SECURE_AGENT_ACTIVITY_LOG": os.path.join(HOME, "activity.jsonl")}
     p = subprocess.run([sys.executable, os.path.join(linked, "secret_guard.py")], input=json.dumps(bash("ls")),
@@ -2208,6 +2208,41 @@ def test_taint_of_expires_records_past_ttl():
             guard.AUDIT_LOG, guard.ACTIVITY_LOG = old_audit, old_act
 
 
+def test_evaluate_payload_and_guard_rules_seam():
+    import guard_rules
+
+    for sym in (
+        "WRAPPERS", "SHELLS", "_WRAPPER_VALUE_OPTS",
+        "Verdict", "ALLOW_VERDICT", "SKIP_SEGMENT", "denied", "SegmentContext",
+        "split_segments", "_extract_subshells", "_strip_wrappers",
+        "cmd_name", "_options_and_operands", "_segments_with_pipeline", "segments",
+    ):
+        assert hasattr(guard_rules, sym), f"guard_rules missing {sym}"
+        assert getattr(secret_guard, sym) is getattr(guard_rules, sym), f"secret_guard.{sym} must re-export guard_rules.{sym}"
+
+    sentinel = {"_sentinel": "preserve-me"}
+    with in_process():
+        old_payload = dict(secret_guard._PAYLOAD)
+        orig_stdin = sys.stdin
+        orig_stdout = sys.stdout
+        secret_guard._PAYLOAD.clear()
+        secret_guard._PAYLOAD.update(sentinel)
+        try:
+            deny_out = secret_guard.evaluate_payload(bash("security dump-keychain"))
+            assert deny_out.get("permission") == "deny", deny_out
+            assert deny_out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny", deny_out
+            assert secret_guard._PAYLOAD == sentinel, "_PAYLOAD must be restored after deny"
+            assert sys.stdin is orig_stdin and sys.stdout is orig_stdout
+
+            allow_out = secret_guard.evaluate_payload(bash("echo hello"))
+            assert allow_out == {"permission": "allow"}, allow_out
+            assert secret_guard._PAYLOAD == sentinel, "_PAYLOAD must be restored after allow"
+            assert sys.stdin is orig_stdin and sys.stdout is orig_stdout
+        finally:
+            secret_guard._PAYLOAD.clear()
+            secret_guard._PAYLOAD.update(old_payload)
+
+
 EXTRA_TESTS += [test_configured_git_pushes_do_not_prompt_repeatedly,
                 test_configured_git_push_does_not_allow_changed_or_additional_destinations,
                 test_configured_git_push_preserves_injection_and_explicit_policy,
@@ -2215,7 +2250,8 @@ EXTRA_TESTS += [test_configured_git_pushes_do_not_prompt_repeatedly,
                 test_wrapper_options_relative_paths_and_shell_bypass_hardening,
                 test_egress_flag_bypass_and_prompt_cannot_bypass_hard_write_deny,
                 test_verdict_dispatch_and_gate_return_values,
-                test_taint_of_expires_records_past_ttl]
+                test_taint_of_expires_records_past_ttl,
+                test_evaluate_payload_and_guard_rules_seam]
 
 
 if __name__ == "__main__":

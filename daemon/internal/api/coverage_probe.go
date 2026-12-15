@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/hookconfig"
 	"github.com/cavi-ai/secure-agent/daemon/internal/posture"
 	"golang.org/x/sys/unix"
 )
@@ -61,13 +63,20 @@ func coverageProbeFingerprint(harness string) (string, string, error) {
 		return "", "", err
 	}
 	dir := filepath.Join(home, hookDir, "hooks")
-	paths := []string{filepath.Join(dir, "secret_guard.py"), filepath.Join(dir, "activity_log.py"), filepath.Join(dir, "injection_scan.py"), filepath.Join(dir, "guard-rules.json")}
+	guardPath := filepath.Join(dir, "secret_guard.py")
+	rulesPath := filepath.Join(dir, "guard_rules.py")
+	paths := []string{guardPath, rulesPath, filepath.Join(dir, "activity_log.py"), filepath.Join(dir, "injection_scan.py"), filepath.Join(dir, "guard-rules.json")}
+	requiredCount := len(paths)
 	paths = append(paths, filepath.Join(home, hookDir, settings), filepath.Join(home, ".config", "secure-agent", "guard-modes.json"), filepath.Join(home, ".config", "secure-agent", "guard-cwd-overrides.json"))
 	h := sha256.New()
+	splitGuard := false
 	for i, path := range paths {
+		if path == rulesPath && !splitGuard {
+			continue
+		}
 		fmt.Fprintf(h, "%s\x00", path)
 		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-		if i >= 4 && os.IsNotExist(err) {
+		if i >= requiredCount && os.IsNotExist(err) {
 			io.WriteString(h, "missing\x00")
 			continue
 		}
@@ -80,11 +89,15 @@ func coverageProbeFingerprint(harness string) (string, string, error) {
 			f.Close()
 			return "", "", fmt.Errorf("invalid hook configuration file")
 		}
-		n, readErr := io.Copy(h, io.LimitReader(f, (1<<20)+1))
+		data, readErr := io.ReadAll(io.LimitReader(f, (1<<20)+1))
 		closeErr := f.Close()
-		if readErr != nil || closeErr != nil || n > 1<<20 {
+		if readErr != nil || closeErr != nil || len(data) > 1<<20 {
 			return "", "", fmt.Errorf("hook configuration could not be read")
 		}
+		if path == guardPath {
+			splitGuard = bytes.HasPrefix(data, []byte(hookconfig.SplitGuardHeader))
+		}
+		h.Write(data)
 		io.WriteString(h, "\x00")
 	}
 	return paths[0], hex.EncodeToString(h.Sum(nil)), nil
