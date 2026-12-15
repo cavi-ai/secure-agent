@@ -50,7 +50,7 @@ test('unread chat counts accepted visible arrivals only while reading earlier me
 });
 
 function readingController() {
-  const app = readFileSync(new URL('../../../daemon/internal/api/web_dist/app.js', import.meta.url), 'utf8');
+  const webDist = new URL('../../../daemon/internal/api/web_dist/', import.meta.url);
   const calls = [];
   let visible = true, top = 200, rowTop = 0, hidden = false;
   const thread = {children: [{_saKey: 'm1', getBoundingClientRect: () => ({top: rowTop - top, bottom: rowTop - top + 500})}],
@@ -61,12 +61,37 @@ function readingController() {
   Object.defineProperty(button, 'hidden', {get: () => hidden, set(value) {hidden = value; calls.push('visibility');}});
   const input = {value: 'Retained draft', isConnected: true, disabled: false, getClientRects: () => [{}],
     focus(options) {assert.equal(options.preventScroll, true); assert.equal(hidden, false); calls.push('focus');}};
-  const state = {status: {enabled: true}, chat: {messages: [message(1), message(2)]}, unreadMessageKeys: new Set(['m2']), reading: null, restoreReading: false};
-  const context = vm.createContext({agentState: state, document: {getElementById: id => ({'agent-thread': thread, 'agent-jump-latest': button, 'agent-input': input})[id]}});
-  const start = app.indexOf('  function captureAgentThreadReading(');
-  assert.ok(start > 0);
-  vm.runInContext(app.slice(start, app.indexOf('  function openAgentDock(', start)), context);
-  return {context, state, thread, button, input, calls, setVisible: value => {visible = value;}, shiftRow: value => {rowTop = value;}};
+  const panelCtx = vm.createContext({
+    Set, Map, Promise, JSON, Number, String, Array, Object, Error, TypeError, Date, Math,
+    setTimeout, clearTimeout,
+    sessionStorage: {getItem: () => '', setItem() {}},
+    window: {matchMedia: null},
+    document: {
+      getElementById: id => ({'agent-thread': thread, 'agent-jump-latest': button, 'agent-input': input})[id],
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+  });
+  for (const file of ['lib.js', 'tab-agent.js', 'agent-controller.js', 'panel-agent.js']) {
+    vm.runInContext(readFileSync(new URL(file, webDist), 'utf8'), panelCtx, {filename: file});
+  }
+  const panel = panelCtx.createAgentPanel(panelCtx.createConsoleRuntime({
+    apiFetch: async () => ({ok: true, text: async () => '{}'}),
+    markDirty() {},
+  }));
+  panel.state.status = {enabled: true};
+  panel.state.chat = {messages: [message(1), message(2)]};
+  panel.state.unreadMessageKeys = new Set(['m2']);
+  panel.state.reading = null;
+  panel.state.restoreReading = false;
+  const context = {
+    captureAgentThreadReading: panel.captureReading,
+    restoreAgentThreadReading: panel.restoreReading,
+    updateAgentJumpLatest: panel.updateJumpLatest,
+    jumpToLatestAgentMessage: panel.jumpToLatest,
+  };
+  return {context, state: panel.state, thread, button, input, calls, setVisible: value => {visible = value;}, shiftRow: value => {rowTop = value;}};
 }
 
 test('Jump to latest preserves the draft and focuses the composer before hiding the control', () => {

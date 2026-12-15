@@ -81,9 +81,24 @@ const cases = {
   },
   'agent skill': async () => {
     let body;
-    const ctx = appBlock(context(['lib.js'], { agentState: { skills: [{ id: 's', title: H, summary: H, body: H }] }, detailDrawer: { open: o => { body = o.body; } } }),
-      '  window.showAgentSkill = async function(id) {', '  if (agentComposer)');
-    await ctx.window.showAgentSkill('s');
+    const ctx = context(['lib.js', 'panel-agent.js'], {
+      sessionStorage: { getItem: () => '', setItem() {} },
+      window: { matchMedia: null },
+      document: {
+        activeElement: null,
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+      },
+    });
+    const panel = ctx.createAgentPanel(ctx.createConsoleRuntime({
+      apiFetch: async () => ({ ok: true, text: async () => '[]' }),
+      markDirty() {},
+      drawer: { open: o => { body = o.body; }, close() {} },
+    }));
+    panel.state.skills = [{ id: 's', title: H, summary: H, body: H }];
+    await panel.showSkill('s');
     return body;
   },
   'playbook error': async () => {

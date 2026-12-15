@@ -2447,3 +2447,24 @@ function nextAttentionKey(selected, previous, current) {
   const at = previous.indexOf(selected);
   return previous.slice(at + 1).find(key => keys.includes(key)) || keys[0] || '';
 }
+
+// createConsoleRuntime defines the shared runtime seam consumed by extracted
+// domain panel controllers so panels depend on an explicit contract rather
+// than app.js closure globals.
+function createConsoleRuntime(deps) {
+  if (!deps || typeof deps.apiFetch !== 'function' || typeof deps.markDirty !== 'function') {
+    throw new TypeError('createConsoleRuntime requires apiFetch and markDirty callbacks');
+  }
+  return Object.freeze({
+    apiFetch: deps.apiFetch,
+    markDirty: deps.markDirty,
+    renderNow: typeof deps.renderNow === 'function' ? deps.renderNow : () => {},
+    drawer: deps.drawer || { close() {}, open() {} },
+    showToast: typeof deps.showToast === 'function' ? deps.showToast : () => {},
+    confirm: typeof deps.confirm === 'function' ? deps.confirm : async () => false,
+    switchTab: typeof deps.switchTab === 'function' ? deps.switchTab : () => {},
+    getActiveTab: typeof deps.getActiveTab === 'function' ? deps.getActiveTab : () => 'home',
+    isSessionEnded: typeof deps.isSessionEnded === 'function' ? deps.isSessionEnded : () => false,
+    getTelemetryData: typeof deps.getTelemetryData === 'function' ? deps.getTelemetryData : () => ({}),
+  });
+}
