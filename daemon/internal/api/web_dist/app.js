@@ -231,7 +231,8 @@ document.addEventListener('DOMContentLoaded', () => {
     confirmInputEl.value = '';
     if (withInput) confirmInputEl.placeholder = placeholder || '';
     confirmLayer.hidden = false;
-    (withInput ? confirmInputEl : focusCancel ? confirmCancelEl : confirmOkEl).focus();
+    const shouldFocusCancel = focusCancel ?? (danger !== false);
+    (withInput ? confirmInputEl : shouldFocusCancel ? confirmCancelEl : confirmOkEl).focus();
 
     return new Promise((resolve) => {
       const keyHandler = (e) => {
@@ -953,13 +954,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnViews = document.getElementById('btn-views');
     const viewsPop = document.getElementById('views-pop');
     if (btnViews && viewsPop) {
+      const setViewsOpen = (open, { restoreFocus = false } = {}) => {
+        if (open) renderViews();
+        viewsPop.hidden = !open;
+        btnViews.setAttribute('aria-expanded', String(open));
+        if (!open && restoreFocus) btnViews.focus({ preventScroll: true });
+      };
       btnViews.addEventListener('click', (e) => {
         e.stopPropagation();
-        renderViews();
-        viewsPop.hidden = !viewsPop.hidden;
+        setViewsOpen(viewsPop.hidden);
       });
       document.addEventListener('click', (e) => {
-        if (!viewsPop.hidden && !e.target.closest('.views-wrap')) viewsPop.hidden = true;
+        if (!viewsPop.hidden && !e.target.closest?.('.views-wrap')) setViewsOpen(false);
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || viewsPop.hidden) return;
+        const active = document.activeElement;
+        const inside = viewsPop.contains(active) || active === btnViews;
+        e.preventDefault();
+        setViewsOpen(false, { restoreFocus: inside });
       });
     }
   }
@@ -971,11 +984,39 @@ document.addEventListener('DOMContentLoaded', () => {
   let globalSearch = '';
   {
     const el = document.getElementById('global-search');
-    if (el) el.addEventListener('input', () => {
-      globalSearch = el.value.trim().toLowerCase();
-      eventFreshness.suppressNext();
-      renderAll();
-    });
+    if (el) {
+      el.addEventListener('input', () => {
+        globalSearch = el.value.trim().toLowerCase();
+        eventFreshness.suppressNext();
+        renderAll();
+      });
+      el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        if (el.value) {
+          el.value = '';
+          globalSearch = '';
+          eventFreshness.suppressNext();
+          renderAll();
+        } else {
+          el.blur();
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (sessionEnded) return;
+        const confirmLayer = document.getElementById('confirm-layer');
+        if (confirmLayer && !confirmLayer.hidden) return;
+        const isCmdK = (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k';
+        const active = document.activeElement;
+        const tag = active?.tagName;
+        const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable;
+        const isSlash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !inField;
+        if (!isCmdK && !isSlash) return;
+        e.preventDefault();
+        el.focus({ preventScroll: true });
+        el.select?.();
+      });
+    }
   }
   window.globalSearchTerm = () => globalSearch;
 
@@ -1566,6 +1607,22 @@ document.addEventListener('DOMContentLoaded', () => {
     b.addEventListener('click', () => switchTab('sessions/' + b.dataset.subtab)));
   document.querySelectorAll('#tab-system [data-system-subtab]').forEach(b =>
     b.addEventListener('click', () => switchTab('system/' + b.dataset.systemSubtab)));
+  document.querySelectorAll('.subtabs[role="tablist"]').forEach(tablist => {
+    tablist.addEventListener('keydown', (e) => {
+      const tabs = [...tablist.querySelectorAll('.subtab-btn[role="tab"]')].filter(t => !t.disabled && !t.hidden);
+      const current = tabs.indexOf(document.activeElement);
+      if (current < 0 || !tabs.length) return;
+      let next;
+      if (e.key === 'ArrowRight') next = (current + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = tabs.length - 1;
+      else return;
+      e.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+    });
+  });
 
   // Tab badges: the "something needs you here" signal for hidden panels.
   // home, sessions, egress are tab badges; the sessions and processes
