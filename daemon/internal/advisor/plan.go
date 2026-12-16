@@ -53,7 +53,7 @@ Rules:
 
 func planUser(req PlanRequest) string {
 	return fmt.Sprintf("OFFERED ACTIONS: %s\n\n<evidence>\n%s\n</evidence>",
-		strings.Join(req.Offered, ", "), strings.Join(req.Context, "\n"))
+		strings.Join(req.Offered, ", "), sanitizeEvidence(strings.Join(req.Context, "\n")))
 }
 
 // writePlan asks the model for a plan and validates it.
