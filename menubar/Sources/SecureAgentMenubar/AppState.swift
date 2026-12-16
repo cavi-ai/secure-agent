@@ -782,10 +782,10 @@ public final class AppState: ObservableObject {
         onChange?()
     }
 
-    public func kill(pid: Int32) {
+    public func kill(pid: Int32, startedAt: String? = nil) {
         Task {
             do {
-                let ok = try await client.killProcess(pid: pid)
+                let ok = try await client.killProcess(pid: pid, startedAt: startedAt)
                 if !ok {
                     let msg = "kill of pid \(pid) was refused by the daemon"
                     self.actionError = msg

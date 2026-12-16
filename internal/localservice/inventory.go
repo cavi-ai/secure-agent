@@ -166,8 +166,10 @@ func runtimeHint(command string) string {
 		return "ollama"
 	case "llama-server", "llama-server.exe":
 		return "llama.cpp"
-	case "mlx-agent", "mlx_lm.server":
+	case "mlx-agent", "mlx_lm.server", "mlx-lm", "mlx_lm":
 		return "mlx"
+	case "lmstudio", "lms":
+		return "lm-studio"
 	}
 	return "unknown"
 }

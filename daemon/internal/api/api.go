@@ -1275,7 +1275,18 @@ func (a *API) handleAdvisorDiscover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	servers := advisor.DiscoverServers()
+	var extra []string
+	if a.configPath != "" {
+		if cfg, err := config.Load(a.configPath); err == nil {
+			for _, ep := range []string{cfg.Advisor.Endpoint, cfg.SystemAgent.Endpoint} {
+				if ep != "" {
+					extra = append(extra, ep)
+				}
+			}
+			extra = append(extra, cfg.LocalInference.Endpoints...)
+		}
+	}
+	servers := advisor.DiscoverServersWith(extra)
 	machine := advisor.MachineProfile()
 	w.Header().Set("Content-Type", "application/json")
 	writeJSON(w, map[string]any{

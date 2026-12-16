@@ -162,13 +162,14 @@ func (a *Agent) reply(ctx context.Context, cfg config.SystemAgentConfig, user mo
 	}
 	var answer string
 	var usage *model.SysAgentUsage
+	includeThink := !info.OpenAICompat
 	if info.supportsTools(modelName) {
-		answer, usage, err = a.chatWithTools(ctx, cfg.Endpoint, modelName, msgs, scope)
+		answer, usage, err = a.chatWithTools(ctx, cfg.Endpoint, modelName, msgs, scope, includeThink)
 	} else {
-		body, _ := marshalChatRequest(modelName, msgs, nil)
+		body, _ := marshalChatRequest(modelName, msgs, nil, includeThink)
 		a.setWork("answering", "", 1, 0, len(body))
 		a.debugf("request round=1 bytes=%d tool_calls=0", len(body))
-		answer, usage, err = chat(ctx, a.client, cfg.Endpoint, modelName, msgs)
+		answer, usage, err = chat(ctx, a.client, cfg.Endpoint, modelName, msgs, includeThink)
 	}
 	if err != nil {
 		a.note("The local model did not answer: " + err.Error() + "." + keptHint)
