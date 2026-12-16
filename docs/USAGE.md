@@ -213,6 +213,7 @@ Install the CLI from Setup's Optional capabilities. A source build places it at 
 | Assess local model metadata exposure | `secure-agent local-services [--json]` |
 | Review findings and incidents | `secure-agent flags`, `secure-agent incidents` |
 | Read raw events or policy audit | `secure-agent events --limit 20`, `secure-agent audit --limit 20` |
+| Check the findings log for changes | `secure-agent verify-mirror` |
 | List sessions | `secure-agent sessions` |
 | Export one retained session | `secure-agent session <id-or-prefix>` |
 | Review decisions and actions to check | `secure-agent session <id-or-prefix> --follow-up [--json]` |
@@ -220,6 +221,7 @@ Install the CLI from Setup's Optional capabilities. A source build places it at 
 | Inspect worktrees or cleanup history | `secure-agent worktrees`, `secure-agent cleanup log` |
 | Inspect remembered guard decisions | `secure-agent guard list` |
 | Inspect fingerprint sources | `secure-agent firewall sources` |
+| Export team policy or preview a policy file | `secure-agent policy export --output <file>`, `secure-agent policy import --dry-run <file>` |
 | Plant decoy credentials | `secure-agent canary plant <file>` |
 | Show this node's fleet identity | `secure-agent fleet` |
 | Inspect the macOS headless service | `secure-agent service status` |
@@ -228,6 +230,35 @@ Install the CLI from Setup's Optional capabilities. A source build places it at 
 `secure-agent kill <PID>` terminates an agent process tree and can lose unsaved work. Inspect the family first. The [protection guide](PROTECTION.md) covers `fingerprint`, firewall modes and guard revocation; [Fleet](FLEET.md) covers enrollment; [Getting started](GETTING_STARTED.md) covers telemetry repair and service installation.
 
 For automation, see the [Unix socket API](API.md). Its peer roles and mutation restrictions also apply to CLI requests.
+
+### Check the findings log
+
+The daemon writes every finding to `~/.local/state/secure-agent/events.jsonl` as well as to its database. Each record holds the SHA-256 hash of the record before it, so `verify-mirror` can check that the file still matches what was written:
+
+```bash
+secure-agent verify-mirror
+secure-agent verify-mirror --path <copy-of-events.jsonl> --expected-head <sha256>
+```
+
+A passing check prints the number of entries and the head hash, and exits 0. An edited or reordered record, or a gap, prints `FAIL` with the line number and exits 1. Add `--json` for the same result as JSON.
+
+- If `jsonl_path` in your configuration points to another file, pass that file with `--path`.
+- A log that lost its newest records, or was rewritten from the start, still passes. To detect that, store the head hash somewhere else and compare it with `--expected-head`. Every new finding changes the head, so compare a copy or the rotated file.
+- The log rotates to `events.jsonl.1` at 8 MiB. Each file starts its own chain.
+- Logs from version 1.8.0 and earlier have no hashes. The daemon keeps such a log, or one that fails the check, as `events.jsonl.unverified-*` when it starts.
+
+### Share team policy
+
+`policy export` writes this machine's allowlist, expected connections, firewall modes and the `firewall.patterns` from `config.yaml` to one YAML file with a checksum:
+
+```bash
+secure-agent policy export --name platform-team --output policy.yaml
+secure-agent policy import --dry-run policy.yaml
+```
+
+`policy import` requires `--dry-run`. It checks the file and counts the rules it would add, change or leave as they are; it does not apply them. It refuses a file with a wrong checksum, an unknown field, an invalid pattern, or a host that is local, a wildcard or includes a port.
+
+Expected connections include the program and file path recorded on this machine. Read the exported file before you share it.
 
 ### Review local model servers
 
