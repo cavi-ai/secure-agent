@@ -277,7 +277,7 @@ func (a *Agent) agentReason(cfg config.SystemAgentConfig, info ollamaInfo) strin
 		return ErrDisabled.Error()
 	}
 	if !info.Reachable {
-		return fmt.Sprintf("Local model server is not answering at %s (%s): start Ollama, MLX, LM Studio, or llama.cpp", cfg.Endpoint, info.Err)
+		return fmt.Sprintf("Local model server is not answering at %s (%s): start mlx-agent, mlx-lm, Ollama, LM Studio, llama.cpp, or a custom OpenAI-compatible server", cfg.Endpoint, info.Err)
 	}
 	if _, err := chatModel(cfg, info); err != nil {
 		return err.Error()
@@ -294,7 +294,7 @@ func (a *Agent) harnessReason(cfg config.SystemAgentConfig, info ollamaInfo, h H
 	case a.look(h.Bin) == "":
 		return fmt.Sprintf("%s is not installed where the daemon can find it (%s)", h.Label, h.Bin)
 	case !info.Reachable:
-		return fmt.Sprintf("Ollama is not answering at %s", cfg.Endpoint)
+		return fmt.Sprintf("Local model server is not answering at %s", cfg.Endpoint)
 	case !versionAtLeast(info.Version, h.MinOllama):
 		return fmt.Sprintf("%s needs Ollama %s or newer; this one is %s", h.Label, h.MinOllama, info.Version)
 	case modelName == "":
@@ -338,6 +338,7 @@ func chatModel(cfg config.SystemAgentConfig, info ollamaInfo) (string, error) {
 	}
 	bestCompact := ""
 	var bestBytes int64
+	firstNonHeavy := ""
 	firstChat := ""
 	for _, model := range info.Models {
 		if !info.supportsChat(model) {
@@ -346,13 +347,25 @@ func chatModel(cfg config.SystemAgentConfig, info ollamaInfo) (string, error) {
 		if firstChat == "" {
 			firstChat = model
 		}
-		if sz := info.Sizes[model]; sz > 0 && sz <= maxAutoChatModelBytes && (bestCompact == "" || sz > bestBytes) {
+		sz := info.Sizes[model]
+		if sz == 0 {
+			sz = estimateModelBytes(model)
+		}
+		if sz == 0 || sz <= maxAutoChatModelBytes {
+			if firstNonHeavy == "" {
+				firstNonHeavy = model
+			}
+		}
+		if sz > 0 && sz <= maxAutoChatModelBytes && (bestCompact == "" || sz > bestBytes) {
 			bestCompact = model
 			bestBytes = sz
 		}
 	}
 	if bestCompact != "" {
 		return bestCompact, nil
+	}
+	if firstNonHeavy != "" {
+		return firstNonHeavy, nil
 	}
 	if firstChat != "" {
 		return firstChat, nil

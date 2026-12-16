@@ -137,7 +137,12 @@ extension SettingsView {
     }
 
     func serverChoiceCard(_ srv: DiscoveredServerModel, selected: Bool, idPrefix: String, onSelect: @escaping () -> Void) -> some View {
-        let name = srv.kind == "ollama" ? "Ollama" : "Local server"
+        let name = switch srv.kind {
+        case "ollama": "Ollama"
+        case "mlx-agent": "mlx-agent"
+        case "mlx-lm": "MLX-LM"
+        default: "Local server"
+        }
         let address = AdvisorPreferences.displayAddress(srv.endpoint)
         let count = srv.models.count
         return Button(action: onSelect) {
@@ -231,7 +236,7 @@ extension SettingsView {
             } else {
                 Section("Existing server") {
                     if discovery.servers.isEmpty {
-                        Text("No server answered on the usual Ollama, MLX, or LM Studio ports. Enter an address on this Mac, or start one and recheck.")
+                        Text("No server answered on the usual Ollama, mlx-agent, MLX-LM, LM Studio, or custom ports. Enter an address on this Mac, or start one and recheck.")
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {

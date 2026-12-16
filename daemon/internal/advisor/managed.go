@@ -13,9 +13,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/internal/localservice"
 	"github.com/cavi-ai/secure-agent/internal/modelruntime"
 )
 
@@ -150,7 +152,7 @@ func (p *managedProcess) waitReady(ctx context.Context, deadline time.Duration) 
 // link instead of running a managed one.
 type DiscoveredServer struct {
 	Endpoint string   `json:"endpoint"` // e.g. "http://127.0.0.1:11434"
-	Kind     string   `json:"kind"`     // "ollama" | "openai-compatible"
+	Kind     string   `json:"kind"`     // "ollama" | "mlx-agent" | "mlx-lm" | "openai-compatible"
 	Models   []string `json:"models"`
 	// Sizes: model name → bytes on disk, from Ollama's /api/tags (other
 	// servers do not report sizes).
@@ -158,41 +160,84 @@ type DiscoveredServer struct {
 }
 
 // discoverPorts are the loopback ports probed, most common first: Ollama,
-// mlx_lm default, the dogfood-adjacent alternates, LM Studio.
-var discoverPorts = []int{11434, 8080, 8799, 8081, 1234}
+// mlx_lm default, FastAPI/mlx-agent/vLLM default, dogfood alternates, LM Studio.
+var discoverPorts = []int{11434, 8080, 8000, 8799, 8081, 1234}
 
 // DiscoverServers probes the known loopback ports with a tight per-port
 // budget. It never blocks long (discovery renders a settings dropdown) and
-// never dials anything but 127.0.0.1.
+// never dials anything but loopback addresses.
 func DiscoverServers() []DiscoveredServer {
-	type result struct {
-		port int
-		srv  *DiscoveredServer
+	return DiscoverServersWith(nil)
+}
+
+// DiscoverServersWith probes valid loopback extraEndpoints (such as configured
+// custom mlx-agent, mlx-lm, or custom-build ports), standard local ports, and
+// active known loopback listeners on the machine.
+func DiscoverServersWith(extraEndpoints []string) []DiscoveredServer {
+	type candidate struct {
+		endpoint string
+		hint     string
 	}
-	ch := make(chan result, len(discoverPorts))
+	seen := map[string]int{}
+	var candidates []candidate
+	addCandidate := func(ep, hint string) {
+		normalized := strings.TrimSuffix(strings.TrimSpace(ep), "/")
+		if normalized == "" || !IsLoopbackEndpoint(normalized) {
+			return
+		}
+		if idx, ok := seen[normalized]; ok {
+			if candidates[idx].hint == "" && hint != "" {
+				candidates[idx].hint = hint
+			}
+			return
+		}
+		seen[normalized] = len(candidates)
+		candidates = append(candidates, candidate{endpoint: normalized, hint: hint})
+	}
+	for _, ep := range extraEndpoints {
+		addCandidate(ep, "")
+	}
 	for _, port := range discoverPorts {
-		go func(p int) {
-			ch <- result{p, probePort(p)}
-		}(port)
+		addCandidate(fmt.Sprintf("http://127.0.0.1:%d", port), "")
 	}
-	found := map[int]*DiscoveredServer{}
-	for range discoverPorts {
-		r := <-ch
-		if r.srv != nil {
-			found[r.port] = r.srv
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	listeners := localservice.DiscoverListeners(ctx)
+	cancel()
+	for _, l := range listeners.Listeners {
+		if l.Endpoint != "" && l.Runtime != "unknown" {
+			addCandidate(l.Endpoint, strings.ToLower(l.Command))
 		}
 	}
-	out := make([]DiscoveredServer, 0, len(found))
-	for _, p := range discoverPorts { // stable order: probe priority
-		if s := found[p]; s != nil {
-			out = append(out, *s)
+
+	results := make([]*DiscoveredServer, len(candidates))
+	var wg sync.WaitGroup
+	for i, c := range candidates {
+		wg.Add(1)
+		go func(idx int, cand candidate) {
+			defer wg.Done()
+			results[idx] = probeEndpoint(cand.endpoint, cand.hint)
+		}(i, c)
+	}
+	wg.Wait()
+
+	out := make([]DiscoveredServer, 0, len(candidates))
+	for _, srv := range results {
+		if srv != nil {
+			out = append(out, *srv)
 		}
 	}
 	return out
 }
 
 func probePort(port int) *DiscoveredServer {
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
+	return probeEndpoint(fmt.Sprintf("http://127.0.0.1:%d", port), "")
+}
+
+func probeEndpoint(endpoint, hint string) *DiscoveredServer {
+	endpoint = strings.TrimSuffix(strings.TrimSpace(endpoint), "/")
+	if !IsLoopbackEndpoint(endpoint) {
+		return nil
+	}
 	client := &http.Client{Timeout: 400 * time.Millisecond}
 	resp, err := client.Get(endpoint + "/v1/models")
 	if err != nil {
@@ -204,24 +249,40 @@ func probePort(port int) *DiscoveredServer {
 	}
 	var body struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID      string `json:"id"`
+			OwnedBy string `json:"owned_by"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || len(body.Data) == 0 {
 		return nil
 	}
 	models := make([]string, 0, len(body.Data))
+	hasMLXAgentOwner := false
+	hasMLXOwner := false
 	for _, m := range body.Data {
 		if m.ID != "" {
 			models = append(models, m.ID)
 		}
+		owner := strings.ToLower(m.OwnedBy)
+		if strings.Contains(owner, "mlx-agent") {
+			hasMLXAgentOwner = true
+		} else if strings.Contains(owner, "mlx") {
+			hasMLXOwner = true
+		}
 	}
 	sort.Strings(models)
 	kind := "openai-compatible"
-	var sizes map[string]int64
-	if port == 11434 {
-		kind = "ollama" // Ollama's well-known port; /v1/models is its compat surface
-		sizes = ollamaSizes(client, endpoint)
+	sizes := ollamaSizes(client, endpoint)
+	lowerHint := strings.ToLower(hint)
+	serverHeader := strings.ToLower(resp.Header.Get("Server"))
+	switch {
+	case sizes != nil:
+		kind = "ollama"
+	case resp.Header.Get("X-MLX-Agent-Transport") != "" || resp.Header.Get("X-MLX-Agent-Version") != "" ||
+		strings.Contains(serverHeader, "mlx-agent") || lowerHint == "mlx-agent" || hasMLXAgentOwner:
+		kind = "mlx-agent"
+	case lowerHint == "mlx_lm.server" || lowerHint == "mlx-lm" || lowerHint == "mlx_lm" || hasMLXOwner:
+		kind = "mlx-lm"
 	}
 	return &DiscoveredServer{Endpoint: endpoint, Kind: kind, Models: models, Sizes: sizes}
 }

@@ -158,6 +158,32 @@ python3 packaging/test/setup_session_live.py --with-claude
 
 The runner uses the existing `CLAUDE_CONFIG_DIR` or `~/.claude` for authentication; `--claude-config-dir` can select another existing profile. It checks authentication before launching a model. Personal user settings are excluded from the test session, which explicitly loads production hooks installed in a disposable HOME. Only the current session's transcript is exposed to the collector. The extended check requires real allowed and denied Read results, distinct concurrent session identities, rendered console evidence, and CLI exports in JSON and Markdown. The runner does not rewrite authentication, user settings or installed hooks. Claude can retain its normal authentication metadata and the synthetic session record. Native permissions remain in effect, and Codex remains observation-only.
 
+### Local model backend testing (`mlx-agent`, `mlx-lm`, and custom builds)
+
+`mlx-agent` supports multiple underlying local backends such as `mlx-lm`, alongside standalone `mlx_lm.server`, Ollama, LM Studio, llama.cpp, and custom local OpenAI-compatible builds. Auto-discovery probes loopback addresses on standard ports (`11434`, `8080`, `8000`, `8799`, `8081`, `1234`), active known loopback listeners, and configured `advisor.endpoint`, `system_agent.endpoint`, and `local_inference.endpoints` values, preferring compact (`<= 8 GB`) chat models over heavy `27B+` checkpoints by default.
+
+To test against a live `mlx-agent` (including `mlx-lm` or custom local builds):
+
+```sh
+# 1. Existing OpenAI-compatible loopback endpoint (mlx-agent, mlx_lm.server, or custom build)
+SECURE_AGENT_TEST_ADVISOR_ENDPOINT=http://127.0.0.1:8000 \
+SECURE_AGENT_TEST_ADVISOR_MODEL=mlx-community/Qwen3.5-4B-MLX-4bit \
+SECURE_AGENT_TEST_CLASSIFIER_ENDPOINT=http://127.0.0.1:8000 \
+go test ./daemon/internal/advisor -run '^TestLocalAdvisorToolIntegration$' -count=1 -v
+
+# 2. Managed private worker (inherited Unix socket) with mlx-agent / custom binary
+SECURE_AGENT_TEST_MANAGED_MODEL=/absolute/path/to/local/model \
+SECURE_AGENT_TEST_MLX_AGENT_BIN=/absolute/path/to/bin/mlx-agent \
+go test ./daemon/internal/advisor -run '^TestManagedPrivateLocalModel$' -count=1 -v
+
+# 3. Protected service remediation on launchd (mlx-lm + custom mlx-agent build)
+SECURE_AGENT_TEST_MODEL_REMEDIATION=1 \
+SECURE_AGENT_TEST_MANAGED_MODEL=/absolute/path/to/local/model \
+SECURE_AGENT_TEST_MLX_SERVER=/absolute/path/to/bin/mlx_lm.server \
+SECURE_AGENT_TEST_MLX_AGENT_BIN=/absolute/path/to/bin/mlx-agent \
+go test ./daemon/internal/modelservice -run '^TestNativeMLXRemediation$' -count=1 -v -timeout 4m
+```
+
 ### Native local-model browser acceptance
 
 On Apple Silicon macOS, the opt-in test below uses cached MLX weights, an

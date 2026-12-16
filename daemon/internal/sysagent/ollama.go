@@ -34,11 +34,32 @@ const probeTimeout = 1500 * time.Millisecond
 var (
 	sysNotChatTokens = []string{"embed", "ocr", "rerank", "whisper", "tts", "music", "tokenizer", "encoder", "decoder", "aligner", "spkr"}
 	sysHexIDRE       = regexp.MustCompile(`^[0-9a-f]{10,}$`)
+	sysParamSizeRE   = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])(\d+(?:\.\d+)?)b(?:[^0-9a-z]|$)`)
 )
 
 func isChatModelName(name string) bool {
 	lower := strings.ToLower(name)
 	return !sysHexIDRE.MatchString(lower) && !slices.ContainsFunc(sysNotChatTokens, func(tok string) bool { return strings.Contains(lower, tok) })
+}
+
+func estimateModelBytes(name string) int64 {
+	m := sysParamSizeRE.FindStringSubmatch(name)
+	if len(m) < 2 {
+		return 0
+	}
+	var billions float64
+	if _, err := fmt.Sscanf(m[1], "%f", &billions); err != nil || billions <= 0 {
+		return 0
+	}
+	lower := strings.ToLower(name)
+	bytesPerBillion := 650_000_000.0
+	switch {
+	case strings.Contains(lower, "fp16") || strings.Contains(lower, "bf16") || strings.Contains(lower, "f16"):
+		bytesPerBillion = 2_100_000_000.0
+	case strings.Contains(lower, "8bit") || strings.Contains(lower, "q8") || strings.Contains(lower, "fp8"):
+		bytesPerBillion = 1_150_000_000.0
+	}
+	return int64(billions * bytesPerBillion)
 }
 
 // probe asks Ollama (/api/tags) for its version and pulled models, falling back
@@ -267,8 +288,10 @@ func decodeChatResponse(reader io.Reader, modelName string, started time.Time) (
 	var out struct {
 		Choices []struct {
 			Message struct {
-				Content   string         `json:"content"`
-				ToolCalls []chatToolCall `json:"tool_calls"`
+				Content          string         `json:"content"`
+				Reasoning        string         `json:"reasoning"`
+				ReasoningContent string         `json:"reasoning_content"`
+				ToolCalls        []chatToolCall `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
@@ -291,6 +314,14 @@ func decodeChatResponse(reader io.Reader, modelName string, started time.Time) (
 		return "", nil, nil, fmt.Errorf("the model returned no answer")
 	}
 	text := strings.TrimSpace(thinkRE.ReplaceAllString(out.Choices[0].Message.Content, ""))
+	if text == "" && len(out.Choices[0].Message.ToolCalls) == 0 {
+		for _, fallback := range []string{out.Choices[0].Message.ReasoningContent, out.Choices[0].Message.Reasoning} {
+			if candidate := strings.TrimSpace(thinkRE.ReplaceAllString(fallback, "")); candidate != "" {
+				text = candidate
+				break
+			}
+		}
+	}
 	if text == "" && len(out.Choices[0].Message.ToolCalls) == 0 {
 		return "", nil, nil, fmt.Errorf("the model returned an empty answer")
 	}

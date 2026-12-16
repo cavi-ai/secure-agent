@@ -51,6 +51,44 @@ func backgroundFriendly(bytes int64, ram uint64) bool {
 	return uint64(bytes)*6/5 <= ram/4
 }
 
+var paramSizeRE = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])(\d+(?:\.\d+)?)b(?:[^0-9a-z]|$)`)
+
+// estimatedModelBytes estimates disk size from known catalog entries or a
+// parameter-count token (e.g. "4b", "1.5b", "27b") when an OpenAI-compatible
+// server such as mlx-agent or mlx-lm omits byte sizes. Returns 0 if unknown.
+func estimatedModelBytes(name string) int64 {
+	for _, c := range Catalog {
+		if strings.EqualFold(c.ID, name) {
+			return c.Bytes
+		}
+	}
+	m := paramSizeRE.FindStringSubmatch(name)
+	if len(m) < 2 {
+		return 0
+	}
+	var billions float64
+	if _, err := fmt.Sscanf(m[1], "%f", &billions); err != nil || billions <= 0 {
+		return 0
+	}
+	lower := strings.ToLower(name)
+	bytesPerBillion := 650_000_000.0
+	switch {
+	case strings.Contains(lower, "fp16") || strings.Contains(lower, "bf16") || strings.Contains(lower, "f16"):
+		bytesPerBillion = 2_100_000_000.0
+	case strings.Contains(lower, "8bit") || strings.Contains(lower, "q8") || strings.Contains(lower, "fp8"):
+		bytesPerBillion = 1_150_000_000.0
+	}
+	return int64(billions * bytesPerBillion)
+}
+
+func compactForRecommendation(r Recommendation, ram uint64) (bool, int64) {
+	if r.Bytes > 0 {
+		return backgroundFriendly(r.Bytes, ram), r.Bytes
+	}
+	est := estimatedModelBytes(r.ID)
+	return backgroundFriendly(est, ram), est
+}
+
 // notChat marks entries that cannot triage: embeddings, OCR, rerankers,
 // speech and music models, and the component checkpoints some servers list
 // (encoders, decoders, tokenizers, aligners, speaker verification).
@@ -137,7 +175,7 @@ func Recommend(m Machine, servers []DiscoveredServer) []Recommendation {
 	}
 	for _, c := range Catalog {
 		f := fit(c.Bytes, m.RAMBytes)
-		note := gbString(c.Bytes) + " download, run by mlx_lm · " + fitNote(f)
+		note := gbString(c.Bytes) + " download, run by mlx-agent (mlx-lm) · " + fitNote(f)
 		if c.Bytes > maxBackgroundModelBytes && f == "fits" {
 			note += " · heavy for background use"
 		}
@@ -146,18 +184,30 @@ func Recommend(m Machine, servers []DiscoveredServer) []Recommendation {
 	}
 
 	pick := -1
-	betterCompact := func(i int) bool {
+	pickBytes := int64(0)
+	betterCompact := func(i int, b int64) bool {
 		if pick < 0 {
 			return true
 		}
 		if recs[i].rank != recs[pick].rank {
 			return recs[i].rank > recs[pick].rank
 		}
-		return recs[i].Bytes > recs[pick].Bytes
+		return b > pickBytes
 	}
 	for i, r := range recs {
-		if r.Source == "installed" && backgroundFriendly(r.Bytes, m.RAMBytes) && !isModifiedVariant(r.ID) && betterCompact(i) {
+		if r.Source == "installed" && backgroundFriendly(r.Bytes, m.RAMBytes) && !isModifiedVariant(r.ID) && betterCompact(i, r.Bytes) {
 			pick = i
+			pickBytes = r.Bytes
+		}
+	}
+	if pick < 0 {
+		for i, r := range recs {
+			if r.Source == "installed" && r.Bytes == 0 && !isModifiedVariant(r.ID) {
+				if ok, est := compactForRecommendation(r, m.RAMBytes); ok && betterCompact(i, est) {
+					pick = i
+					pickBytes = est
+				}
+			}
 		}
 	}
 	if pick < 0 {
@@ -187,7 +237,8 @@ func Recommend(m Machine, servers []DiscoveredServer) []Recommendation {
 			return 1
 		}
 		if m.RAMBytes > 0 {
-			aCompact, bCompact := backgroundFriendly(a.Bytes, m.RAMBytes), backgroundFriendly(b.Bytes, m.RAMBytes)
+			aCompact, _ := compactForRecommendation(a, m.RAMBytes)
+			bCompact, _ := compactForRecommendation(b, m.RAMBytes)
 			if aCompact != bCompact {
 				if aCompact {
 					return -1

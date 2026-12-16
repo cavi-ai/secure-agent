@@ -157,3 +157,20 @@ func TestRecommendFiltersComponentsAndModifiedVariants(t *testing.T) {
 		t.Fatal("modified variant must not take the catalog family's rank")
 	}
 }
+
+// A running mlx-agent / mlx-lm server without Ollama /api/tags sizes auto-recommends
+// its compact (4B) installed model over a heavy 27B model or a fresh managed download.
+func TestRecommendPrefersCompactMLXAgentAndCustomServer(t *testing.T) {
+	servers := []DiscoveredServer{{
+		Endpoint: "http://127.0.0.1:8000",
+		Kind:     "mlx-agent",
+		Models:   []string{"mlx-community/Qwen3.5-27B-MLX-4bit", "mlx-community/Qwen3.5-4B-MLX-4bit"},
+	}}
+	recs := Recommend(Machine{RAMBytes: 32 << 30}, servers)
+	if got := recommended(recs); len(got) != 1 || got[0] != "mlx-community/Qwen3.5-4B-MLX-4bit" {
+		t.Fatalf("recommended = %v, want [mlx-community/Qwen3.5-4B-MLX-4bit]", got)
+	}
+	if recs[0].Source != "installed" || recs[0].Endpoint != "http://127.0.0.1:8000" {
+		t.Fatalf("top recommendation = %+v, want installed on mlx-agent", recs[0])
+	}
+}
