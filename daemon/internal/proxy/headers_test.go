@@ -191,3 +191,31 @@ func TestConnectRequestForUpstreamFiltersTrailers(t *testing.T) {
 		t.Fatal("outbound trailers should keep only the completed checksum")
 	}
 }
+
+func TestSplitHostOnlyAndDetectInjection(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{in: "api.example.com:443", want: "api.example.com"},
+		{in: "api.example.com", want: "api.example.com"},
+		{in: "[::1]:8443", want: "::1"},
+		{in: "", want: ""},
+	} {
+		if got := splitHostOnly(tc.in); got != tc.want {
+			t.Errorf("splitHostOnly(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	if _, _, found := detectInjection([]byte("")); found {
+		t.Fatal("empty input must not trigger injection detection")
+	}
+	if _, _, found := detectInjection([]byte("harmless text")); found {
+		t.Fatal("harmless input must not trigger injection detection")
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(headerInjection))
+	rule, snippet, found := detectInjection([]byte(encoded))
+	if !found || rule == "" || snippet == "" {
+		t.Fatalf("expected encoded injection hit with non-empty rule and snippet, got found=%v rule=%q snippet=%q", found, rule, snippet)
+	}
+}
