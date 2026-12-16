@@ -52,7 +52,7 @@ Quit Claude Desktop and exit Claude Code before turning routing on or off, then 
 source ~/.config/secure-agent/agent-env.sh
 ```
 
-The snippet carries a per-install proxy token. Proxy requests require that credential; loopback access alone does not grant routing access. Keep the snippet private.
+The snippet carries a per-install proxy token. Proxy requests require that credential; loopback access alone does not grant routing access. Keep the snippet private. The proxy refuses `localhost`, loopback and unspecified addresses with `403`, including host names that resolve to them; the snippet sets `NO_PROXY` so local services are reached directly.
 
 Traffic that bypasses the proxy (pinned or unrouted) is counted as `uninspected_egress` in the status — a **rolling 24h** distinct-endpoint count, so the number reflects the current blind spot instead of growing forever. Clicking the warning (console or posture banner) opens the drill-down: every endpoint with per-agent counts, last-seen, the advisor's verdict, and a one-click **Allow** that records an expected endpoint; it does not decrypt or inspect that traffic (`GET /egress/uninspected` for the raw list).
 
@@ -129,7 +129,7 @@ Headless installations without a desktop lock file activate hooks only while the
 
 In Claude Auto mode, prompt-only checks leave the decision to Claude's normal automatic permission review. Secure Agent does not open another approval prompt or force an allow decision. Explicit deny rules still block while the app is running.
 
-Instructions hidden in content an agent reads (a web page, an image, a response header, an MCP result) can steer it to send data out. The `untrusted-egress` rule does not try to recognize those instructions. It records each session's untrusted inputs (up to 8) and then applies its mode to every later call in that session that can send data out.
+Instructions hidden in content an agent reads (a web page, an image, a response header, an MCP result) can steer it to send data out. The `untrusted-egress` rule does not try to recognize those instructions. It records each session's untrusted inputs (up to 8) and then applies its mode to every later call in that session that can send data out. A session's record expires 7 days after its last update.
 
 Ordinary Git pushes to configured destinations that have stayed unchanged since the session's first external input proceed without another prompt or an untrusted-send finding. Changed destinations, Git configuration overrides, additional sends in the command, matched injection, explicit blocking modes and explicit `git-push` policies retain their configured policy. Existing session records without a destination snapshot also retain their configured policy. Snapshot records contain a configuration digest rather than remote URLs.
 

@@ -6,6 +6,22 @@ All notable changes to `secure-agent` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- CLI: `secure-agent verify-mirror` checks the findings log `events.jsonl`. Each record stores the hash of the record before it, so an edited or reordered record, or a gap, is reported with its line number; `--expected-head` compares the log with a hash recorded earlier.
+- CLI: `secure-agent policy export` writes the allowlist, expected connections, firewall modes and configured firewall patterns to one YAML file with a checksum. `secure-agent policy import --dry-run` checks such a file and counts what it would change; it does not apply it.
+- Fleet collector: `-storage sqlite` keeps envelopes in one database, `collector.db`, and the newest 50,000 per node; JSONL files stay the default.
+
+### Changed
+- Updates: the stable channel, download links and release documentation use `git.cavi-ai.xyz`. Version 1.8.0 and earlier check GitHub and need one manual install.
+- Findings log: at start, an `events.jsonl` that has no hash chain or fails its check is kept as `events.jsonl.unverified-*` and a new log begins.
+- Fleet collector: startup fails on a malformed secrets file, an empty node id or an empty secret, and the error names the line instead of printing it.
+
+### Fixed
+- Proxy: requests to loopback and unspecified addresses are refused with 403, including host names that resolve to them.
+- Egress firewall: typed patterns are matched in request headers and query strings after decoding, as they are in bodies, and JSON escapes are decoded in text that contains line breaks.
+- Egress after untrusted input: a session's record stops applying 7 days after its last update, in the hooks and in the proxy.
+- Local advisor: `<` in recorded paths, hosts, labels and summaries is replaced before they enter a model prompt, so they cannot close the block that marks them as evidence.
+
 ## [1.8.0] - 2026-12-01
 
 ### Added
