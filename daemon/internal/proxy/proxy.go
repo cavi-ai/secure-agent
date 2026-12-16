@@ -22,7 +22,6 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/bus"
 	"github.com/cavi-ai/secure-agent/daemon/internal/connpeer"
 	"github.com/cavi-ai/secure-agent/daemon/internal/firewall"
-	"github.com/cavi-ai/secure-agent/daemon/internal/injection"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/taint"
 )
@@ -58,10 +57,7 @@ func isForbiddenUpstreamIP(ip netip.Addr) bool {
 }
 
 func isForbiddenUpstreamHost(hostPort string) bool {
-	host := hostPort
-	if h, _, err := net.SplitHostPort(hostPort); err == nil {
-		host = h
-	}
+	host := splitHostOnly(hostPort)
 	host = strings.TrimPrefix(host, "[")
 	host = strings.TrimSuffix(host, "]")
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
@@ -182,11 +178,7 @@ func (ps *ProxyServer) SetInspectHosts(hosts []string) {
 // inspects reports whether a CONNECT target (host:port) is decrypted for an
 // inspect-mode client.
 func (ps *ProxyServer) inspects(hostPort string) bool {
-	host, _, err := net.SplitHostPort(hostPort)
-	if err != nil {
-		host = hostPort
-	}
-	return ps.inspectHosts[strings.ToLower(host)]
+	return ps.inspectHosts[strings.ToLower(splitHostOnly(hostPort))]
 }
 
 // RouteStats counts the CONNECTs the proxy served since start: tunneled
@@ -429,10 +421,7 @@ func dashboardHeaders(w http.ResponseWriter) {
 }
 
 func (ps *ProxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = r.Host
-	}
+	host := splitHostOnly(r.Host)
 
 	hj, ok := w.(http.Hijacker)
 	if !ok {
@@ -778,17 +767,11 @@ func (r *readError) Read([]byte) (int, error) { return 0, r.err }
 // captured prefix (raw, url-decoded, json-unescaped, base64, gzip), matching the
 // secret layer so base64/url/gzip-encoded payloads are not a uniform bypass.
 func (ps *ProxyServer) scanForInjection(prefix []byte, host string) {
-	if len(prefix) == 0 {
-		return
-	}
-	for _, view := range firewall.Normalize(prefix) {
-		if rule, snippet, found := injection.DetectWithSnippet(view); found {
-			// The snippet rides in the detail so the flag's evidence (and the
-			// advisor's second opinion) shows WHAT matched — bounded and
-			// secret-scrubbed by DetectWithSnippet.
-			ps.publishHit(host, fmt.Sprintf("proxy-prompt-injection:%s — %q", rule, snippet))
-			return
-		}
+	if rule, snippet, found := detectInjection(prefix); found {
+		// The snippet rides in the detail so the flag's evidence (and the
+		// advisor's second opinion) shows WHAT matched — bounded and
+		// secret-scrubbed by DetectWithSnippet.
+		ps.publishHit(host, fmt.Sprintf("proxy-prompt-injection:%s — %q", rule, snippet))
 	}
 }
 
@@ -827,6 +810,15 @@ func (ps *ProxyServer) publishHit(host, detail string) {
 
 func (ps *ProxyServer) publishProxyHit(host, detail string, payload *model.PayloadEvidence) {
 	publishInspectionHit(ps.bus.Publish, host, detail, payload)
+}
+
+// splitHostOnly returns the host component of host[:port], falling back to
+// hostPort unchanged when no port is present.
+func splitHostOnly(hostPort string) string {
+	if h, _, err := net.SplitHostPort(hostPort); err == nil {
+		return h
+	}
+	return hostPort
 }
 
 // splitTarget splits host[:port], defaulting the port to 443.
