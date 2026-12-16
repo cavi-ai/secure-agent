@@ -301,12 +301,12 @@ async function drawerOpenIncidentReport(s, id, { back } = {}) {
       const message = missing
         ? 'This incident report is no longer available. Its source may have expired; the retained session summary does not replace the report.'
         : 'Failed to load the incident report.';
-      const retry = missing ? '' : html`<button type="button" class="btn btn-ghost btn-sm" data-action="open-incident" data-id="${id}">Retry</button>`;
+      const retry = missing ? '' : html`<button type="button" class="btn btn-ghost btn-sm" data-action="retry-incident" data-id="${id}">Retry</button>`;
       body.innerHTML = html`<div class="empty" role="status"><svg class="icon"><use href="#i-doc"/></svg><span>${message}</span>${raw(retry)}</div>`;
     }
   } catch (err) {
     if (mine !== s.seq) return;
-    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Error: ${err.message || err}</span><button type="button" class="btn btn-ghost btn-sm" data-action="open-incident" data-id="${id}">Retry</button></div>`;
+    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Error: ${err.message || err}</span><button type="button" class="btn btn-ghost btn-sm" data-action="retry-incident" data-id="${id}">Retry</button></div>`;
   }
 }
 
@@ -366,7 +366,7 @@ async function drawerOpenFileDetail(s, path, { back } = {}) {
     plan.load('file:' + path);
   } catch (err) {
     if (mine !== s.seq) return;
-    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Could not read this file: ${err.message || err}</span><button type="button" class="btn btn-ghost btn-sm" data-action="open-file" data-path="${path}">Retry</button></div>`;
+    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Could not read this file: ${err.message || err}</span><button type="button" class="btn btn-ghost btn-sm" data-action="retry-file" data-path="${path}">Retry</button></div>`;
   }
 }
 

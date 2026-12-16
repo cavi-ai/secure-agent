@@ -231,11 +231,11 @@ test('saDialog defaults focus to Cancel on destructive confirmations and OK on n
   assert.equal(await p4, null);
 });
 
-test('Saved views popover updates aria-expanded and restores focus on Escape; global search handles / / Cmd+K / Escape', () => {
+test('Saved views and the search shortcut restore keyboard focus', () => {
   const app = readWeb('app.js');
-  const slice = sliceApp(app, '  {\n    const btnViews = document.getElementById', '  // ---------- export ----------');
+  const slice = sliceApp(app, '  function setViewsOpen(', '  // ---------- export ----------');
 
-  const btnViews = makeFakeElement('btn-views');
+  const btnViews = makeFakeElement('btn-views', { isConnected: true });
   const viewInput = makeFakeElement('view-name', { tagName: 'INPUT' });
   const viewsPop = makeFakeElement('views-pop', {
     hidden: true,
@@ -280,14 +280,18 @@ test('Saved views popover updates aria-expanded and restores focus on Escape; gl
   assert.equal(slashInInput.defaultPrevented, false);
   assert.equal(doc.activeElement, otherInput);
 
-  // Pressing '/' outside inputs focuses & selects global search
+  // A single character does not move focus anywhere in the console.
   doc.activeElement = btnViews;
   const slashGlobal = doc.dispatch('keydown', { key: '/' });
-  assert.equal(slashGlobal.defaultPrevented, true);
+  assert.equal(slashGlobal.defaultPrevented, false);
+  assert.equal(doc.activeElement, btnViews);
+
+  const ctrlK = doc.dispatch('keydown', { key: 'k', ctrlKey: true });
+  assert.equal(ctrlK.defaultPrevented, true);
   assert.equal(doc.activeElement, globalSearchEl);
   assert.equal(globalSearchEl._selected, true);
 
-  // Escape in non-empty search clears and re-renders; second Escape blurs
+  // Escape in non-empty search clears and re-renders; second Escape restores focus.
   globalSearchEl.value = 'claude';
   globalSearchEl.dispatch('input');
   assert.equal(ctx.window.globalSearchTerm(), 'claude');
@@ -301,7 +305,7 @@ test('Saved views popover updates aria-expanded and restores focus on Escape; gl
   assert.equal(doc.activeElement, globalSearchEl);
 
   globalSearchEl.dispatch('keydown', { key: 'Escape' });
-  assert.equal(doc.activeElement, null);
+  assert.equal(doc.activeElement, btnViews);
 
   // Cmd+K focuses global search
   doc.activeElement = btnViews;

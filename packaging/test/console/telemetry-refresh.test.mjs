@@ -802,9 +802,11 @@ test('changing a filter after applying a saved view updates the active query and
   const queries = [];
   const fetchOpts = [];
   let appliedSearch = '';
+  let viewsClosed = 0;
   Object.assign(f.ctx, { window: {}, URLSearchParams, sinceParam: () => '',
     document: { getElementById: id => id === 'flags-agent' ? select : id === 'global-search' ? searchBox : null },
     loadViews: () => [{ name: 'saved', flags: { agent: 'claude' }, search: 'AWS-Key' }],
+    closeViews() { viewsClosed++; },
     setGlobalSearch(v) { appliedSearch = String(v || '').trim().toLowerCase(); searchBox.value = v || ''; },
     syncFilterControls() { select.value = f.ctx.filters.flags.agent; }, suppressFresh() {},
     fetchTelemetry: opts => { fetchOpts.push(opts); queries.push(f.ctx.flagsQuery()); } });
@@ -812,6 +814,7 @@ test('changing a filter after applying a saved view updates the active query and
   f.ctx.window.applyView = history.applyView;
   history.bindFilters();
   f.ctx.window.applyView('saved');
+  assert.equal(viewsClosed, 1);
   assert.equal(searchBox.value, 'AWS-Key');
   assert.equal(appliedSearch, 'aws-key');
   assert.equal(fetchOpts.at(-1)?.slow, false);

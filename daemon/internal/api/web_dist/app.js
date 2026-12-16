@@ -854,6 +854,7 @@ document.addEventListener('DOMContentLoaded', () => {
       },
       actions: {
         get suppressFresh() { return eventFreshness.suppressNext; },
+        closeViews() { setViewsOpen(false, { restoreFocus: true }); },
         get createEventHistoryPage() { return createEventHistoryPage; },
         get document() { return document; },
         get fetchTelemetry() { return fetchTelemetry; },
@@ -950,16 +951,19 @@ document.addEventListener('DOMContentLoaded', () => {
     set('event-filter', filters.events.kind);
     set('event-window', filters.events.since);
   }
+  function setViewsOpen(open, { restoreFocus = false } = {}) {
+    const btnViews = document.getElementById('btn-views');
+    const viewsPop = document.getElementById('views-pop');
+    if (!btnViews || !viewsPop) return;
+    if (open) renderViews();
+    viewsPop.hidden = !open;
+    btnViews.setAttribute('aria-expanded', String(open));
+    if (!open && restoreFocus) btnViews.focus({ preventScroll: true });
+  }
   {
     const btnViews = document.getElementById('btn-views');
     const viewsPop = document.getElementById('views-pop');
     if (btnViews && viewsPop) {
-      const setViewsOpen = (open, { restoreFocus = false } = {}) => {
-        if (open) renderViews();
-        viewsPop.hidden = !open;
-        btnViews.setAttribute('aria-expanded', String(open));
-        if (!open && restoreFocus) btnViews.focus({ preventScroll: true });
-      };
       btnViews.addEventListener('click', (e) => {
         e.stopPropagation();
         setViewsOpen(viewsPop.hidden);
@@ -970,10 +974,11 @@ document.addEventListener('DOMContentLoaded', () => {
       document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape' || viewsPop.hidden) return;
         const active = document.activeElement;
-        const inside = viewsPop.contains(active) || active === btnViews;
+        if (!viewsPop.contains(active) && active !== btnViews) return;
         e.preventDefault();
-        setViewsOpen(false, { restoreFocus: inside });
-      });
+        e.stopPropagation();
+        setViewsOpen(false, { restoreFocus: true });
+      }, true);
     }
   }
 
@@ -985,6 +990,7 @@ document.addEventListener('DOMContentLoaded', () => {
   {
     const el = document.getElementById('global-search');
     if (el) {
+      let searchOpener = null;
       el.addEventListener('input', () => {
         globalSearch = el.value.trim().toLowerCase();
         eventFreshness.suppressNext();
@@ -993,27 +999,28 @@ document.addEventListener('DOMContentLoaded', () => {
       el.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
         e.preventDefault();
+        e.stopPropagation();
         if (el.value) {
           el.value = '';
           globalSearch = '';
           eventFreshness.suppressNext();
           renderAll();
         } else {
-          el.blur();
+          if (searchOpener?.isConnected) searchOpener.focus({ preventScroll: true });
+          if (document.activeElement === el) el.blur();
+          searchOpener = null;
         }
       });
       document.addEventListener('keydown', (e) => {
         if (sessionEnded) return;
         const confirmLayer = document.getElementById('confirm-layer');
         if (confirmLayer && !confirmLayer.hidden) return;
-        const isCmdK = (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k';
+        if (e.defaultPrevented || e.isComposing || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
         const active = document.activeElement;
-        const tag = active?.tagName;
-        const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable;
-        const isSlash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !inField;
-        if (!isCmdK && !isSlash) return;
-        e.preventDefault();
         el.focus({ preventScroll: true });
+        if (document.activeElement !== el) return;
+        if (active !== el) searchOpener = active;
+        e.preventDefault();
         el.select?.();
       });
     }
@@ -3505,9 +3512,11 @@ document.addEventListener('DOMContentLoaded', () => {
     'allowlist-remove': ({ d }) => { window.removeAllowlistEntry(d.agent, d.host); },
     'promote-vendor-keys': () => { window.promoteVendorKeys(); },
     'open-incident': ({ e, d, back }) => { e.preventDefault(); window.openIncidentReport(d.id, { back: back() }); },
+    'retry-incident': ({ d }) => { window.openIncidentReport(d.id, { back: detailDrawer.returnTarget() }); },
     'incident-status': ({ d }) => { window.setIncidentStatus(d.id, d.status); },
     'incident-remediation': ({ d }) => { window.reportIncidentStep(d.id, d.stepId, Number(d.revision), d.evidence, d.status); },
     'open-file': ({ e, d, back }) => { e.preventDefault(); window.openFileDetail(d.path, { back: back() }); },
+    'retry-file': ({ d }) => { window.openFileDetail(d.path, { back: detailDrawer.returnTarget() }); },
     'open-plan': ({ e, d, back }) => { e.preventDefault(); window.openPlanDrawer(d.subject, { back: back() }); },
     'ask-plan': ({ e, d }) => { e.preventDefault(); window.askAdvisorPlan(d.subject); },
     'apply-agent-instruction': ({ e, d }) => { e.preventDefault(); window.applyAgentInstruction(d.subject, d.revision); },
