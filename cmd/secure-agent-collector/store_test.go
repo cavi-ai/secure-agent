@@ -229,11 +229,13 @@ func TestSQLiteEnvelopeLogParityWithJSONL(t *testing.T) {
 	}
 	compareQueries("all", nil, 0)
 	compareQueries("flags limit 2", map[string]bool{"flag": true}, 2)
+	compareQueries("excluded kinds", map[string]bool{"flag": true, "status": false}, 0)
+	compareQueries("all kinds excluded", map[string]bool{"flag": false}, 0)
 }
 
 func TestSQLiteEnvelopeLogRetentionAndRestartContinuity(t *testing.T) {
 	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "collector.db")
+	dbPath := filepath.Join(t.TempDir(), "audit ?#%", "collector.db")
 
 	st, err := newStoreWithSQLiteLog(dbPath, 5)
 	if err != nil {
@@ -268,6 +270,14 @@ func TestSQLiteEnvelopeLogRetentionAndRestartContinuity(t *testing.T) {
 			t.Fatalf("Query[%d].Seq = %d, want %d", i, got[i].Envelope.Seq, wantSeq)
 		}
 	}
+	var throughID int64
+	log := st.log.(*sqliteLog)
+	if err := log.db.QueryRow("SELECT through_id FROM rollup_checkpoints WHERE node_id = ?", "n1").Scan(&throughID); err != nil {
+		t.Fatal(err)
+	}
+	if throughID != 10 {
+		t.Fatalf("checkpoint through %d, want 10", throughID)
+	}
 
 	info, err := os.Stat(dbPath)
 	if err != nil {
@@ -280,6 +290,12 @@ func TestSQLiteEnvelopeLogRetentionAndRestartContinuity(t *testing.T) {
 	beforeRollup := st.Rollup()
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if err := st.Append(Envelope{NodeID: "n1", Kind: "status", Payload: json.RawMessage("{}")}); err == nil {
+		t.Fatal("append after closing the store succeeded")
+	}
+	if rows := st.Query("n1", nil, 0); len(rows) != 0 {
+		t.Fatal("query returned results after closing the store")
 	}
 
 	st2, err := newStoreWithSQLiteLog(dbPath, 5)

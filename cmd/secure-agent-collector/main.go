@@ -1,5 +1,5 @@
 // Package collector receives secure-agent fleet webhooks, verifies their HMAC
-// signatures, stores envelopes as JSONL, and serves a merged multi-node
+// signatures, stores envelopes, and serves a merged multi-node
 // rollup. It is a reference implementation of the fleet contract documented
 // in docs/API.md — small enough to read in one sitting, complete enough to
 // prove the node → collector path end to end.
@@ -180,12 +180,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("collector: open store: %v", err)
 	}
-	defer store.Close()
 	c := &Collector{cfg: cfg, store: store}
 
 	log.Printf("secure-agent-collector listening on http://%s (storage: %s, nodes: %d)", cfg.Addr, cfg.Storage, len(cfg.Secrets))
 	srv := newServer(cfg.Addr, c, defaultServerTimeouts)
-	log.Fatal(srv.ListenAndServe())
+	err = srv.ListenAndServe()
+	if closeErr := store.Close(); closeErr != nil {
+		log.Printf("collector: close store: %v", closeErr)
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
 }
 
 // newMux registers every collector route.
