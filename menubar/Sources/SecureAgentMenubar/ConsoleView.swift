@@ -22,7 +22,7 @@ struct ConsoleView: View {
     /// "what is running" without becoming a list.
     private let maxSessionCards = 3
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var confirmKillTarget: (pid: Int32, title: String)?
+    @State private var confirmKillTarget: (pid: Int32, startedAt: String, title: String)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -42,17 +42,15 @@ struct ConsoleView: View {
         .confirmationDialog(
             "Terminate session?",
             isPresented: Binding(get: { confirmKillTarget != nil }, set: { if !$0 { confirmKillTarget = nil } }),
-            titleVisibility: .visible
-        ) {
+            titleVisibility: .visible,
+            presenting: confirmKillTarget
+        ) { target in
             Button("Terminate session", role: .destructive) {
-                if let target = confirmKillTarget {
-                    state.kill(pid: target.pid)
-                    confirmKillTarget = nil
-                }
+                state.kill(pid: target.pid, startedAt: target.startedAt)
             }
             Button("Cancel", role: .cancel) { confirmKillTarget = nil }
-        } message: {
-            Text("Send a terminate signal to \(confirmKillTarget?.title ?? "this session") and its child processes?")
+        } message: { target in
+            Text("Send a terminate signal to \(target.title) and its child processes?")
         }
     }
 
@@ -618,7 +616,12 @@ struct ConsoleView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Open \(agent.name) session in \(agent.cardTitle)")
             .help(agent.sessionID?.isEmpty == false ? "Open this session in the console" : "Session identity unavailable — open the session list")
-            Button { confirmKillTarget = (agent.pid, agent.cardTitle) } label: {
+            let canIdentifyProcess = agent.startedAt?.isEmpty == false
+            Button {
+                if let startedAt = agent.startedAt, !startedAt.isEmpty {
+                    confirmKillTarget = (agent.pid, startedAt, agent.cardTitle)
+                }
+            } label: {
                 Image(systemName: "power")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color.bad)
@@ -626,8 +629,9 @@ struct ConsoleView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(!canIdentifyProcess)
             .accessibilityLabel("Terminate \(agent.name) session in \(agent.cardTitle)")
-            .help("Terminate this session's process tree")
+            .help(canIdentifyProcess ? "Terminate this session's process tree" : "Process identity unavailable")
         }
         .padding(8)
         .background(Color.primary.opacity(0.03))
