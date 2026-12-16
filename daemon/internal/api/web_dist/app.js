@@ -231,7 +231,8 @@ document.addEventListener('DOMContentLoaded', () => {
     confirmInputEl.value = '';
     if (withInput) confirmInputEl.placeholder = placeholder || '';
     confirmLayer.hidden = false;
-    (withInput ? confirmInputEl : focusCancel ? confirmCancelEl : confirmOkEl).focus();
+    const shouldFocusCancel = focusCancel ?? (danger !== false);
+    (withInput ? confirmInputEl : shouldFocusCancel ? confirmCancelEl : confirmOkEl).focus();
 
     return new Promise((resolve) => {
       const keyHandler = (e) => {
@@ -853,6 +854,7 @@ document.addEventListener('DOMContentLoaded', () => {
       },
       actions: {
         get suppressFresh() { return eventFreshness.suppressNext; },
+        closeViews() { setViewsOpen(false, { restoreFocus: true }); },
         get createEventHistoryPage() { return createEventHistoryPage; },
         get document() { return document; },
         get fetchTelemetry() { return fetchTelemetry; },
@@ -949,18 +951,34 @@ document.addEventListener('DOMContentLoaded', () => {
     set('event-filter', filters.events.kind);
     set('event-window', filters.events.since);
   }
+  function setViewsOpen(open, { restoreFocus = false } = {}) {
+    const btnViews = document.getElementById('btn-views');
+    const viewsPop = document.getElementById('views-pop');
+    if (!btnViews || !viewsPop) return;
+    if (open) renderViews();
+    viewsPop.hidden = !open;
+    btnViews.setAttribute('aria-expanded', String(open));
+    if (!open && restoreFocus) btnViews.focus({ preventScroll: true });
+  }
   {
     const btnViews = document.getElementById('btn-views');
     const viewsPop = document.getElementById('views-pop');
     if (btnViews && viewsPop) {
       btnViews.addEventListener('click', (e) => {
         e.stopPropagation();
-        renderViews();
-        viewsPop.hidden = !viewsPop.hidden;
+        setViewsOpen(viewsPop.hidden);
       });
       document.addEventListener('click', (e) => {
-        if (!viewsPop.hidden && !e.target.closest('.views-wrap')) viewsPop.hidden = true;
+        if (!viewsPop.hidden && !e.target.closest?.('.views-wrap')) setViewsOpen(false);
       });
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || viewsPop.hidden) return;
+        const active = document.activeElement;
+        if (!viewsPop.contains(active) && active !== btnViews) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setViewsOpen(false, { restoreFocus: true });
+      }, true);
     }
   }
 
@@ -971,11 +989,41 @@ document.addEventListener('DOMContentLoaded', () => {
   let globalSearch = '';
   {
     const el = document.getElementById('global-search');
-    if (el) el.addEventListener('input', () => {
-      globalSearch = el.value.trim().toLowerCase();
-      eventFreshness.suppressNext();
-      renderAll();
-    });
+    if (el) {
+      let searchOpener = null;
+      el.addEventListener('input', () => {
+        globalSearch = el.value.trim().toLowerCase();
+        eventFreshness.suppressNext();
+        renderAll();
+      });
+      el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (el.value) {
+          el.value = '';
+          globalSearch = '';
+          eventFreshness.suppressNext();
+          renderAll();
+        } else {
+          if (searchOpener?.isConnected) searchOpener.focus({ preventScroll: true });
+          if (document.activeElement === el) el.blur();
+          searchOpener = null;
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (sessionEnded) return;
+        const confirmLayer = document.getElementById('confirm-layer');
+        if (confirmLayer && !confirmLayer.hidden) return;
+        if (e.defaultPrevented || e.isComposing || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+        const active = document.activeElement;
+        el.focus({ preventScroll: true });
+        if (document.activeElement !== el) return;
+        if (active !== el) searchOpener = active;
+        e.preventDefault();
+        el.select?.();
+      });
+    }
   }
   window.globalSearchTerm = () => globalSearch;
 
@@ -1566,6 +1614,22 @@ document.addEventListener('DOMContentLoaded', () => {
     b.addEventListener('click', () => switchTab('sessions/' + b.dataset.subtab)));
   document.querySelectorAll('#tab-system [data-system-subtab]').forEach(b =>
     b.addEventListener('click', () => switchTab('system/' + b.dataset.systemSubtab)));
+  document.querySelectorAll('.subtabs[role="tablist"]').forEach(tablist => {
+    tablist.addEventListener('keydown', (e) => {
+      const tabs = [...tablist.querySelectorAll('.subtab-btn[role="tab"]')].filter(t => !t.disabled && !t.hidden);
+      const current = tabs.indexOf(document.activeElement);
+      if (current < 0 || !tabs.length) return;
+      let next;
+      if (e.key === 'ArrowRight') next = (current + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = tabs.length - 1;
+      else return;
+      e.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+    });
+  });
 
   // Tab badges: the "something needs you here" signal for hidden panels.
   // home, sessions, egress are tab badges; the sessions and processes
@@ -3448,9 +3512,11 @@ document.addEventListener('DOMContentLoaded', () => {
     'allowlist-remove': ({ d }) => { window.removeAllowlistEntry(d.agent, d.host); },
     'promote-vendor-keys': () => { window.promoteVendorKeys(); },
     'open-incident': ({ e, d, back }) => { e.preventDefault(); window.openIncidentReport(d.id, { back: back() }); },
+    'retry-incident': ({ d }) => { window.openIncidentReport(d.id, { back: detailDrawer.returnTarget() }); },
     'incident-status': ({ d }) => { window.setIncidentStatus(d.id, d.status); },
     'incident-remediation': ({ d }) => { window.reportIncidentStep(d.id, d.stepId, Number(d.revision), d.evidence, d.status); },
     'open-file': ({ e, d, back }) => { e.preventDefault(); window.openFileDetail(d.path, { back: back() }); },
+    'retry-file': ({ d }) => { window.openFileDetail(d.path, { back: detailDrawer.returnTarget() }); },
     'open-plan': ({ e, d, back }) => { e.preventDefault(); window.openPlanDrawer(d.subject, { back: back() }); },
     'ask-plan': ({ e, d }) => { e.preventDefault(); window.askAdvisorPlan(d.subject); },
     'apply-agent-instruction': ({ e, d }) => { e.preventDefault(); window.applyAgentInstruction(d.subject, d.revision); },
