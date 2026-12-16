@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/cavi-ai/secure-agent/daemon/internal/toolpath"
 	"io"
 	"log"
 	"net"
@@ -17,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/loopback"
+	"github.com/cavi-ai/secure-agent/daemon/internal/toolpath"
 	"github.com/cavi-ai/secure-agent/internal/localservice"
 	"github.com/cavi-ai/secure-agent/internal/modelruntime"
 )
@@ -238,7 +239,7 @@ func probeEndpoint(endpoint, hint string) *DiscoveredServer {
 	if !IsLoopbackEndpoint(endpoint) {
 		return nil
 	}
-	client := &http.Client{Timeout: 400 * time.Millisecond}
+	client := loopback.Client(400 * time.Millisecond)
 	resp, err := client.Get(endpoint + "/v1/models")
 	if err != nil {
 		return nil
@@ -253,7 +254,7 @@ func probeEndpoint(endpoint, hint string) *DiscoveredServer {
 			OwnedBy string `json:"owned_by"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || len(body.Data) == 0 {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil || len(body.Data) == 0 {
 		return nil
 	}
 	models := make([]string, 0, len(body.Data))
@@ -269,6 +270,9 @@ func probeEndpoint(endpoint, hint string) *DiscoveredServer {
 		} else if strings.Contains(owner, "mlx") {
 			hasMLXOwner = true
 		}
+	}
+	if len(models) == 0 {
+		return nil
 	}
 	sort.Strings(models)
 	kind := "openai-compatible"
@@ -301,7 +305,7 @@ func ollamaSizes(client *http.Client, endpoint string) map[string]int64 {
 			Size int64  `json:"size"`
 		} `json:"models"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&body) != nil {
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body) != nil || body.Models == nil {
 		return nil
 	}
 	sizes := make(map[string]int64, len(body.Models))
