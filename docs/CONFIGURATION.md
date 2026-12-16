@@ -217,7 +217,7 @@ retention:
 ```yaml
 socket_path: "~/.config/secure-agent/daemon.sock"
 db_path: "~/.local/state/secure-agent/events.db"
-jsonl_path: "~/.local/state/secure-agent/events.jsonl"  # flag mirror; rotates at 8 MiB
+jsonl_path: "~/.local/state/secure-agent/events.jsonl"  # findings log; hash-chained, rotates at 8 MiB
 openclaw_home: "~/.openclaw"  # openclaw state directory holding lcm.db
 hermes_home: "~/.hermes"      # Hermes Agent root holding state.db and profiles/*/state.db
 ```
