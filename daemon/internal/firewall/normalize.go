@@ -38,8 +38,10 @@ func Normalize(data []byte) []string {
 	raw := string(data)
 	views := []string{raw}
 
-	if dec, err := url.QueryUnescape(raw); err == nil && dec != raw {
-		views = append(views, capView(dec))
+	if strings.ContainsAny(raw, "%+") {
+		if dec, err := url.QueryUnescape(raw); err == nil && dec != raw {
+			views = append(views, capView(dec))
+		}
 	}
 	if strings.ContainsRune(raw, '\\') {
 		unq, ok := unescapeJSON(raw)
@@ -51,34 +53,44 @@ func Normalize(data []byte) []string {
 			views = append(views, capView(legacy))
 		}
 	}
-	if gz, err := gzip.NewReader(bytes.NewReader(data)); err == nil {
-		if out, err := io.ReadAll(io.LimitReader(gz, maxNormalizedBytes)); err == nil && len(out) > 0 {
-			views = append(views, string(out))
-		}
-	}
-	for _, chunk := range base64Chunk.FindAllString(raw, -1) {
-		for _, enc := range base64Encodings {
-			if dec, err := enc.DecodeString(chunk); err == nil && len(dec) > 0 {
-				views = append(views, capView(string(dec)))
-				break
+	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
+		if gz, err := gzip.NewReader(bytes.NewReader(data)); err == nil {
+			out, err := io.ReadAll(io.LimitReader(gz, maxNormalizedBytes))
+			_ = gz.Close()
+			if err == nil && len(out) > 0 {
+				views = append(views, string(out))
 			}
 		}
 	}
-	for _, list := range byteList.FindAllString(raw, -1) {
-		if dec, ok := decodeByteList(list); ok {
-			views = append(views, capView(dec))
+	if len(raw) >= 16 {
+		for _, chunk := range base64Chunk.FindAllString(raw, -1) {
+			for _, enc := range base64Encodings {
+				if dec, err := enc.DecodeString(chunk); err == nil && len(dec) > 0 {
+					views = append(views, capView(string(dec)))
+					break
+				}
+			}
 		}
 	}
-	for _, run := range hexRun.FindAllString(raw, -1) {
-		// An odd run may carry one stray hex character on either end.
-		offsets := []int{0}
-		if len(run)%2 == 1 {
-			offsets = append(offsets, 1)
+	if len(raw) >= 15 && strings.Count(raw, ",") >= 7 {
+		for _, list := range byteList.FindAllString(raw, -1) {
+			if dec, ok := decodeByteList(list); ok {
+				views = append(views, capView(dec))
+			}
 		}
-		for _, off := range offsets {
-			r := run[off:]
-			if dec, err := hex.DecodeString(r[:len(r)&^1]); err == nil {
-				views = append(views, capView(string(dec)))
+	}
+	if len(raw) >= 32 {
+		for _, run := range hexRun.FindAllString(raw, -1) {
+			// An odd run may carry one stray hex character on either end.
+			offsets := []int{0}
+			if len(run)%2 == 1 {
+				offsets = append(offsets, 1)
+			}
+			for _, off := range offsets {
+				r := run[off:]
+				if dec, err := hex.DecodeString(r[:len(r)&^1]); err == nil {
+					views = append(views, capView(string(dec)))
+				}
 			}
 		}
 	}

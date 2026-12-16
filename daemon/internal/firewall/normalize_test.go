@@ -1,7 +1,10 @@
 package firewall
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
+	"encoding/hex"
 	"strconv"
 	"strings"
 	"testing"
@@ -70,5 +73,65 @@ func TestNormalizePreservesGoStringLiterals(t *testing.T) {
 	quoted := strconv.QuoteToASCII(message)
 	if !containsView(Normalize([]byte(quoted[1:len(quoted)-1])), message) {
 		t.Fatal("Go string literal contents should be decoded")
+	}
+}
+
+func TestNormalizeGzip(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write([]byte("AKIAIOSFODNN7EXAMPLE")); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	views := Normalize(buf.Bytes())
+	if !containsView(views, "AKIAIOSFODNN7EXAMPLE") {
+		t.Fatalf("gzip-compressed secret should be revealed, got views=%q", views)
+	}
+
+	malformed := []byte{0x1f, 0x8b, 0x00}
+	badViews := Normalize(malformed)
+	if len(badViews) != 1 || badViews[0] != string(malformed) {
+		t.Fatalf("malformed gzip magic bytes should fall back to raw view only, got %q", badViews)
+	}
+}
+
+func TestNormalizeFastPaths(t *testing.T) {
+	if views := Normalize([]byte("keep-alive")); len(views) != 1 || views[0] != "keep-alive" {
+		t.Fatalf("short plain payload should return [raw], got %q", views)
+	}
+	if views := Normalize([]byte("foo+bar")); !containsView(views, "foo bar") {
+		t.Fatalf("URL '+' payload should decode, got %q", views)
+	}
+	if views := Normalize([]byte("key%3Dval")); !containsView(views, "key=val") {
+		t.Fatalf("URL percent payload should decode, got %q", views)
+	}
+	if views := Normalize([]byte("65,75,73,65,73,79,83,70")); !containsView(views, "AKIAIOSF") {
+		t.Fatalf("minimum-length byte list should decode, got %q", views)
+	}
+	hexPayload := hex.EncodeToString([]byte("AKIAIOSFODNN7EXA"))
+	if views := Normalize([]byte(hexPayload)); !containsView(views, "AKIAIOSFODNN7EXA") {
+		t.Fatalf("32-char hex run should decode, got %q", views)
+	}
+}
+
+func BenchmarkNormalizePlain(b *testing.B) {
+	payload := []byte("application/json; charset=utf-8; keep-alive")
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = Normalize(payload)
+	}
+}
+
+func BenchmarkNormalizeGzip(b *testing.B) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	_, _ = gz.Write([]byte("AKIAIOSFODNN7EXAMPLE"))
+	_ = gz.Close()
+	payload := buf.Bytes()
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = Normalize(payload)
 	}
 }

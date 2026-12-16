@@ -19,7 +19,7 @@ import (
 func (ps *ProxyServer) scrubResponseHeaders(h http.Header, host string) {
 	for name, values := range h {
 		for _, v := range values {
-			if rule, snippet, found := detectInjection(v); found {
+			if rule, snippet, found := detectInjection([]byte(v)); found {
 				ps.publishHit(host, fmt.Sprintf("proxy-prompt-injection:%s — header %s: %q", rule, name, snippet))
 				h.Del(name)
 				break
@@ -28,8 +28,11 @@ func (ps *ProxyServer) scrubResponseHeaders(h http.Header, host string) {
 	}
 }
 
-func detectInjection(text string) (rule, snippet string, found bool) {
-	for _, view := range firewall.Normalize([]byte(text)) {
+func detectInjection(data []byte) (rule, snippet string, found bool) {
+	if len(data) == 0 {
+		return "", "", false
+	}
+	for _, view := range firewall.Normalize(data) {
 		if rule, snippet, found = injection.DetectWithSnippet(view); found {
 			return rule, snippet, true
 		}
