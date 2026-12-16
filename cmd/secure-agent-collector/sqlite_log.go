@@ -3,10 +3,11 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
@@ -20,14 +21,34 @@ type sqliteLog struct {
 	db             *sql.DB
 	maxRowsPerNode int
 	maxAppliedID   map[string]int64
+	checkpointed   map[string]int64
 	snapshotNode   func(nodeID string) (nodeCheckpoint, bool)
 }
 
 func openSQLiteLog(dbPath string, maxRowsPerNode int) (*sqliteLog, error) {
+	dbPath, err := filepath.Abs(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolve collector db path: %w", err)
+	}
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return nil, fmt.Errorf("create collector db dir: %w", err)
 	}
-	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o600)
+	root, err := os.OpenRoot(filepath.Dir(dbPath))
+	if err != nil {
+		return nil, fmt.Errorf("open collector db dir: %w", err)
+	}
+	defer root.Close()
+	name := filepath.Base(dbPath)
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		st, err := root.Lstat(name + suffix)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("check collector db sidecar: %w", err)
+		}
+		if st != nil && !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("collector db sidecar %q must be a regular file", name+suffix)
+		}
+	}
+	f, err := openEnvelopeLog(root, name, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return nil, fmt.Errorf("create collector db: %w", err)
 	}
@@ -35,10 +56,14 @@ func openSQLiteLog(dbPath string, maxRowsPerNode int) (*sqliteLog, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("chmod collector db: %w", err)
 	}
-	_ = f.Close()
+	if err := f.Close(); err != nil {
+		return nil, fmt.Errorf("close collector db file: %w", err)
+	}
 
-	dsn := dbPath + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(3000)&_pragma=journal_size_limit(67108864)"
-	db, err := sql.Open("sqlite", dsn)
+	u := url.URL{Scheme: "file", Path: dbPath, RawQuery: url.Values{
+		"_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "busy_timeout(3000)", "journal_size_limit(67108864)"},
+	}.Encode()}
+	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, fmt.Errorf("open collector db: %w", err)
 	}
@@ -71,6 +96,7 @@ func openSQLiteLog(dbPath string, maxRowsPerNode int) (*sqliteLog, error) {
 		db:             db,
 		maxRowsPerNode: maxRowsPerNode,
 		maxAppliedID:   map[string]int64{},
+		checkpointed:   map[string]int64{},
 	}, nil
 }
 
@@ -78,7 +104,6 @@ func (l *sqliteLog) replay(s *Store) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	through := map[string]int64{}
 	cpRows, err := l.db.Query(`SELECT node_id, through_id, checkpoint_json FROM rollup_checkpoints`)
 	if err != nil {
 		return fmt.Errorf("query checkpoints: %w", err)
@@ -100,7 +125,7 @@ func (l *sqliteLog) replay(s *Store) error {
 			_ = cpRows.Close()
 			return err
 		}
-		through[nodeID] = throughID
+		l.checkpointed[nodeID] = throughID
 		l.maxAppliedID[nodeID] = throughID
 	}
 	if err := cpRows.Err(); err != nil {
@@ -123,7 +148,7 @@ func (l *sqliteLog) replay(s *Store) error {
 		if id > l.maxAppliedID[nodeID] {
 			l.maxAppliedID[nodeID] = id
 		}
-		if id <= through[nodeID] {
+		if id <= l.checkpointed[nodeID] {
 			continue
 		}
 		var env Envelope
@@ -162,43 +187,59 @@ func (l *sqliteLog) Append(env Envelope, receivedAt string) error {
 		return err
 	}
 
-	if l.maxRowsPerNode > 0 {
-		var count int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM envelopes WHERE node_id = ?`, env.NodeID).Scan(&count); err != nil {
-			return err
-		}
-		if count > l.maxRowsPerNode {
-			prevMaxID := l.maxAppliedID[env.NodeID]
-			if l.snapshotNode != nil && prevMaxID > 0 {
-				if cp, ok := l.snapshotNode(env.NodeID); ok {
-					cpJSON, err := json.Marshal(cp)
-					if err != nil {
-						return err
-					}
-					if _, err := tx.Exec(
-						`INSERT INTO rollup_checkpoints (node_id, through_id, checkpoint_json) VALUES (?, ?, ?)
-						 ON CONFLICT(node_id) DO UPDATE SET through_id = excluded.through_id, checkpoint_json = excluded.checkpoint_json`,
-						env.NodeID, prevMaxID, string(cpJSON),
-					); err != nil {
-						return err
-					}
-				}
-			}
-			excess := count - l.maxRowsPerNode
-			if _, err := tx.Exec(
-				`DELETE FROM envelopes WHERE id IN (SELECT id FROM envelopes WHERE node_id = ? ORDER BY id ASC LIMIT ?)`,
-				env.NodeID, excess,
-			); err != nil {
-				return err
-			}
-		}
+	throughID, err := l.prune(tx, env.NodeID)
+	if err != nil {
+		return err
 	}
 
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	l.maxAppliedID[env.NodeID] = newID
+	l.checkpointed[env.NodeID] = throughID
 	return nil
+}
+
+func (l *sqliteLog) prune(tx *sql.Tx, nodeID string) (int64, error) {
+	throughID := l.checkpointed[nodeID]
+	if l.maxRowsPerNode <= 0 {
+		return throughID, nil
+	}
+	var cutoff int64
+	err := tx.QueryRow(
+		`SELECT id FROM envelopes WHERE node_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?`,
+		nodeID, l.maxRowsPerNode,
+	).Scan(&cutoff)
+	if errors.Is(err, sql.ErrNoRows) {
+		return throughID, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if cutoff > throughID {
+		// The existing checkpoint protects retained rows until pruning reaches newer data.
+		throughID = l.maxAppliedID[nodeID]
+		if cutoff > throughID || l.snapshotNode == nil {
+			return 0, errors.New("collector retention requires an applied rollup checkpoint")
+		}
+		cp, ok := l.snapshotNode(nodeID)
+		if !ok {
+			return 0, errors.New("collector retention requires a node rollup")
+		}
+		raw, err := json.Marshal(cp)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO rollup_checkpoints (node_id, through_id, checkpoint_json) VALUES (?, ?, ?)
+			 ON CONFLICT(node_id) DO UPDATE SET through_id = excluded.through_id, checkpoint_json = excluded.checkpoint_json`,
+			nodeID, throughID, string(raw),
+		); err != nil {
+			return 0, err
+		}
+	}
+	_, err = tx.Exec(`DELETE FROM envelopes WHERE node_id = ? AND id <= ?`, nodeID, cutoff)
+	return throughID, err
 }
 
 func (l *sqliteLog) Query(nodeID string, kinds map[string]bool, limit int) []envelopeFile {
@@ -210,15 +251,15 @@ func (l *sqliteLog) Query(nodeID string, kinds map[string]bool, limit int) []env
 	args := []any{nodeID}
 
 	if len(kinds) > 0 {
-		sorted := make([]string, 0, len(kinds))
-		for k := range kinds {
-			sorted = append(sorted, k)
+		placeholders := make([]string, 0, len(kinds))
+		for kind, included := range kinds {
+			if included {
+				placeholders = append(placeholders, "?")
+				args = append(args, kind)
+			}
 		}
-		sort.Strings(sorted)
-		placeholders := make([]string, len(sorted))
-		for i, k := range sorted {
-			placeholders[i] = "?"
-			args = append(args, k)
+		if len(placeholders) == 0 {
+			return nil
 		}
 		q.WriteString(` AND kind IN (`)
 		q.WriteString(strings.Join(placeholders, ","))
@@ -254,10 +295,5 @@ func (l *sqliteLog) Query(nodeID string, kinds map[string]bool, limit int) []env
 func (l *sqliteLog) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.db == nil {
-		return nil
-	}
-	err := l.db.Close()
-	l.db = nil
-	return err
+	return l.db.Close()
 }
