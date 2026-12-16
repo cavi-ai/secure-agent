@@ -215,3 +215,41 @@ func TestAdviceRequest(t *testing.T) {
 		t.Fatalf("main: err = %v, want ErrNotWorktree", err)
 	}
 }
+
+func TestRemoveEvictsStaleDeletedWorktreeFromCache(t *testing.T) {
+	home := isolateGit(t)
+	f := newFixture(t)
+	ctx := context.Background()
+
+	stale := f.worktree(t, "stale-gone")
+	st := newMemStore()
+	st.activity = []model.WorkspaceActivity{{Workspace: f.main}}
+	h := New(st, home, Options{})
+	rep := h.Report(ctx, false)
+	h.Wait()
+	_ = findRow(t, rep, stale)
+
+	run(t, f.main, "worktree", "remove", stale)
+
+	if _, err := h.Remove(ctx, stale); !errors.Is(err, ErrNotWorktree) {
+		t.Fatalf("Remove(stale) err = %v, want ErrNotWorktree", err)
+	}
+	rep = h.Report(ctx, false)
+	for _, r := range rep.Repos {
+		for _, w := range r.Worktrees {
+			if w.Path == stale {
+				t.Fatalf("stale row %s remained in cached report after ErrNotWorktree", stale)
+			}
+		}
+	}
+	mainRow := findRow(t, rep, f.main)
+	if mainRow.State != StateMain {
+		t.Fatalf("main row state = %s, want %s", mainRow.State, StateMain)
+	}
+
+	if _, err := h.Remove(ctx, f.main); !errors.Is(err, ErrNotWorktree) {
+		t.Fatalf("Remove(main) err = %v, want ErrNotWorktree", err)
+	}
+	rep = h.Report(ctx, false)
+	_ = findRow(t, rep, f.main)
+}

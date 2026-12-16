@@ -282,7 +282,10 @@ async function drawerOpenIncidentReport(s, id, { back } = {}) {
 
   try {
     const url = `/incidents?id=${encodeURIComponent(id)}`;
-    const [res, detail] = await Promise.all([request(url + '&format=markdown'), request(url)]);
+    const [res, detail] = await Promise.all([
+      request(url + '&format=markdown', { timeoutMs: 15000 }),
+      request(url, { timeoutMs: 15000 }),
+    ]);
     if (mine !== s.seq) return;
     if (res.ok && detail.ok) {
       const [text, report] = await Promise.all([res.text(), detail.json()]);
@@ -294,14 +297,16 @@ async function drawerOpenIncidentReport(s, id, { back } = {}) {
       body.innerHTML = incidentReportHTML(id, report.workflow, text, report.incident && report.incident.remediation);
       plan.load('incident:' + id);
     } else {
-      const message = res.status === 404 || detail.status === 404
+      const missing = res.status === 404 || detail.status === 404;
+      const message = missing
         ? 'This incident report is no longer available. Its source may have expired; the retained session summary does not replace the report.'
         : 'Failed to load the incident report.';
-      body.innerHTML = html`<div class="empty" role="status"><svg class="icon"><use href="#i-doc"/></svg><span>${message}</span></div>`;
+      const retry = missing ? '' : html`<button type="button" class="btn btn-ghost btn-sm" data-action="open-incident" data-id="${id}">Retry</button>`;
+      body.innerHTML = html`<div class="empty" role="status"><svg class="icon"><use href="#i-doc"/></svg><span>${message}</span>${raw(retry)}</div>`;
     }
   } catch (err) {
     if (mine !== s.seq) return;
-    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Error: ${err.message}</span></div>`;
+    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Error: ${err.message || err}</span><button type="button" class="btn btn-ghost btn-sm" data-action="open-incident" data-id="${id}">Retry</button></div>`;
   }
 }
 
@@ -324,7 +329,7 @@ async function drawerOpenEndpointDetail(s, host, agent, { back } = {}) {
   const mine = s.seq;
   body.innerHTML = html`<div class="loading-spinner">Identifying ${host}…</div>`;
   try {
-    const res = await request(`/egress/endpoint?host=${encodeURIComponent(host)}`);
+    const res = await request(`/egress/endpoint?host=${encodeURIComponent(host)}`, { timeoutMs: 15000 });
     if (!res.ok) throw new Error((await res.text()).trim() || 'lookup failed');
     const detail = await res.json();
     if (mine !== s.seq) return;
@@ -353,7 +358,7 @@ async function drawerOpenFileDetail(s, path, { back } = {}) {
   const mine = s.seq;
   body.innerHTML = html`<div class="loading-spinner">Reading ${path}…</div>`;
   try {
-    const res = await request(`/files/detail?path=${encodeURIComponent(path)}`);
+    const res = await request(`/files/detail?path=${encodeURIComponent(path)}`, { timeoutMs: 15000 });
     if (!res.ok) throw new Error((await res.text()).trim() || 'lookup failed');
     const detail = await res.json();
     if (mine !== s.seq) return;
@@ -361,7 +366,7 @@ async function drawerOpenFileDetail(s, path, { back } = {}) {
     plan.load('file:' + path);
   } catch (err) {
     if (mine !== s.seq) return;
-    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Could not read this file: ${err.message || err}</span></div>`;
+    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Could not read this file: ${err.message || err}</span><button type="button" class="btn btn-ghost btn-sm" data-action="open-file" data-path="${path}">Retry</button></div>`;
   }
 }
 
