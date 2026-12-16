@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
@@ -69,4 +70,123 @@ func assertMirrorIDs(t *testing.T, path string, want ...string) {
 	if err := decoder.Decode(&extra); err != io.EOF {
 		t.Fatalf("unexpected extra mirror record: %+v, error: %v", extra, err)
 	}
+}
+
+func TestFlagMirrorHashChainAndTamperDetection(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "events.jsonl")
+
+	m, err := openFlagMirror(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"f1", "f2", "f3"} {
+		if err := m.append(model.Flag{ID: id, Rule: "proxy-secret-leak", Severity: 3}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.close()
+
+	// Reopen and append f4 to verify chain continuity across restarts.
+	m2, err := openFlagMirror(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.append(model.Flag{ID: "f4", Rule: "proxy-secret-leak", Severity: 3}); err != nil {
+		t.Fatal(err)
+	}
+	m2.close()
+
+	res, err := VerifyFlagMirror(path)
+	if err != nil {
+		t.Fatalf("VerifyFlagMirror valid file: %v", err)
+	}
+	if !res.Valid || res.Entries != 4 || res.HeadSHA256 == "" {
+		t.Fatalf("unexpected valid result: %+v", res)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 lines, got %d", len(lines))
+	}
+
+	writeLines := func(name string, ls []string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(strings.Join(ls, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	t.Run("modified middle line", func(t *testing.T) {
+		edited := append([]string(nil), lines...)
+		edited[1] = strings.Replace(edited[1], `"f2"`, `"fx"`, 1)
+		p := writeLines("mod-mid.jsonl", edited)
+		r, err := VerifyFlagMirror(p)
+		if err == nil || r.Valid || r.FailedLine != 2 {
+			t.Fatalf("expected failure on line 2, got res=%+v err=%v", r, err)
+		}
+	})
+
+	t.Run("modified last line", func(t *testing.T) {
+		edited := append([]string(nil), lines...)
+		edited[3] = strings.Replace(edited[3], `"f4"`, `"fy"`, 1)
+		p := writeLines("mod-last.jsonl", edited)
+		r, err := VerifyFlagMirror(p)
+		if err == nil || r.Valid || r.FailedLine != 4 {
+			t.Fatalf("expected failure on line 4, got res=%+v err=%v", r, err)
+		}
+	})
+
+	t.Run("deleted head line", func(t *testing.T) {
+		p := writeLines("del-head.jsonl", lines[1:])
+		r, err := VerifyFlagMirror(p)
+		if err == nil || r.Valid || r.FailedLine != 1 {
+			t.Fatalf("expected failure on line 1, got res=%+v err=%v", r, err)
+		}
+	})
+
+	t.Run("deleted middle line", func(t *testing.T) {
+		deleted := []string{lines[0], lines[2], lines[3]}
+		p := writeLines("del-mid.jsonl", deleted)
+		r, err := VerifyFlagMirror(p)
+		if err == nil || r.Valid || r.FailedLine != 2 {
+			t.Fatalf("expected failure on line 2, got res=%+v err=%v", r, err)
+		}
+	})
+
+	t.Run("reordered lines", func(t *testing.T) {
+		swapped := []string{lines[0], lines[2], lines[1], lines[3]}
+		p := writeLines("swap.jsonl", swapped)
+		r, err := VerifyFlagMirror(p)
+		if err == nil || r.Valid || r.FailedLine != 2 {
+			t.Fatalf("expected failure on line 2, got res=%+v err=%v", r, err)
+		}
+	})
+
+	t.Run("rotated files verify independently", func(t *testing.T) {
+		rotPath := filepath.Join(dir, "rot.jsonl")
+		rm, err := openFlagMirror(rotPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rm.close()
+		rm.rotateBytes = 1
+		for _, id := range []string{"r1", "r2", "r3"} {
+			if err := rm.append(model.Flag{ID: id, Rule: "proxy-secret-leak", Severity: 2}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, p := range []string{rotPath, rotPath + ".1"} {
+			r, err := VerifyFlagMirror(p)
+			if err != nil || !r.Valid || r.Entries == 0 {
+				t.Fatalf("VerifyFlagMirror(%s) = %+v, err=%v", p, r, err)
+			}
+		}
+	})
 }
