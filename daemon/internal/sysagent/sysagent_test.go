@@ -677,11 +677,10 @@ func TestChatModelPrefersCompactOnMLXAgentAndCustomBuilds(t *testing.T) {
 		t.Fatalf("chatModel(custom) = %q, %v; want custom-local-build", got, err)
 	}
 
-	// Reasoning-only responses from mlx-agent/mlx-lm (content empty, reasoning_content filled)
-	// decode instead of failing with empty answer.
-	payload := `{"choices":[{"message":{"content":"","reasoning_content":"Compact answer from custom MLX build"}}]}`
+	// Reasoning fields do not replace the model's final answer.
+	payload := `{"choices":[{"message":{"content":"","reasoning_content":"private diagnostic trace","reasoning":"private trace"}}]}`
 	text, _, _, err := decodeChatResponse(strings.NewReader(payload), "custom-local-build", time.Now())
-	if err != nil || text != "Compact answer from custom MLX build" {
+	if err == nil || text != "" {
 		t.Fatalf("decodeChatResponse(reasoning_content) = %q, %v", text, err)
 	}
 }

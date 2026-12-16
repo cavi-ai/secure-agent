@@ -288,10 +288,8 @@ func decodeChatResponse(reader io.Reader, modelName string, started time.Time) (
 	var out struct {
 		Choices []struct {
 			Message struct {
-				Content          string         `json:"content"`
-				Reasoning        string         `json:"reasoning"`
-				ReasoningContent string         `json:"reasoning_content"`
-				ToolCalls        []chatToolCall `json:"tool_calls"`
+				Content   string         `json:"content"`
+				ToolCalls []chatToolCall `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
@@ -314,14 +312,6 @@ func decodeChatResponse(reader io.Reader, modelName string, started time.Time) (
 		return "", nil, nil, fmt.Errorf("the model returned no answer")
 	}
 	text := strings.TrimSpace(thinkRE.ReplaceAllString(out.Choices[0].Message.Content, ""))
-	if text == "" && len(out.Choices[0].Message.ToolCalls) == 0 {
-		for _, fallback := range []string{out.Choices[0].Message.ReasoningContent, out.Choices[0].Message.Reasoning} {
-			if candidate := strings.TrimSpace(thinkRE.ReplaceAllString(fallback, "")); candidate != "" {
-				text = candidate
-				break
-			}
-		}
-	}
 	if text == "" && len(out.Choices[0].Message.ToolCalls) == 0 {
 		return "", nil, nil, fmt.Errorf("the model returned an empty answer")
 	}
