@@ -731,7 +731,7 @@ struct SettingsView: View {
                 get: { setup.systemAgentEnabled },
                 set: { setup.setSystemAgentEnabled($0) }
             ))
-            Text("Chat with a local Ollama, MLX, LM Studio, or llama.cpp server on this Mac. Shell commands require your confirmation before they run.")
+            Text("Chat with a local mlx-agent (mlx-lm), Ollama, LM Studio, llama.cpp, or custom OpenAI-compatible server on this Mac. Shell commands require your confirmation before they run.")
                 .font(.caption).foregroundStyle(.secondary)
             if !discovery.servers.isEmpty {
                 ForEach(discovery.servers) { srv in

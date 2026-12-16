@@ -48,6 +48,87 @@ func TestDiscoverServersFindsOpenAICompatible(t *testing.T) {
 	}
 }
 
+func TestProbeEndpointIdentifiesMLXAgentMLXLMAndCustomBuilds(t *testing.T) {
+	mlxAgentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("X-MLX-Agent-Transport", "openai-http")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{
+				{"id": "mlx-community/Qwen3.5-4B-MLX-4bit", "owned_by": "mlx-agent"},
+			},
+		})
+	}))
+	defer mlxAgentSrv.Close()
+
+	mlxLMSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{
+				{"id": "mlx-community/Qwen3.5-4B-MLX-4bit", "owned_by": "mlx_lm"},
+			},
+		})
+	}))
+	defer mlxLMSrv.Close()
+
+	customBuildSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{
+				{"id": "custom-local-build", "owned_by": "local"},
+			},
+		})
+	}))
+	defer customBuildSrv.Close()
+
+	ollamaCustomPortSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]string{{"id": "llama3.2:3b", "owned_by": "library"}},
+			})
+		case "/api/tags":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"models": []map[string]any{{"name": "llama3.2:3b", "size": int64(2_019_393_189)}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ollamaCustomPortSrv.Close()
+
+	if got := probeEndpoint(mlxAgentSrv.URL, ""); got == nil || got.Kind != "mlx-agent" {
+		t.Fatalf("mlx-agent probe = %+v, want kind mlx-agent", got)
+	}
+	if got := probeEndpoint(mlxLMSrv.URL, ""); got == nil || got.Kind != "mlx-lm" {
+		t.Fatalf("mlx-lm probe = %+v, want kind mlx-lm", got)
+	}
+	if got := probeEndpoint(ollamaCustomPortSrv.URL, ""); got == nil || got.Kind != "ollama" || got.Sizes["llama3.2:3b"] != 2_019_393_189 {
+		t.Fatalf("custom-port ollama probe = %+v, want kind ollama + size", got)
+	}
+
+	// Non-loopback endpoints are ignored; valid extra loopback endpoints are discovered.
+	found := DiscoverServersWith([]string{"http://192.168.1.10:8080", customBuildSrv.URL, mlxAgentSrv.URL})
+	kinds := map[string]string{}
+	for _, srv := range found {
+		kinds[srv.Endpoint] = srv.Kind
+	}
+	if kinds[customBuildSrv.URL] != "openai-compatible" || kinds[mlxAgentSrv.URL] != "mlx-agent" {
+		t.Fatalf("DiscoverServersWith kinds = %+v", kinds)
+	}
+	if _, remotePresent := kinds["http://192.168.1.10:8080"]; remotePresent {
+		t.Fatal("non-loopback endpoint must never be dialed or discovered")
+	}
+}
+
 func TestDiscoverServersIgnoresNonModelServers(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("hello"))

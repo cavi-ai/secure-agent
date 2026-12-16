@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
@@ -648,5 +649,39 @@ func TestProbeOpenAICompatAndCompactAutoSelection(t *testing.T) {
 	noThink, err := marshalChatRequest("m", []chatMessage{{Role: "user", Content: "hi"}}, nil, false)
 	if err != nil || strings.Contains(string(noThink), `"think"`) {
 		t.Fatalf("openai-compat request must omit think: %s, err=%v", noThink, err)
+	}
+}
+
+func TestChatModelPrefersCompactOnMLXAgentAndCustomBuilds(t *testing.T) {
+	// Even when 27B sorts alphabetically before 4B and no /api/tags sizes are
+	// reported (mlx-agent / mlx-lm / custom OpenAI-compatible servers), the
+	// compact 4B model is chosen automatically.
+	mlxInfo := ollamaInfo{
+		Reachable:    true,
+		OpenAICompat: true,
+		Models:       []string{"mlx-community/Qwen3.5-27B-MLX-4bit", "mlx-community/Qwen3.5-4B-MLX-4bit"},
+	}
+	got, err := chatModel(config.SystemAgentConfig{}, mlxInfo)
+	if err != nil || got != "mlx-community/Qwen3.5-4B-MLX-4bit" {
+		t.Fatalf("chatModel(mlx) = %q, %v; want mlx-community/Qwen3.5-4B-MLX-4bit", got, err)
+	}
+
+	// Custom build names without parameter tokens still win over known heavy 27B models.
+	customInfo := ollamaInfo{
+		Reachable:    true,
+		OpenAICompat: true,
+		Models:       []string{"mlx-community/Qwen3.5-27B-MLX-4bit", "custom-local-build"},
+	}
+	got, err = chatModel(config.SystemAgentConfig{}, customInfo)
+	if err != nil || got != "custom-local-build" {
+		t.Fatalf("chatModel(custom) = %q, %v; want custom-local-build", got, err)
+	}
+
+	// Reasoning-only responses from mlx-agent/mlx-lm (content empty, reasoning_content filled)
+	// decode instead of failing with empty answer.
+	payload := `{"choices":[{"message":{"content":"","reasoning_content":"Compact answer from custom MLX build"}}]}`
+	text, _, _, err := decodeChatResponse(strings.NewReader(payload), "custom-local-build", time.Now())
+	if err != nil || text != "Compact answer from custom MLX build" {
+		t.Fatalf("decodeChatResponse(reasoning_content) = %q, %v", text, err)
 	}
 }
