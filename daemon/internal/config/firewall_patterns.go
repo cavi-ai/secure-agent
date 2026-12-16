@@ -2,43 +2,24 @@ package config
 
 import (
 	"fmt"
-	"regexp"
 
+	"github.com/cavi-ai/secure-agent/internal/policypack"
 	"go.yaml.in/yaml/v3"
 )
 
 // ValidateFirewallPatterns rejects ambiguous IDs and invalid detectors before
 // any persisted or running policy is changed. Go's regex engine is bounded.
 func ValidateFirewallPatterns(patterns []PatternConfig) error {
-	if len(patterns) > 256 {
-		return fmt.Errorf("at most 256 patterns are allowed")
-	}
-	seen := map[string]bool{}
-	for _, p := range patterns {
-		if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`).MatchString(p.ID) || p.ID == "entropy" || seen[p.ID] {
-			return fmt.Errorf("invalid or duplicate pattern ID")
-		}
-		seen[p.ID] = true
-		if p.Mode != "monitor" && p.Mode != "block" {
-			return fmt.Errorf("pattern %s: mode must be monitor or block", p.ID)
-		}
-		switch p.Type {
-		case "", "unknown", "vendor-key", "cloud-key", "private-key", "env-value":
-		default:
-			return fmt.Errorf("pattern %s: unsupported secret type", p.ID)
-		}
-		if len(p.Re) == 0 || len(p.Re) > 4096 {
-			return fmt.Errorf("pattern %s: expression must contain 1..4096 characters", p.ID)
-		}
-		re, err := regexp.Compile(p.Re)
-		if err != nil {
-			return fmt.Errorf("pattern %s: invalid regular expression", p.ID)
-		}
-		if re.MatchString("") {
-			return fmt.Errorf("pattern %s: expression must not match empty text", p.ID)
+	rules := make([]policypack.PatternRule, len(patterns))
+	for i, p := range patterns {
+		rules[i] = policypack.PatternRule{
+			ID:   p.ID,
+			Type: p.Type,
+			Re:   p.Re,
+			Mode: p.Mode,
 		}
 	}
-	return nil
+	return policypack.ValidateFirewallPatterns(rules)
 }
 
 // WriteFirewallPatterns replaces only the pattern list; unrelated overlay keys
