@@ -12,20 +12,8 @@ import (
 	"github.com/cavi-ai/secure-agent/internal/policypack"
 )
 
-func defaultStateDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".local", "state", "secure-agent")
-}
-
 func defaultPolicyConfigPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".config", "secure-agent", "config.yaml")
+	return fleetEnrollConfigPath()
 }
 
 func handlePolicy(args []string) {
@@ -52,7 +40,7 @@ func runPolicyExport(stdout, stderr io.Writer, args []string) int {
 	fs := flag.NewFlagSet("policy export", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	outFlag := fs.String("output", "", "write checksummed YAML pack to path (0600); empty writes to stdout")
-	stateDir := fs.String("state-dir", defaultStateDir(), "state directory containing allowlist.json, expected.json, and firewall-modes.json")
+	stateDir := fs.String("state-dir", "", "policy state directory (default follows firewall.registry.salt_ref)")
 	cfgPath := fs.String("config", defaultPolicyConfigPath(), "optional config overlay YAML containing firewall.patterns")
 	name := fs.String("name", "", "optional team policy pack name")
 	if err := fs.Parse(args); err != nil {
@@ -65,8 +53,8 @@ func runPolicyExport(stdout, stderr io.Writer, args []string) int {
 
 	pack, err := policypack.ExportFromPaths(policypack.ExportOptions{
 		Name:       strings.TrimSpace(*name),
-		StateDir:   strings.TrimSpace(*stateDir),
-		ConfigPath: strings.TrimSpace(*cfgPath),
+		StateDir:   expandHomePath(strings.TrimSpace(*stateDir)),
+		ConfigPath: expandHomePath(strings.TrimSpace(*cfgPath)),
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "policy export: %v\n", err)
@@ -80,7 +68,10 @@ func runPolicyExport(stdout, stderr io.Writer, args []string) int {
 
 	outPath := strings.TrimSpace(*outFlag)
 	if outPath == "" {
-		_, _ = stdout.Write(yamlBytes)
+		if _, err := stdout.Write(yamlBytes); err != nil {
+			fmt.Fprintf(stderr, "policy export: %v\n", err)
+			return 1
+		}
 		return 0
 	}
 	outPath = expandHomePath(outPath)
@@ -88,7 +79,7 @@ func runPolicyExport(stdout, stderr io.Writer, args []string) int {
 		fmt.Fprintf(stderr, "policy export: %v\n", err)
 		return 1
 	}
-	if err := os.WriteFile(outPath, yamlBytes, 0o600); err != nil {
+	if err := writePolicyExport(outPath, yamlBytes); err != nil {
 		fmt.Fprintf(stderr, "policy export: %v\n", err)
 		return 1
 	}
@@ -96,11 +87,30 @@ func runPolicyExport(stdout, stderr io.Writer, args []string) int {
 	return 0
 }
 
+func writePolicyExport(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".policy-pack-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
 func runPolicyImport(stdout, stderr io.Writer, args []string) int {
 	fs := flag.NewFlagSet("policy import", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dryRun := fs.Bool("dry-run", false, "validate pack and preview changes without modifying disk (required)")
-	stateDir := fs.String("state-dir", defaultStateDir(), "state directory containing local policy JSON files")
+	stateDir := fs.String("state-dir", "", "policy state directory (default follows firewall.registry.salt_ref)")
 	cfgPath := fs.String("config", defaultPolicyConfigPath(), "optional config overlay YAML containing firewall.patterns")
 	jsonOut := fs.Bool("json", false, "emit JSON dry-run summary")
 	fileFlag := fs.String("file", "", "YAML policy pack file to validate")
@@ -136,9 +146,9 @@ func runPolicyImport(stdout, stderr io.Writer, args []string) int {
 		return 1
 	}
 
-	current, err := policypack.ExportFromPaths(policypack.ExportOptions{
-		StateDir:   strings.TrimSpace(*stateDir),
-		ConfigPath: strings.TrimSpace(*cfgPath),
+	current, err := policypack.ReadFromPaths(policypack.ExportOptions{
+		StateDir:   expandHomePath(strings.TrimSpace(*stateDir)),
+		ConfigPath: expandHomePath(strings.TrimSpace(*cfgPath)),
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "policy import: inspect current policy: %v\n", err)
@@ -149,7 +159,10 @@ func runPolicyImport(stdout, stderr io.Writer, args []string) int {
 	if *jsonOut {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(sum)
+		if err := enc.Encode(sum); err != nil {
+			fmt.Fprintf(stderr, "policy import: %v\n", err)
+			return 1
+		}
 		return 0
 	}
 
