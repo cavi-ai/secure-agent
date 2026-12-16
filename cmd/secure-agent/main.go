@@ -160,7 +160,7 @@ func printUsage() {
 	fmt.Println("  secure-agent service status              Show the headless service state")
 	fmt.Println("  secure-agent stop [--run-record path]    Record an owner stop intent, then SIGTERM the run record's daemon once the socket's kernel peer is that pid (macOS; refused while the app runs it)")
 	fmt.Println("  secure-agent telemetry repair            Ask the menu bar app to re-register its file-telemetry helper; exit 1 unless it runs within 60 s")
-	fmt.Println("  secure-agent verify-mirror [--path <file>] [--json]  Verify hash-chained forensic flag mirror JSONL integrity")
+	fmt.Println("  secure-agent verify-mirror [--path <file>] [--json] [--expected-head <sha256>]  Verify a forensic flag mirror chain and optionally compare its head with a recorded checkpoint")
 }
 
 // queryFlag parses a "--name value" pair from args; returns def when absent.

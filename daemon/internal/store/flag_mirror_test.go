@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
+	"github.com/cavi-ai/secure-agent/internal/mirrorchain"
 )
 
 func TestFlagMirrorsHaveIndependentRotationLimits(t *testing.T) {
@@ -69,6 +71,55 @@ func assertMirrorIDs(t *testing.T, path string, want ...string) {
 	var extra model.Flag
 	if err := decoder.Decode(&extra); err != io.EOF {
 		t.Fatalf("unexpected extra mirror record: %+v, error: %v", extra, err)
+	}
+}
+
+func TestFlagMirrorReopensWithLegacyOrIncompleteData(t *testing.T) {
+	t.Parallel()
+	sealed, _, err := mirrorchain.SealLine([]byte(`{"id":"before"}`), mirrorchain.Genesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"legacy", []byte("{\"id\":\"before\"}\n")},
+		{"missing newline", sealed},
+		{"partial record", []byte(`{"id":"before"`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.jsonl")
+			if err := os.WriteFile(path, tc.data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			previous := []byte("previous rotation\n")
+			if err := os.WriteFile(path+".1", previous, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mirror, err := openFlagMirror(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mirror.close()
+			if err := mirror.append(model.Flag{ID: "after"}); err != nil {
+				t.Fatal(err)
+			}
+			if result, err := VerifyFlagMirror(path); err != nil || !result.Valid || result.Entries != 1 {
+				t.Fatalf("new segment: %+v, %v", result, err)
+			}
+			assertMirrorIDs(t, path, "after")
+			archives, err := filepath.Glob(path + ".unverified-*")
+			if err != nil || len(archives) != 1 {
+				t.Fatalf("preserved archives: %v, %v", archives, err)
+			}
+			if original, err := os.ReadFile(archives[0]); err != nil || !bytes.Equal(original, tc.data) {
+				t.Fatalf("original mirror was not preserved: %v", err)
+			}
+			if original, err := os.ReadFile(path + ".1"); err != nil || !bytes.Equal(original, previous) {
+				t.Fatalf("previous rotation was not preserved: %v", err)
+			}
+		})
 	}
 }
 

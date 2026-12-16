@@ -65,6 +65,28 @@ func TestVerifyMirrorCLI(t *testing.T) {
 		}
 	})
 
+	t.Run("recorded checkpoint", func(t *testing.T) {
+		checkpoint, err := mirrorchain.VerifyFile(validPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := runVerifyMirror(&out, &errBuf, []string{"--expected-head", checkpoint.HeadSHA256, validPath}); code != 0 {
+			t.Fatalf("matching checkpoint: exit %d, stderr=%q", code, errBuf.String())
+		}
+		earlier := filepath.Join(dir, "earlier.jsonl")
+		writeChainedMirrorFixture(t, earlier, []string{`{"id":"f1","rule":"proxy-secret-leak"}`})
+		out.Reset()
+		code := runVerifyMirror(&out, &errBuf, []string{"--json", "--expected-head", checkpoint.HeadSHA256, earlier})
+		var res mirrorchain.Result
+		if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		if code != 1 || res.Valid || !strings.Contains(res.Error, "expected checkpoint") {
+			t.Fatalf("different checkpoint: exit %d, result %+v", code, res)
+		}
+	})
+
 	t.Run("tampered middle line plain and json", func(t *testing.T) {
 		tamperedPath := filepath.Join(dir, "tampered.jsonl")
 		raw, err := os.ReadFile(validPath)
