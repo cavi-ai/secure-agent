@@ -24,7 +24,7 @@ function createTelemetryRefresh({ store, state, actions }) {
     };
     const grab = async (key, path, ownsResult = current) => {
       if (state.sessionEnded) return null;
-      try {
+      const attempt = async () => {
         const r = await actions.apiFetch(path);
         if (state.sessionEnded) return null;
         if (!ownsResult()) return null;
@@ -34,7 +34,18 @@ function createTelemetryRefresh({ store, state, actions }) {
         if (!actions.isConsoleReport(key, value)) { actions.reportFailed(key, 'Invalid response'); return null; }
         if (key !== 'snapshot') actions.reportSucceeded(key);
         return value;
-      } catch {
+      };
+      try {
+        return await attempt();
+      } catch (err) {
+        if (key === 'snapshot' && !state.sessionEnded && ownsResult() && err?.name === 'AbortError' && /timed out/i.test(err.message || '')) {
+          try {
+            return await attempt();
+          } catch {
+            if (ownsResult()) actions.reportFailed(key, 'Request timed out');
+            return null;
+          }
+        }
         if (ownsResult()) actions.reportFailed(key, 'Request failed or response unreadable');
         return null;
       }

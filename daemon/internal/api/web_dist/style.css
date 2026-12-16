@@ -149,7 +149,7 @@ body {
 .sidebar-control-slot:has(#btn-session-sidebar-toggle:not([hidden])) { min-height: calc(2 * var(--sidebar-control-size) + 4px); }
 /* The toggle centers on the title's first line box (1.15 × --title-size). */
 .sidebar-controls { position: fixed; top: calc(var(--page-top) + (1.15 * var(--title-size) - var(--sidebar-control-size)) / 2); left: calc(var(--navigation-offset) + var(--page-gutter)); z-index: 70; display: flex; flex-direction: column; gap: 4px; }
-.sidebar-controls .btn { width: var(--sidebar-control-size); min-width: var(--sidebar-control-size); height: var(--sidebar-control-size); padding: 0; background: var(--bg-1); border-color: var(--line); }
+.sidebar-controls .btn { width: var(--sidebar-control-size); min-width: var(--sidebar-control-size); height: var(--sidebar-control-size); padding: 0; justify-content: center; background: var(--bg-1); border-color: var(--line); box-shadow: var(--sh-1); }
 .sidebar-controls .btn:hover { background: var(--bg-3); }
 .sidebar-controls [hidden] { display: none; }
 .sidebar-controls .icon { width: 16px; height: 16px; }
@@ -204,7 +204,7 @@ a.btn { text-decoration: none; }
 .btn:hover { background: var(--bg-3); border-color: var(--brand); }
 .btn:active { transform: translateY(1px); }
 .btn-ghost { background: var(--bg-1); }
-.btn-icon { padding: 8px; }
+.btn-icon { padding: 8px; justify-content: center; }
 .btn-primary { background: var(--action); border-color: var(--action); color: white; }
 .btn-primary:hover { background: var(--action-hover); border-color: var(--action-hover); }
 .btn-danger { color: var(--bad); border-color: hsl(348 84% 63% / 0.4); background: var(--bad-bg); }
@@ -980,7 +980,7 @@ html.recent-work-navigation { overflow-anchor: none; }
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 15px 20px; border-bottom: 1px solid var(--line); flex: none;
 }
-.drawer-head h3 { display: flex; align-items: center; gap: 9px; font-size: 0.95rem; font-weight: 650; flex: 1 1 auto; min-width: 0; }
+.drawer-head h3 { display: flex; align-items: center; gap: 9px; font-size: 0.95rem; line-height: 1.3; font-weight: 650; flex: 1 1 auto; min-width: 0; }
 #drawer-title-text { min-width: 0; overflow-wrap: anywhere; }
 .drawer-head .drawer-back { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-actions { display: flex; gap: 8px; }

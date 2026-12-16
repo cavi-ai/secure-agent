@@ -352,3 +352,88 @@ test('Subtabs role="tablist" supports ArrowRight, ArrowLeft, Home, and End navig
   assert.equal(doc.activeElement, tab1);
   assert.equal(tab1.clicks, 2);
 });
+
+test('CSS centers sidebar and icon buttons and sets drawer heading line-height', () => {
+  const css = readWeb('style.css');
+  assert.match(css, /\.sidebar-controls \.btn\s*\{[^}]*justify-content:\s*center[^}]*box-shadow:\s*var\(--sh-1\)/);
+  assert.match(css, /\.btn-icon\s*\{[^}]*justify-content:\s*center/);
+  assert.match(css, /\.drawer-head h3\s*\{[^}]*line-height:\s*1\.3/);
+});
+
+test('consoleAuth translates request timeout aborts into descriptive AbortError messages', async () => {
+  const ctx = vm.createContext({ AbortController, DOMException, Headers, setTimeout, clearTimeout });
+  vm.runInContext(readWeb('console-auth.js'), ctx);
+  const auth = ctx.createConsoleAuth({
+    token: 'tok',
+    fetchImpl: (_, init) => new Promise((_, reject) => {
+      init.signal.addEventListener('abort', () => reject(new DOMException('Fetch is aborted', 'AbortError')));
+    }),
+  });
+  await assert.rejects(auth.fetch('/incidents?id=x', { timeoutMs: 5 }), (err) => {
+    assert.equal(err.name, 'AbortError');
+    assert.match(err.message, /timed out/i);
+    assert.doesNotMatch(err.message, /Fetch is aborted/);
+    return true;
+  });
+});
+
+test('telemetry-refresh retries /snapshot once on timeout AbortError without flashing unreachable', async () => {
+  let snapshotAttempts = 0;
+  const connStates = [];
+  const failures = [];
+  const ctx = {
+    window: { SA: {} },
+    URLSearchParams,
+    sessionEnded: false,
+    handoffGeneration: 0,
+    reviewCursor: '',
+    timelineSession: null,
+    booted: true,
+    PANELS: [['flags']],
+    SLOW_ONLY: new Set(),
+    eventHistoryPage: { loading: false },
+    telemetryData: { status: { uptime: 'prior' }, flags: [], events: [] },
+    isFlagsFiltered: () => false,
+    isEventsFiltered: () => false,
+    homeGroupOpen: () => false,
+    parseUptimeSec: () => 10,
+    syncHistoryViews() {},
+    sparkIngestEvents() {},
+    renderReportHealth() {},
+    renderSnapshotHealth() {},
+    reconcileRetriage() {},
+    loadSpend() {},
+    noteEndpointFailure() {},
+    reportSucceeded() {},
+    reportFailed: (k, msg) => failures.push([k, msg]),
+    showToast() {},
+    resetEventFreshness() {},
+    fillFamilyDrawer() {},
+    markDirty() {},
+    renderAll() {},
+    openConsoleContext: async () => {},
+    isConsoleReport: () => true,
+    setConnState: (s) => connStates.push(s),
+    apiFetch: async (path) => {
+      if (path === '/snapshot') {
+        snapshotAttempts++;
+        if (snapshotAttempts === 1) throw new DOMException('Request timed out — Secure Agent may be busy', 'AbortError');
+        return { ok: true, status: 200, json: async () => ({ status: { uptime: '10s' }, flags: [], events: [] }) };
+      }
+      return { ok: true, status: 200, json: async () => ([]) };
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(readWeb('telemetry-store.js'), ctx);
+  ctx.telemetryStore = ctx.createTelemetryStore(ctx.telemetryData);
+  vm.runInContext(readWeb('report-health.js'), ctx);
+  ctx.reportHealth = ctx.createConsoleReportHealth();
+  const trCtx = vm.createContext({ URLSearchParams });
+  vm.runInContext(readWeb('telemetry-refresh.js'), trCtx);
+  const refresh = trCtx.createTelemetryRefresh({ store: ctx.telemetryStore, state: ctx, actions: ctx });
+
+  await refresh.fetchTelemetry({ slow: false });
+  assert.equal(snapshotAttempts, 2);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(connStates, ['ok']);
+});
