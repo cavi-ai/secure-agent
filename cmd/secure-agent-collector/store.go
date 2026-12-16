@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -231,6 +232,17 @@ func NewStore(dir string) (*Store, error) {
 	return newStoreWithLog(newJSONLLog(dir, logMaxBytes, logKeepRotated))
 }
 
+func NewStoreWithStorage(dir, storage string) (*Store, error) {
+	switch strings.ToLower(strings.TrimSpace(storage)) {
+	case "", "jsonl":
+		return NewStore(dir)
+	case "sqlite":
+		return newStoreWithSQLiteLog(filepath.Join(dir, "collector.db"), defaultSQLiteMaxRowsPerNode)
+	default:
+		return nil, fmt.Errorf("unknown storage backend %q (want jsonl or sqlite)", storage)
+	}
+}
+
 func newStoreWithLog(l *jsonlLog) (*Store, error) {
 	s := &Store{log: l, nodes: map[string]*nodeRuntime{}}
 	if err := l.replay(s); err != nil {
@@ -238,6 +250,27 @@ func newStoreWithLog(l *jsonlLog) (*Store, error) {
 	}
 	l.saveCheckpoint = s.saveCheckpoint
 	return s, nil
+}
+
+func newStoreWithSQLiteLog(dbPath string, maxRowsPerNode int) (*Store, error) {
+	l, err := openSQLiteLog(dbPath, maxRowsPerNode)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{log: l, nodes: map[string]*nodeRuntime{}}
+	if err := l.replay(s); err != nil {
+		_ = l.Close()
+		return nil, err
+	}
+	l.snapshotNode = s.snapshotNode
+	return s, nil
+}
+
+func (s *Store) Close() error {
+	if c, ok := s.log.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
 }
 
 // Append stores one verified envelope and folds it into the rollup. An
