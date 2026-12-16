@@ -21,6 +21,8 @@ struct ConsoleView: View {
     /// How many session cards the glance shows. Three is enough to answer
     /// "what is running" without becoming a list.
     private let maxSessionCards = 3
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var confirmKillTarget: (pid: Int32, title: String)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -37,6 +39,21 @@ struct ConsoleView: View {
         .frame(width: 340)
         .background(Color.appSurface)
         .preferredColorScheme(.dark)
+        .confirmationDialog(
+            "Terminate session?",
+            isPresented: Binding(get: { confirmKillTarget != nil }, set: { if !$0 { confirmKillTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Terminate session", role: .destructive) {
+                if let target = confirmKillTarget {
+                    state.kill(pid: target.pid)
+                    confirmKillTarget = nil
+                }
+            }
+            Button("Cancel", role: .cancel) { confirmKillTarget = nil }
+        } message: {
+            Text("Send a terminate signal to \(confirmKillTarget?.title ?? "this session") and its child processes?")
+        }
     }
 
     // MARK: sections
@@ -146,9 +163,15 @@ struct ConsoleView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button { state.clearAdvisorNotice() } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(minWidth: 22, minHeight: 22)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(.tertiary)
+            .buttonStyle(.plain)
+            .foregroundStyle(.tertiary)
+            .accessibilityLabel("Dismiss notice")
+            .help("Dismiss notice")
         }
         .padding(10)
         .background(Color.brand.opacity(0.08))
@@ -253,7 +276,7 @@ struct ConsoleView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(m.color.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .animation(.easeInOut(duration: 0.25), value: m.title)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: m.title)
     }
 
     private func heroFlagBlock(_ flag: FlagModel, lines: [String], action: AppState.HeroAction?, label: String?) -> some View {
@@ -595,14 +618,15 @@ struct ConsoleView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Open \(agent.name) session in \(agent.cardTitle)")
             .help(agent.sessionID?.isEmpty == false ? "Open this session in the console" : "Session identity unavailable — open the session list")
-            Button { state.kill(pid: agent.pid) } label: {
+            Button { confirmKillTarget = (agent.pid, agent.cardTitle) } label: {
                 Image(systemName: "power")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color.bad)
-                    .padding(4)
+                    .frame(minWidth: 24, minHeight: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Terminate \(agent.name) session in \(agent.cardTitle)")
             .help("Terminate this session's process tree")
         }
         .padding(8)
@@ -704,27 +728,35 @@ struct ConsoleView: View {
                     Text("The console is served by the loopback inspection proxy (127.0.0.1) — it also inspects agent egress for secret leaks, in monitor mode (nothing is blocked). Turning it on restarts the background monitor for a second.")
                 }
             }
-            HStack(spacing: 18) {
+            HStack(spacing: 12) {
                 Spacer()
                 Button { SettingsWindowController.shared.show(state: state) } label: {
                     Image(systemName: "gearshape").font(.system(size: 13))
-                }.buttonStyle(.borderless).help("Settings").accessibilityLabel("Settings")
+                }
+                .buttonStyle(FooterIconButtonStyle())
+                .help("Settings (⌘,)")
+                .accessibilityLabel("Settings")
+                .keyboardShortcut(",", modifiers: .command)
                 Button { state.togglePause() } label: {
                     Image(systemName: state.isPaused ? "play.circle" : "pause.circle").font(.system(size: 14))
-                }.buttonStyle(.borderless).help(state.isPaused ? "Resume alerts" : "Pause alerts")
-                    .accessibilityLabel(state.isPaused ? "Resume alerts" : "Pause alerts")
+                }
+                .buttonStyle(FooterIconButtonStyle())
+                .help(state.isPaused ? "Resume alerts" : "Pause alerts")
+                .accessibilityLabel(state.isPaused ? "Resume alerts" : "Pause alerts")
                 Button { state.refresh() } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 13))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(FooterIconButtonStyle())
                 .disabled(state.isPaused)
-                .help(state.isPaused ? "Paused — resume to refresh" : "Refresh")
+                .help(state.isPaused ? "Paused — resume to refresh" : "Refresh (⌘R)")
                 .accessibilityLabel("Refresh")
+                .keyboardShortcut("r", modifiers: .command)
                 Button { NSApp.terminate(nil) } label: {
                     Image(systemName: "power").font(.system(size: 13))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(FooterIconButtonStyle())
                 .help("Quit Secure Agent (⌘Q)")
+                .accessibilityLabel("Quit Secure Agent")
                 .keyboardShortcut("q", modifiers: .command)
             }
         }
@@ -872,5 +904,30 @@ enum ByteCount {
     static func short(_ bytes: UInt64?) -> String? {
         guard let bytes, bytes > 0 else { return nil }
         return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .memory)
+    }
+}
+
+private struct FooterIconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        FooterIconBody(configuration: configuration)
+    }
+
+    private struct FooterIconBody: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var isHovering = false
+
+        var body: some View {
+            configuration.label
+                .frame(minWidth: 28, minHeight: 26)
+                .foregroundStyle(isEnabled ? (isHovering ? .primary : .secondary) : .quaternary)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(isHovering && isEnabled ? 0.08 : 0))
+                )
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(Rectangle())
+                .onHover { isHovering = $0 }
+        }
     }
 }

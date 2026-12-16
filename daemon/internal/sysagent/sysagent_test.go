@@ -28,7 +28,7 @@ func TestChatReportsServerUsageAndMeasuredReplyTime(t *testing.T) {
 		body := `{"choices":[{"message":{"content":"Answer"}}],"usage":{"prompt_tokens":80,"completion_tokens":20},"prompt_eval_duration":2000000000,"eval_duration":1000000000}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})}
-	answer, usage, err := chat(context.Background(), client, "http://localhost", "qwen3", []chatMessage{{Role: "user", Content: "Hi"}})
+	answer, usage, err := chat(context.Background(), client, "http://localhost", "qwen3", []chatMessage{{Role: "user", Content: "Hi"}}, true)
 	if err != nil || answer != "Answer" || usage == nil || usage.PromptTokens != 80 || usage.CompletionTokens != 20 ||
 		usage.PromptTokensPerSecond != 40 || usage.OutputTokensPerSecond != 20 || usage.ElapsedMS < 0 || usage.ToolCalls != 0 {
 		t.Fatalf("answer=%q usage=%+v err=%v", answer, usage, err)
@@ -601,5 +601,52 @@ func TestRecoverClosesRunsAStoppedDaemonLeft(t *testing.T) {
 	}
 	if got, _ := st.GetSysAgentPlan(p.ID); got.Status != "failed" {
 		t.Fatalf("plan = %+v", got)
+	}
+}
+
+func TestProbeOpenAICompatAndCompactAutoSelection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{
+				{"id": "mlx-community/Qwen3.5-4B-MLX-4bit"},
+				{"id": "bge-large-embed"},
+				{"id": "0555d34cb1ed80c0e61a5635194c70027b4c2ff3"},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	info := probe(context.Background(), srv.Client(), srv.URL)
+	if !info.Reachable || !info.OpenAICompat {
+		t.Fatalf("probe = %+v, want Reachable & OpenAICompat", info)
+	}
+	if len(info.Models) != 1 || info.Models[0] != "mlx-community/Qwen3.5-4B-MLX-4bit" {
+		t.Fatalf("models = %v, want only compact chat model", info.Models)
+	}
+
+	ollamaInfoCompact := ollamaInfo{
+		Reachable: true,
+		Models:    []string{"aaa-heavy:27b", "llama3.2:3b", "qwen3.5:9b"},
+		Sizes: map[string]int64{
+			"aaa-heavy:27b": 18_000_000_000,
+			"llama3.2:3b":   2_000_000_000,
+			"qwen3.5:9b":    5_950_000_000,
+		},
+	}
+	got, err := chatModel(config.SystemAgentConfig{}, ollamaInfoCompact)
+	if err != nil || got != "qwen3.5:9b" {
+		t.Fatalf("chatModel = %q, %v; want qwen3.5:9b (compact <= 8 GB over 27b)", got, err)
+	}
+
+	withThink, err := marshalChatRequest("m", []chatMessage{{Role: "user", Content: "hi"}}, nil, true)
+	if err != nil || !strings.Contains(string(withThink), `"think":false`) {
+		t.Fatalf("ollama request = %s, err=%v", withThink, err)
+	}
+	noThink, err := marshalChatRequest("m", []chatMessage{{Role: "user", Content: "hi"}}, nil, false)
+	if err != nil || strings.Contains(string(noThink), `"think"`) {
+		t.Fatalf("openai-compat request must omit think: %s, err=%v", noThink, err)
 	}
 }
