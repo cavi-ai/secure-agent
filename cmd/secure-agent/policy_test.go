@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cavi-ai/secure-agent/internal/policypack"
 )
 
 func TestPolicyImportDryRunRejectsInvalidRules(t *testing.T) {
@@ -73,6 +76,10 @@ func TestPolicyImportDryRunRejectsInvalidRules(t *testing.T) {
 			name: "checksum mismatch",
 			yaml: "version: 1\nname: bad-sha\nsha256: 0000000000000000000000000000000000000000000000000000000000000000\nallowlist:\n  claude:\n    - api.anthropic.com\n",
 		},
+		{
+			name: "missing checksum",
+			yaml: "version: 1\nname: unsigned\nallowlist:\n  claude:\n    - service.example.com\n",
+		},
 	}
 
 	for _, tc := range cases {
@@ -106,6 +113,41 @@ func TestPolicyImportDryRunRejectsInvalidRules(t *testing.T) {
 	})
 }
 
+func TestPolicyExportReadsDaemonPolicyPaths(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "daemon-policy")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "overlay.yaml")
+	data := fmt.Sprintf("firewall:\n  registry:\n    salt_ref: %q\n", filepath.Join(state, "fw-salt"))
+	for path, contents := range map[string]string{
+		cfg: data,
+		filepath.Join(state, "allowlist-overrides.json"): `{"claude":["service.example.com"]}`,
+		filepath.Join(state, "firewall-modes.json"):      `{"entropy":"block"}`,
+	} {
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("SECURE_AGENT_CONFIG", cfg)
+
+	var output, diagnostic bytes.Buffer
+	if code := runPolicyExport(&output, &diagnostic, nil); code != 0 {
+		t.Fatalf("export exited %d: %s", code, diagnostic.String())
+	}
+	pack, err := policypack.ParseYAML(output.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hosts := pack.Allowlist["claude"]; len(hosts) != 1 || hosts[0] != "service.example.com" {
+		t.Fatalf("daemon allowlist missing: %v", hosts)
+	}
+	if pack.FirewallModes["entropy"] != "block" {
+		t.Fatalf("daemon entropy mode missing: %v", pack.FirewallModes)
+	}
+}
+
 func TestPolicyExportAndDryRunImportRoundTrip(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -114,7 +156,7 @@ func TestPolicyExportAndDryRunImportRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(filepath.Join(srcState, "allowlist.json"), []byte(`{"claude":["api.anthropic.com","statsig.anthropic.com"]}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(srcState, "allowlist-overrides.json"), []byte(`{"claude":["api.anthropic.com","statsig.anthropic.com"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(srcState, "expected.json"), []byte(`[{"agent":"claude","reader":"tool","path":"~/.config/gh/hosts.yml","dest":"api.github.com","created_at":"2026-12-01T00:00:00Z"}]`), 0o600); err != nil {
@@ -130,6 +172,12 @@ func TestPolicyExportAndDryRunImportRoundTrip(t *testing.T) {
 	}
 
 	packPath := filepath.Join(dir, "team-pack.yaml")
+	if err := os.WriteFile(packPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(packPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var expOut, expErr bytes.Buffer
 	expCode := runPolicyExport(&expOut, &expErr, []string{
 		"--state-dir", srcState,

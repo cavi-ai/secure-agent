@@ -191,7 +191,7 @@ func Validate(p PolicyPack) error {
 		return err
 	}
 	for id, mode := range p.FirewallModes {
-		if !patternIDRE.MatchString(id) || id == "entropy" {
+		if !patternIDRE.MatchString(id) {
 			return fmt.Errorf("invalid firewall rule ID %q", id)
 		}
 		if mode != "monitor" && mode != "block" {
@@ -248,9 +248,6 @@ func Normalize(p PolicyPack) PolicyPack {
 			clean := make([]string, 0, len(hosts))
 			for _, h := range hosts {
 				nh := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
-				if nh == "" {
-					continue
-				}
 				if _, ok := seen[nh]; ok {
 					continue
 				}
@@ -274,8 +271,8 @@ func Normalize(p PolicyPack) PolicyPack {
 			nr := ExpectedRule{
 				Scope:  strings.TrimSpace(r.Scope),
 				Agent:  strings.TrimSpace(r.Agent),
-				Reader: strings.TrimSpace(r.Reader),
-				Path:   strings.TrimSpace(r.Path),
+				Reader: r.Reader,
+				Path:   r.Path,
 				Dest:   strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r.Dest), ".")),
 			}
 			k := expKey{nr.Scope, nr.Agent, nr.Reader, nr.Path, nr.Dest}
@@ -382,23 +379,59 @@ func ParseYAML(data []byte) (PolicyPack, error) {
 	if err != nil {
 		return PolicyPack{}, err
 	}
-	if norm.SHA256 != "" && norm.SHA256 != computed {
+	if norm.SHA256 == "" {
+		return PolicyPack{}, errors.New("policy pack sha256 is required")
+	}
+	if norm.SHA256 != computed {
 		return PolicyPack{}, fmt.Errorf("policy pack sha256 mismatch: got %s, computed %s", norm.SHA256, computed)
 	}
 	norm.SHA256 = computed
 	return norm, nil
 }
 
-// ExportFromPaths reads persisted policy state files under opts.StateDir and
-// optional firewall patterns from opts.ConfigPath and returns a sealed pack.
-func ExportFromPaths(opts ExportOptions) (PolicyPack, error) {
+// ReadFromPaths reads the current policy without applying portable pack validation.
+func ReadFromPaths(opts ExportOptions) (PolicyPack, error) {
 	pack := PolicyPack{
 		Version: SchemaVersion,
 		Name:    strings.TrimSpace(opts.Name),
 	}
+	dir := strings.TrimSpace(opts.StateDir)
+	if cfgPath := strings.TrimSpace(opts.ConfigPath); cfgPath != "" {
+		if data, err := os.ReadFile(cfgPath); err == nil {
+			var doc struct {
+				Firewall struct {
+					Patterns []PatternRule `yaml:"patterns"`
+					Registry struct {
+						SaltRef string `yaml:"salt_ref"`
+					} `yaml:"registry"`
+				} `yaml:"firewall"`
+			}
+			if err := yaml.Unmarshal(data, &doc); err != nil {
+				return PolicyPack{}, fmt.Errorf("decode %s: %w", cfgPath, err)
+			}
+			pack.FirewallPatterns = doc.Firewall.Patterns
+			if ref := doc.Firewall.Registry.SaltRef; dir == "" && ref != "" {
+				if suffix, ok := strings.CutPrefix(ref, "~/"); ok {
+					if home, err := os.UserHomeDir(); err == nil {
+						ref = filepath.Join(home, suffix)
+					}
+				} else {
+					ref = os.ExpandEnv(ref)
+				}
+				dir = filepath.Dir(ref)
+			}
+		} else if !os.IsNotExist(err) {
+			return PolicyPack{}, fmt.Errorf("read %s: %w", cfgPath, err)
+		}
+	}
+	if dir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			dir = filepath.Join(home, ".config", "secure-agent")
+		}
+	}
 
-	if dir := strings.TrimSpace(opts.StateDir); dir != "" {
-		allowPath := filepath.Join(dir, "allowlist.json")
+	if dir != "" {
+		allowPath := filepath.Join(dir, "allowlist-overrides.json")
 		if data, err := os.ReadFile(allowPath); err == nil {
 			var allow map[string][]string
 			if err := json.Unmarshal(data, &allow); err != nil || allow == nil {
@@ -432,23 +465,15 @@ func ExportFromPaths(opts ExportOptions) (PolicyPack, error) {
 		}
 	}
 
-	if cfgPath := strings.TrimSpace(opts.ConfigPath); cfgPath != "" {
-		if data, err := os.ReadFile(cfgPath); err == nil {
-			var doc struct {
-				Firewall struct {
-					Patterns []PatternRule `yaml:"patterns"`
-				} `yaml:"firewall"`
-			}
-			if err := yaml.Unmarshal(data, &doc); err != nil {
-				return PolicyPack{}, fmt.Errorf("decode %s: %w", cfgPath, err)
-			}
-			pack.FirewallPatterns = doc.Firewall.Patterns
-		} else if !os.IsNotExist(err) {
-			return PolicyPack{}, fmt.Errorf("read %s: %w", cfgPath, err)
-		}
-	}
+	return Normalize(pack), nil
+}
 
-	norm := Normalize(pack)
+// ExportFromPaths reads the current policy and returns a validated, sealed pack.
+func ExportFromPaths(opts ExportOptions) (PolicyPack, error) {
+	norm, err := ReadFromPaths(opts)
+	if err != nil {
+		return PolicyPack{}, err
+	}
 	if err := Validate(norm); err != nil {
 		return PolicyPack{}, err
 	}

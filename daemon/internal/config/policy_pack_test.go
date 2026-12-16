@@ -29,7 +29,7 @@ func TestExportAndValidatePolicyPackYAML(t *testing.T) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stateDir, "allowlist.json"), []byte(`{"claude":["api.anthropic.com"]}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(stateDir, "allowlist-overrides.json"), []byte(`{"claude":["api.anthropic.com"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(stateDir, "firewall-modes.json"), []byte(`{"aws-key":"block"}`), 0o600); err != nil {
