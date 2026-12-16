@@ -58,7 +58,7 @@ func worktreePrompt(req model.WorktreeAdviceRequest) string {
 		if len(s) > maxEvidenceLine {
 			s = s[:maxEvidenceLine] + "…"
 		}
-		ev.WriteString(strings.NewReplacer("\n", " ", "<", "‹").Replace(s))
+		ev.WriteString(sanitizeEvidenceLine(s))
 		ev.WriteString("\n")
 	}
 	section := func(title string, items []string, limit int) {

@@ -44,7 +44,7 @@ func projectPrompt(req model.ProjectCleanupRequest) string {
 		if len(s) > maxEvidenceLine {
 			s = s[:maxEvidenceLine] + "…"
 		}
-		ev.WriteString(strings.ReplaceAll(s, "\n", " "))
+		ev.WriteString(sanitizeEvidenceLine(s))
 		ev.WriteString("\n")
 	}
 	line("project: " + req.Project)
