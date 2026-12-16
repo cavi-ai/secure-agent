@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,41 +22,110 @@ type ollamaInfo struct {
 	Reachable    bool
 	Version      string
 	Models       []string
+	Sizes        map[string]int64
 	Capabilities map[string][]string
+	OpenAICompat bool
 	Err          string
 }
 
 // probeTimeout bounds one probe: the console waits on it.
 const probeTimeout = 1500 * time.Millisecond
 
-// probe asks Ollama for its version and the models it has pulled.
+var (
+	sysNotChatTokens = []string{"embed", "ocr", "rerank", "whisper", "tts", "music", "tokenizer", "encoder", "decoder", "aligner", "spkr"}
+	sysHexIDRE       = regexp.MustCompile(`^[0-9a-f]{10,}$`)
+	sysParamSizeRE   = regexp.MustCompile(`(?i)(?:^|[^0-9a-z])(\d+(?:\.\d+)?)b(?:[^0-9a-z]|$)`)
+)
+
+func isChatModelName(name string) bool {
+	lower := strings.ToLower(name)
+	return !sysHexIDRE.MatchString(lower) && !slices.ContainsFunc(sysNotChatTokens, func(tok string) bool { return strings.Contains(lower, tok) })
+}
+
+func estimateModelBytes(name string) int64 {
+	m := sysParamSizeRE.FindStringSubmatch(name)
+	if len(m) < 2 {
+		return 0
+	}
+	var billions float64
+	if _, err := fmt.Sscanf(m[1], "%f", &billions); err != nil || billions <= 0 {
+		return 0
+	}
+	lower := strings.ToLower(name)
+	bytesPerBillion := 650_000_000.0
+	switch {
+	case strings.Contains(lower, "fp16") || strings.Contains(lower, "bf16") || strings.Contains(lower, "f16"):
+		bytesPerBillion = 2_100_000_000.0
+	case strings.Contains(lower, "8bit") || strings.Contains(lower, "q8") || strings.Contains(lower, "fp8"):
+		bytesPerBillion = 1_150_000_000.0
+	}
+	return int64(billions * bytesPerBillion)
+}
+
+// probe asks Ollama (/api/tags) for its version and pulled models, falling back
+// to OpenAI-compatible GET /v1/models (MLX, LM Studio, llama.cpp).
 func probe(ctx context.Context, client *http.Client, endpoint string) ollamaInfo {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	var tags struct {
 		Models []struct {
 			Name         string   `json:"name"`
+			Size         int64    `json:"size"`
 			Capabilities []string `json:"capabilities"`
 		} `json:"models"`
 	}
-	if err := getJSON(ctx, client, endpoint+"/api/tags", &tags); err != nil {
-		return ollamaInfo{Err: err.Error()}
-	}
-	info := ollamaInfo{Reachable: true, Models: []string{}, Capabilities: map[string][]string{}}
-	for _, m := range tags.Models {
-		if m.Name != "" {
+	if err := getJSON(ctx, client, endpoint+"/api/tags", &tags); err == nil && tags.Models != nil {
+		info := ollamaInfo{
+			Reachable:    true,
+			Models:       []string{},
+			Sizes:        map[string]int64{},
+			Capabilities: map[string][]string{},
+		}
+		for _, m := range tags.Models {
+			if m.Name == "" {
+				continue
+			}
 			info.Models = append(info.Models, m.Name)
 			info.Capabilities[m.Name] = m.Capabilities
+			if m.Size > 0 {
+				info.Sizes[m.Name] = m.Size
+			}
 		}
+		sort.Strings(info.Models)
+		var v struct {
+			Version string `json:"version"`
+		}
+		if getJSON(ctx, client, endpoint+"/api/version", &v) == nil {
+			info.Version = v.Version
+		}
+		return info
+	} else {
+		var list struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err2 := getJSON(ctx, client, endpoint+"/v1/models", &list); err2 == nil && list.Data != nil {
+			info := ollamaInfo{
+				Reachable:    true,
+				Models:       []string{},
+				Sizes:        map[string]int64{},
+				Capabilities: map[string][]string{},
+				OpenAICompat: true,
+			}
+			for _, m := range list.Data {
+				if m.ID != "" && isChatModelName(m.ID) {
+					info.Models = append(info.Models, m.ID)
+				}
+			}
+			sort.Strings(info.Models)
+			return info
+		}
+		if err != nil {
+			return ollamaInfo{Err: err.Error()}
+		}
+		return ollamaInfo{Err: "server did not return a model list"}
 	}
-	sort.Strings(info.Models)
-	var v struct {
-		Version string `json:"version"`
-	}
-	if getJSON(ctx, client, endpoint+"/api/version", &v) == nil {
-		info.Version = v.Version
-	}
-	return info
 }
 
 func getJSON(ctx context.Context, client *http.Client, url string, v any) error {
@@ -71,7 +141,7 @@ func getJSON(ctx context.Context, client *http.Client, url string, v any) error 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s answered %s", url, resp.Status)
 	}
-	return json.NewDecoder(resp.Body).Decode(v)
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v)
 }
 
 // hasModel reports whether name is pulled; "qwen3" matches "qwen3:latest".
@@ -162,18 +232,18 @@ const chatMaxTokens = 3072
 
 var thinkRE = regexp.MustCompile(`(?s)<think>.*?</think>`)
 
-// chat sends msgs to Ollama's OpenAI-compatible endpoint and returns the
+// chat sends msgs to the local OpenAI-compatible endpoint and returns the
 // answer with any reasoning trace removed.
-func chat(ctx context.Context, client *http.Client, endpoint, modelName string, msgs []chatMessage) (string, *model.SysAgentUsage, error) {
-	text, calls, usage, err := chatRound(ctx, client, endpoint, modelName, msgs, nil)
+func chat(ctx context.Context, client *http.Client, endpoint, modelName string, msgs []chatMessage, includeThink bool) (string, *model.SysAgentUsage, error) {
+	text, calls, usage, err := chatRound(ctx, client, endpoint, modelName, msgs, nil, includeThink)
 	if err == nil && (text == "" || len(calls) > 0) {
 		return "", nil, fmt.Errorf("the model returned no final answer")
 	}
 	return text, usage, err
 }
 
-func chatRound(ctx context.Context, client *http.Client, endpoint, modelName string, msgs []chatMessage, tools []chatTool) (string, []chatToolCall, *model.SysAgentUsage, error) {
-	body, err := marshalChatRequest(modelName, msgs, tools)
+func chatRound(ctx context.Context, client *http.Client, endpoint, modelName string, msgs []chatMessage, tools []chatTool, includeThink bool) (string, []chatToolCall, *model.SysAgentUsage, error) {
+	body, err := marshalChatRequest(modelName, msgs, tools, includeThink)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -194,16 +264,18 @@ func chatRound(ctx context.Context, client *http.Client, endpoint, modelName str
 	return decodeChatResponse(resp.Body, modelName, started)
 }
 
-func marshalChatRequest(modelName string, msgs []chatMessage, tools []chatTool) ([]byte, error) {
+func marshalChatRequest(modelName string, msgs []chatMessage, tools []chatTool, includeThink bool) ([]byte, error) {
 	request := map[string]any{
 		"model":       modelName,
 		"messages":    msgs,
 		"temperature": 0.2,
 		"max_tokens":  chatMaxTokens,
 		"stream":      false,
+	}
+	if includeThink {
 		// Ollama's switch for reasoning models (qwen3 et al): answer, do
 		// not spend the budget on a trace.
-		"think": false,
+		request["think"] = false
 	}
 	if len(tools) > 0 {
 		request["tools"] = tools

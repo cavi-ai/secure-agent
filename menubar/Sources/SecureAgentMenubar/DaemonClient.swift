@@ -54,7 +54,7 @@ public protocol DaemonClientProtocol: Sendable {
     func fetchGuardRules() async throws -> [GuardRuleModel]
     func fetchGuardPending() async throws -> [GuardPending]
     @discardableResult func resolveGuard(_ req: GuardResolveRequest) async throws -> GuardResolveReceipt?
-    func killProcess(pid: Int32) async throws -> Bool
+    func killProcess(pid: Int32, startedAt: String?) async throws -> Bool
     func deleteGuardRule(agent: String, ruleID: String) async throws
     func setFirewallMode(rule: String, mode: String) async throws
     func promoteFirewallType(_ secretType: String, mode: String) async throws
@@ -163,9 +163,12 @@ public final class DaemonClient: Sendable {
     /// Returns true only when the daemon's JSON response actually says
     /// `"status":"ok"` — substring matching treated error text containing
     /// "ok" (e.g. "booking conflict") as a successful kill.
-    public func killProcess(pid: Int32) async throws -> Bool {
-        let payload = ["pid": pid]
-        let jsonData = try JSONSerialization.data(withJSONObject: payload)
+    public func killProcess(pid: Int32, startedAt: String? = nil) async throws -> Bool {
+        struct KillRequest: Encodable {
+            let pid: Int32
+            let started_at: String?
+        }
+        let jsonData = try JSONEncoder().encode(KillRequest(pid: pid, started_at: startedAt))
         let body = try await request(method: "POST", path: "/kill", body: jsonData)
         struct KillResp: Decodable { let status: String? }
         guard let resp = try? JSONDecoder().decode(KillResp.self, from: body) else {

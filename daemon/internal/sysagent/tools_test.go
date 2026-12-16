@@ -116,7 +116,7 @@ func TestDebugLogsAreMetadataOnly(t *testing.T) {
 	a.client = &http.Client{Transport: chatRoundTrip(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"private reply marker"}}]}`))}, nil
 	})}
-	_, _, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "user", Content: "private evidence marker"}}, replyScope{})
+	_, _, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "user", Content: "private evidence marker"}}, replyScope{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,11 +132,11 @@ func TestResponseAndRequestBounds(t *testing.T) {
 		requests++
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(strings.Repeat("x", maxChatResponseBytes+1)))}, nil
 	})}
-	if _, _, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "user", Content: "Hi"}}, replyScope{}); err == nil {
+	if _, _, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "user", Content: "Hi"}}, replyScope{}, true); err == nil {
 		t.Fatal("oversized response accepted")
 	}
 	requests = 0
-	if _, _, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "user", Content: strings.Repeat("x", chatContextBytes)}}, replyScope{}); err == nil || requests != 0 {
+	if _, _, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "user", Content: strings.Repeat("x", chatContextBytes)}}, replyScope{}, true); err == nil || requests != 0 {
 		t.Fatal("oversized request crossed HTTP boundary")
 	}
 }
@@ -160,7 +160,7 @@ func TestToolExchangeIsBoundedAndTaskLocal(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(answer))}, nil
 	})}
 	for range 2 {
-		text, usage, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "system", Content: "Procedures"}, {Role: "user", Content: "SSH"}}, replyScope{})
+		text, usage, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "system", Content: "Procedures"}, {Role: "user", Content: "SSH"}}, replyScope{}, true)
 		if err != nil || text != "Answer" || usage.ToolCalls != 1 || usage.PromptTokens != 30 {
 			t.Fatalf("text=%q usage=%+v err=%v", text, usage, err)
 		}
@@ -173,7 +173,7 @@ func TestToolExchangeIsBoundedAndTaskLocal(t *testing.T) {
 		requests++
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"tool_calls":[{"id":"same","type":"function","function":{"name":"inspect_snapshot","arguments":"{}"}}]}}]}`))}, nil
 	})
-	if _, _, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "user", Content: "Hi"}}, replyScope{}); err == nil || requests > maxChatRounds {
+	if _, _, err := a.chatWithTools(context.Background(), "http://localhost", "test", []chatMessage{{Role: "user", Content: "Hi"}}, replyScope{}, true); err == nil || requests > maxChatRounds {
 		t.Fatalf("unbounded tool loop: calls=%d err=%v", requests, err)
 	}
 }

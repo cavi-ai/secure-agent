@@ -59,6 +59,8 @@ public final class SetupManager: ObservableObject {
     /// system_agent.auto_review: new findings go to the agent's review queue.
     @Published public private(set) var systemAgentAutoReview = false
     @Published public private(set) var systemAgentDebug = false
+    @Published public private(set) var systemAgentEndpoint = "http://127.0.0.1:11434"
+    @Published public private(set) var systemAgentModel = ""
     @Published private(set) var autoReviewPolicy = AutoReviewPolicy()
     @Published private(set) var autoReviewPolicyAvailable = true
     /// Last-persisted advisor config (mode/endpoint/model) — the Settings
@@ -285,6 +287,9 @@ public final class SetupManager: ObservableObject {
         systemAgentEnabled = config.flag("enabled", in: "system_agent")
         systemAgentAutoReview = config.flag("auto_review", in: "system_agent")
         systemAgentDebug = config.flag("debug", in: "system_agent")
+        let endpointText = (try? config.scalar("endpoint", in: "system_agent")?.text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? ""
+        systemAgentEndpoint = AdvisorPreferences.normalizedLoopback(endpointText) ?? "http://127.0.0.1:11434"
+        systemAgentModel = (try? config.scalar("model", in: "system_agent")?.text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? ""
         do {
             autoReviewPolicy = try AutoReviewPolicy.read(config.text)
             autoReviewPolicyAvailable = true
@@ -347,6 +352,27 @@ public final class SetupManager: ObservableObject {
         do {
             try configStore.update { try ConfigDocument($0).setting("debug", to: on, in: "system_agent").text }
             systemAgentDebug = on
+        } catch { report(error) }
+    }
+
+    /// Persist a validated loopback endpoint and optional chat model under `system_agent`.
+    public func setSystemAgentConfig(endpoint: String, model: String) {
+        guard let normalized = AdvisorPreferences.normalizedLoopback(endpoint) else {
+            lastError = AdvisorPreferences.PreferenceError.endpoint.localizedDescription
+            return
+        }
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try configStore.update { yaml in
+                var doc = try ConfigDocument(yaml).setting("endpoint", raw: ConfigDocument.quoted(normalized), in: "system_agent")
+                doc = cleanModel.isEmpty
+                    ? try doc.removing("model", in: "system_agent")
+                    : try doc.setting("model", raw: ConfigDocument.quoted(cleanModel), in: "system_agent")
+                return doc.text
+            }
+            systemAgentEndpoint = normalized
+            systemAgentModel = cleanModel
+            lastError = nil
         } catch { report(error) }
     }
 
