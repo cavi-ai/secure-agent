@@ -921,7 +921,7 @@ func (s *Subscriber) assessHost(ctx context.Context, agent, host string) (model.
 	trend := s.sink.TrendFor("", host)
 	var trendLine string
 	if trend.HostKnown {
-		trendLine = fmt.Sprintf("host first seen on this machine %s", trend.HostFirstSeen)
+		trendLine = fmt.Sprintf("host first seen on this machine %s", sanitizeEvidenceLine(trend.HostFirstSeen))
 	} else {
 		trendLine = "host never seen before on this machine"
 	}
@@ -937,7 +937,7 @@ func (s *Subscriber) assessHost(ctx context.Context, agent, host string) (model.
 		user += "\nreverse name: " + name
 	}
 	if len(trend.AllowedFor) > 0 {
-		user += "\nalready allowed for: " + strings.Join(trend.AllowedFor, ", ")
+		user += "\nalready allowed for: " + sanitizeEvidenceLine(strings.Join(trend.AllowedFor, ", "))
 	}
 	content, err := s.chat(ctx, hostSystem, user, reasoningSafeMaxTokens)
 	if err != nil {
