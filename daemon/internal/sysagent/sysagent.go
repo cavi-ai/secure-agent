@@ -277,7 +277,7 @@ func (a *Agent) agentReason(cfg config.SystemAgentConfig, info ollamaInfo) strin
 		return ErrDisabled.Error()
 	}
 	if !info.Reachable {
-		return fmt.Sprintf("Ollama is not answering at %s (%s): start it with ollama serve", cfg.Endpoint, info.Err)
+		return fmt.Sprintf("Local model server is not answering at %s (%s): start Ollama, MLX, LM Studio, or llama.cpp", cfg.Endpoint, info.Err)
 	}
 	if _, err := chatModel(cfg, info); err != nil {
 		return err.Error()
@@ -298,8 +298,14 @@ func (a *Agent) harnessReason(cfg config.SystemAgentConfig, info ollamaInfo, h H
 	case !versionAtLeast(info.Version, h.MinOllama):
 		return fmt.Sprintf("%s needs Ollama %s or newer; this one is %s", h.Label, h.MinOllama, info.Version)
 	case modelName == "":
+		if info.OpenAICompat {
+			return "the local model server has no model loaded"
+		}
 		return "Ollama has no model pulled: ollama pull <model>"
 	case !info.hasModel(modelName):
+		if info.OpenAICompat {
+			return fmt.Sprintf("model %s is not loaded on %s", modelName, cfg.Endpoint)
+		}
 		return fmt.Sprintf("model %s is not pulled: ollama pull %s", modelName, modelName)
 	case !info.supportsChat(modelName):
 		return fmt.Sprintf("model %s does not support chat; choose a completion model", modelName)
@@ -307,10 +313,16 @@ func (a *Agent) harnessReason(cfg config.SystemAgentConfig, info ollamaInfo, h H
 	return ""
 }
 
-// chatModel is the configured chat model, else the first chat-capable one.
+const maxAutoChatModelBytes = 8 * 1_000_000_000
+
+// chatModel is the configured chat model, else the largest compact (<= 8 GB)
+// chat-capable model when sizes are reported, else the first chat-capable one.
 func chatModel(cfg config.SystemAgentConfig, info ollamaInfo) (string, error) {
 	if cfg.Model != "" {
 		if info.Reachable && !info.hasModel(cfg.Model) {
+			if info.OpenAICompat {
+				return cfg.Model, fmt.Errorf("model %s is not loaded on %s", cfg.Model, cfg.Endpoint)
+			}
 			return cfg.Model, fmt.Errorf("model %s is not pulled: ollama pull %s", cfg.Model, cfg.Model)
 		}
 		if info.Reachable && !info.supportsChat(cfg.Model) {
@@ -319,12 +331,34 @@ func chatModel(cfg config.SystemAgentConfig, info ollamaInfo) (string, error) {
 		return cfg.Model, nil
 	}
 	if len(info.Models) == 0 {
+		if info.OpenAICompat {
+			return "", errors.New("the local model server has no chat-capable model")
+		}
 		return "", errors.New("Ollama has no model pulled: ollama pull <model>")
 	}
+	bestCompact := ""
+	var bestBytes int64
+	firstChat := ""
 	for _, model := range info.Models {
-		if info.supportsChat(model) {
-			return model, nil
+		if !info.supportsChat(model) {
+			continue
 		}
+		if firstChat == "" {
+			firstChat = model
+		}
+		if sz := info.Sizes[model]; sz > 0 && sz <= maxAutoChatModelBytes && (bestCompact == "" || sz > bestBytes) {
+			bestCompact = model
+			bestBytes = sz
+		}
+	}
+	if bestCompact != "" {
+		return bestCompact, nil
+	}
+	if firstChat != "" {
+		return firstChat, nil
+	}
+	if info.OpenAICompat {
+		return "", errors.New("the local model server has no chat-capable model")
 	}
 	return "", errors.New("Ollama has no chat-capable model pulled: ollama pull <model>")
 }

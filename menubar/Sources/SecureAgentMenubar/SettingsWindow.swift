@@ -177,6 +177,10 @@ struct SettingsView: View {
     @State var selectedServerID = ""
     @State var serverAddressDraft = ""
     @State var selectedModel = ""
+    @State var chatSelectionInitialized = false
+    @State var chatServerAddressDraft = ""
+    @State var chatSelectedModel = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(state: AppState, setup: SetupManager = .shared, protection: ProtectionSettings? = nil, advisorOptionsExpanded: Bool = false) {
         self.state = state
@@ -241,6 +245,7 @@ struct SettingsView: View {
             await protection.load()
             await setup.refreshState()
             initializeAdvisorSelection()
+            initializeChatSelection()
             loadPathAllows()
             loadMutes()
         }
@@ -258,6 +263,7 @@ struct SettingsView: View {
         }
         .onChange(of: setup.advisorDiscovery.servers.count) { _, _ in
             fillEmptyAdvisorSelections()
+            fillEmptyChatSelections()
         }
     }
 
@@ -618,7 +624,7 @@ struct SettingsView: View {
                     Label("Installing…", systemImage: "arrow.triangle.2.circlepath")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Color.brand)
-                        .symbolEffect(.pulse, options: .repeating)
+                        .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 } else if let failure = setup.cliFailure {
                     Text("Install failed")
                         .font(.subheadline.weight(.medium))
@@ -684,14 +690,94 @@ struct SettingsView: View {
         }
     }
 
+    private func initializeChatSelection() {
+        guard !chatSelectionInitialized else {
+            fillEmptyChatSelections()
+            return
+        }
+        chatSelectionInitialized = true
+        let persistedEndpoint = AdvisorPreferences.normalizedLoopback(setup.systemAgentEndpoint) ?? "http://127.0.0.1:11434"
+        chatServerAddressDraft = AdvisorPreferences.displayAddress(persistedEndpoint)
+        chatSelectedModel = setup.systemAgentModel
+        fillEmptyChatSelections()
+    }
+
+    private func fillEmptyChatSelections() {
+        let discovery = setup.advisorDiscovery
+        if chatServerAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = discovery.servers.first {
+            chatServerAddressDraft = AdvisorPreferences.displayAddress(first.endpoint)
+        }
+        let endpoint = AdvisorPreferences.normalizedLoopback(chatServerAddressDraft)
+        let selectedServer = endpoint.flatMap { ep in
+            discovery.servers.first { AdvisorPreferences.normalizedLoopback($0.endpoint) == ep }
+        }
+        if chatSelectedModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let server = selectedServer, !server.models.isEmpty {
+            chatSelectedModel = AdvisorModelList.preferred(in: server.models, keeping: "")
+        }
+    }
+
     private var chatSection: some View {
-        Section("Chat") {
+        let discovery = setup.advisorDiscovery
+        let endpoint = AdvisorPreferences.normalizedLoopback(chatServerAddressDraft)
+        let selectedServer = endpoint.flatMap { ep in
+            discovery.servers.first { AdvisorPreferences.normalizedLoopback($0.endpoint) == ep }
+        }
+        let cleanModel = chatSelectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let persistedEndpoint = AdvisorPreferences.normalizedLoopback(setup.systemAgentEndpoint)
+        let hasUnappliedChanges = endpoint != nil && (endpoint != persistedEndpoint || cleanModel != setup.systemAgentModel)
+
+        return Section("Chat") {
             Toggle("Enable chat", isOn: Binding(
                 get: { setup.systemAgentEnabled },
                 set: { setup.setSystemAgentEnabled($0) }
             ))
-            Text("Chat with Ollama on this Mac. Shell commands require your confirmation before they run.")
+            Text("Chat with a local Ollama, MLX, LM Studio, or llama.cpp server on this Mac. Shell commands require your confirmation before they run.")
                 .font(.caption).foregroundStyle(.secondary)
+            if !discovery.servers.isEmpty {
+                ForEach(discovery.servers) { srv in
+                    serverChoiceCard(
+                        srv,
+                        selected: AdvisorPreferences.normalizedLoopback(srv.endpoint) == endpoint,
+                        idPrefix: "settings.chat"
+                    ) {
+                        chatServerAddressDraft = AdvisorPreferences.displayAddress(srv.endpoint)
+                        chatSelectedModel = AdvisorModelList.preferred(in: srv.models, keeping: chatSelectedModel)
+                    }
+                }
+            }
+            TextField("Address", text: $chatServerAddressDraft, prompt: Text("127.0.0.1:11434"))
+                .accessibilityIdentifier("settings.chat.address")
+            if !chatServerAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, endpoint == nil {
+                Text("Use a loopback address on this Mac, such as 127.0.0.1:11434.")
+                    .font(.caption).foregroundStyle(Color.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let server = selectedServer, !server.models.isEmpty {
+                let groups = AdvisorModelList.ordered(server.models)
+                Picker("Model", selection: $chatSelectedModel) {
+                    if !chatSelectedModel.isEmpty && !server.models.contains(chatSelectedModel) {
+                        Text("\(chatSelectedModel) (not on server)").tag(chatSelectedModel)
+                        Divider()
+                    }
+                    ForEach(groups.chat, id: \.self) { Text($0).tag($0) }
+                    if !groups.chat.isEmpty && !groups.other.isEmpty { Divider() }
+                    ForEach(groups.other, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("settings.chat.model")
+            } else {
+                TextField("Model (optional)", text: $chatSelectedModel, prompt: Text("Auto-select compact local model"))
+                    .accessibilityIdentifier("settings.chat.modelField")
+            }
+            HStack(spacing: 10) {
+                Button("Apply server & model") {
+                    if let endpoint {
+                        setup.setSystemAgentConfig(endpoint: endpoint, model: cleanModel)
+                    }
+                }
+                .disabled(endpoint == nil || !hasUnappliedChanges)
+                Button("Recheck servers") { Task { await setup.refreshState() } }
+            }
             Button("Open Secure Agent chat") { state.openDashboard(tab: "agent") }
                 .disabled(state.dashboardUnavailableReason != nil)
             DisclosureGroup("Tools and diagnostics") {
@@ -715,7 +801,7 @@ struct SettingsView: View {
                 set: { setup.setSystemAgentAutoReview($0) }
             ))
             .disabled(!setup.systemAgentEnabled)
-            Text("Local Ollama reviews a masked evidence summary and saves a recommendation. Review does not run commands, dismiss findings or change protection. Commands and harness dispatches require your separate confirmation.")
+            Text("Your configured local model reviews a masked evidence summary and saves a recommendation. Review does not run commands, dismiss findings or change protection. Commands and harness dispatches require your separate confirmation.")
                 .font(.caption).foregroundStyle(.secondary)
 
             Text("A new finding is a newly recorded security observation, such as a secret in agent traffic or a transcript, Keychain access, or a suspected prompt injection. Repeats grouped into an existing finding do not trigger another review. Turning this on does not review older findings.")
@@ -1120,6 +1206,7 @@ struct ESFileTelemetryCard: View {
 @MainActor
 struct TelemetryDoctorSection: View {
     @ObservedObject var setup: SetupManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var busy: Bool { setup.doctorActivity != .idle }
     private var hasFixes: Bool { DoctorFix.canFixAll(setup.doctorChecks) }
@@ -1148,7 +1235,7 @@ struct TelemetryDoctorSection: View {
         if let line = setup.doctorActivity.headline(checkTitle: checkTitle) {
             HStack(spacing: 6) {
                 Image(systemName: headerSymbol)
-                    .symbolEffect(.pulse, options: .repeating)
+                    .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 Text(line)
             }
             .font(.caption.weight(.semibold))
@@ -1196,7 +1283,7 @@ struct TelemetryDoctorSection: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(phaseFill(phase))
         )
-        .animation(.easeInOut(duration: 0.25), value: phase)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: phase)
     }
 
     @ViewBuilder
@@ -1211,11 +1298,11 @@ struct TelemetryDoctorSection: View {
         case .checking, .fixing:
             Image(systemName: "arrow.triangle.2.circlepath")
                 .foregroundStyle(Color.brand)
-                .symbolEffect(.pulse, options: .repeating)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
         case .waiting:
             Image(systemName: "hourglass")
                 .foregroundStyle(Color.warn)
-                .symbolEffect(.pulse, options: .repeating)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
         case .settled:
             Image(systemName: check.state.icon)
                 .foregroundStyle(stateTint(check.state))

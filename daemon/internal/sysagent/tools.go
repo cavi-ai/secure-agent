@@ -299,7 +299,7 @@ func (a *Agent) maskedToolJSON(value any) (string, error) {
 	return string(data), nil
 }
 
-func (a *Agent) chatWithTools(ctx context.Context, endpoint, modelName string, messages []chatMessage, scope replyScope) (string, *model.SysAgentUsage, error) {
+func (a *Agent) chatWithTools(ctx context.Context, endpoint, modelName string, messages []chatMessage, scope replyScope, includeThink bool) (string, *model.SysAgentUsage, error) {
 	started := time.Now()
 	total := &model.SysAgentUsage{Model: modelName}
 	results := map[string]string{}
@@ -311,13 +311,13 @@ func (a *Agent) chatWithTools(ctx context.Context, endpoint, modelName string, m
 				return "", nil, ErrSecret
 			}
 		}
-		body, err := marshalChatRequest(modelName, messages, tools)
+		body, err := marshalChatRequest(modelName, messages, tools, includeThink)
 		if err != nil {
 			return "", nil, err
 		}
 		a.setWork("answering", "", round, total.ToolCalls, len(body))
 		a.debugf("request round=%d bytes=%d tool_calls=%d", round, len(body), total.ToolCalls)
-		text, calls, usage, err := chatRound(ctx, a.client, endpoint, modelName, messages, tools)
+		text, calls, usage, err := chatRound(ctx, a.client, endpoint, modelName, messages, tools, includeThink)
 		if err != nil {
 			return "", nil, err
 		}
