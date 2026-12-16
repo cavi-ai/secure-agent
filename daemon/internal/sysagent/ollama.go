@@ -74,7 +74,7 @@ func probe(ctx context.Context, client *http.Client, endpoint string) ollamaInfo
 			Capabilities []string `json:"capabilities"`
 		} `json:"models"`
 	}
-	if err := getJSON(ctx, client, endpoint+"/api/tags", &tags); err == nil {
+	if err := getJSON(ctx, client, endpoint+"/api/tags", &tags); err == nil && tags.Models != nil {
 		info := ollamaInfo{
 			Reachable:    true,
 			Models:       []string{},
@@ -105,7 +105,7 @@ func probe(ctx context.Context, client *http.Client, endpoint string) ollamaInfo
 				ID string `json:"id"`
 			} `json:"data"`
 		}
-		if err2 := getJSON(ctx, client, endpoint+"/v1/models", &list); err2 == nil {
+		if err2 := getJSON(ctx, client, endpoint+"/v1/models", &list); err2 == nil && list.Data != nil {
 			info := ollamaInfo{
 				Reachable:    true,
 				Models:       []string{},
@@ -121,7 +121,10 @@ func probe(ctx context.Context, client *http.Client, endpoint string) ollamaInfo
 			sort.Strings(info.Models)
 			return info
 		}
-		return ollamaInfo{Err: err.Error()}
+		if err != nil {
+			return ollamaInfo{Err: err.Error()}
+		}
+		return ollamaInfo{Err: "server did not return a model list"}
 	}
 }
 
@@ -138,7 +141,7 @@ func getJSON(ctx context.Context, client *http.Client, url string, v any) error 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s answered %s", url, resp.Status)
 	}
-	return json.NewDecoder(resp.Body).Decode(v)
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v)
 }
 
 // hasModel reports whether name is pulled; "qwen3" matches "qwen3:latest".
