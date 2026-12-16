@@ -210,7 +210,7 @@ def populate(directory, manifest, nav):
                 if dest.is_relative_to(ROOT / "assets"):
                     assets.add(dest)
                 else:
-                    target = "https://github.com/cavi-ai/secure-agent/blob/" + manifest["source"]["commit"] + "/" + quote(dest.relative_to(ROOT).as_posix()) + ("#" + fragment if fragment else "")
+                    target = "https://git.cavi-ai.xyz/cavi-ai/secure-agent/src/commit/" + manifest["source"]["commit"] + "/" + quote(dest.relative_to(ROOT).as_posix()) + ("#" + fragment if fragment else "")
             return (match.group(1) or match.group(4)) + target + (match.group(3) or match.group(6))
 
         # Fenced examples must retain literal Markdown/URLs.
