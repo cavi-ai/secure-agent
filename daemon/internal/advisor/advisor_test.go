@@ -574,6 +574,10 @@ func TestAssessHostPromptCarriesIdentity(t *testing.T) {
 	if !strings.Contains(known, "identity: Anthropic") || !strings.Contains(known, "already allowed for: claude") {
 		t.Fatalf("known host prompt = %q", known)
 	}
+	labels := userMsg(model.TrendContext{AllowedFor: []string{"local <preview>\nclient", "codex"}})
+	if !strings.Contains(labels, "\nalready allowed for: local ‹preview> client, codex") {
+		t.Fatalf("allowlist labels should stay on one line: %q", labels)
+	}
 	named := userMsg(model.TrendContext{HostName: "edge.example.net"})
 	if !strings.Contains(named, "reverse name: edge.example.net") || strings.Contains(named, "identity:") {
 		t.Fatalf("name-only host prompt = %q", named)
