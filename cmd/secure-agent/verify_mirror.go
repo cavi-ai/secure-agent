@@ -44,6 +44,7 @@ func runVerifyMirror(stdout, stderr io.Writer, args []string) int {
 	fs.SetOutput(stderr)
 	pathFlag := fs.String("path", "", "path to forensic JSONL mirror file")
 	jsonOut := fs.Bool("json", false, "emit JSON result")
+	expectedHead := fs.String("expected-head", "", "compare against a previously recorded SHA-256 head")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -51,12 +52,12 @@ func runVerifyMirror(stdout, stderr io.Writer, args []string) int {
 	path := strings.TrimSpace(*pathFlag)
 	if path == "" && fs.NArg() > 0 {
 		if fs.NArg() > 1 {
-			fmt.Fprintln(stderr, "Usage: secure-agent verify-mirror [--path <file>] [--json]")
+			fs.Usage()
 			return 1
 		}
 		path = strings.TrimSpace(fs.Arg(0))
 	} else if fs.NArg() > 0 {
-		fmt.Fprintln(stderr, "Usage: secure-agent verify-mirror [--path <file>] [--json]")
+		fs.Usage()
 		return 1
 	}
 	if path == "" {
@@ -66,6 +67,11 @@ func runVerifyMirror(stdout, stderr io.Writer, args []string) int {
 	}
 
 	res, err := mirrorchain.VerifyFile(path)
+	if err == nil && *expectedHead != "" && res.HeadSHA256 != *expectedHead {
+		err = fmt.Errorf("head SHA-256 differs from the expected checkpoint")
+		res.Valid = false
+		res.Error = err.Error()
+	}
 	if *jsonOut {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")

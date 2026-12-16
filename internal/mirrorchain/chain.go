@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 )
 
@@ -58,10 +59,12 @@ func SealLine(payloadJSON []byte, prevSHA256 string) (line []byte, lineHash stri
 		return nil, "", errors.New("payload must be a valid JSON object")
 	}
 
+	fields := bytes.TrimSpace(trimmed[1 : len(trimmed)-1])
 	prevField := fmt.Sprintf(`"prev_sha256":%q`, prevSHA256)
 	withPrev := make([]byte, 0, len(trimmed)+len(prevField)+2)
-	withPrev = append(withPrev, trimmed[:len(trimmed)-1]...)
-	if len(trimmed) > 2 {
+	withPrev = append(withPrev, '{')
+	withPrev = append(withPrev, fields...)
+	if len(fields) > 0 {
 		withPrev = append(withPrev, ',')
 	}
 	withPrev = append(withPrev, prevField...)
@@ -72,39 +75,11 @@ func SealLine(payloadJSON []byte, prevSHA256 string) (line []byte, lineHash stri
 	line = make([]byte, 0, len(withPrev)+len(entryField)-1)
 	line = append(line, withPrev[:len(withPrev)-1]...)
 	line = append(line, entryField...)
+	if len(line) >= maxMirrorLineBytes {
+		return nil, "", errors.New("mirror entry exceeds line limit")
+	}
 
 	return line, HashBytes(line), nil
-}
-
-// LastLineHash reads path and returns the SHA-256 digest of the last non-empty
-// JSONL line, or Genesis when the file does not exist or is empty.
-func LastLineHash(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return Genesis, nil
-		}
-		return "", err
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64<<10), maxMirrorLineBytes)
-	var lastLine []byte
-	for scanner.Scan() {
-		trimmed := bytes.TrimSpace(scanner.Bytes())
-		if len(trimmed) == 0 {
-			continue
-		}
-		lastLine = append(lastLine[:0], trimmed...)
-	}
-	if err := scanner.Err(); err != nil {
-		return "", err
-	}
-	if len(lastLine) == 0 {
-		return Genesis, nil
-	}
-	return HashBytes(lastLine), nil
 }
 
 // VerifyFile checks every line's prev_sha256 linkage and entry_sha256 digest
@@ -116,6 +91,11 @@ func VerifyFile(path string) (Result, error) {
 	}
 	defer f.Close()
 
+	return Verify(f, path)
+}
+
+// Verify checks a mirror from its first byte using the same rules as VerifyFile.
+func Verify(r io.Reader, path string) (Result, error) {
 	fail := func(lineNum int, msg string) (Result, error) {
 		return Result{
 			Path:       path,
@@ -124,15 +104,31 @@ func VerifyFile(path string) (Result, error) {
 		}, errors.New(msg)
 	}
 
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64<<10), maxMirrorLineBytes)
+	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if end := bytes.IndexByte(data, '\n'); end >= 0 {
+			return end + 1, data[:end+1], nil
+		}
+		if atEOF && len(data) > 0 {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	})
 
 	expectedPrev := Genesis
 	entries := 0
 	lineNum := 0
 	for scanner.Scan() {
 		lineNum++
-		line := bytes.TrimSpace(scanner.Bytes())
+		record := scanner.Bytes()
+		if record[len(record)-1] != '\n' {
+			if err := scanner.Err(); err != nil {
+				return Result{Path: path, Error: err.Error()}, err
+			}
+			return fail(lineNum, "unterminated JSONL record")
+		}
+		line := record[:len(record)-1]
 		if len(line) == 0 {
 			return fail(lineNum, "empty line in hash chain")
 		}
@@ -167,7 +163,7 @@ func VerifyFile(path string) (Result, error) {
 		entries++
 	}
 	if err := scanner.Err(); err != nil {
-		return Result{Path: path, FailedLine: lineNum, Error: err.Error()}, err
+		return Result{Path: path, Error: err.Error()}, err
 	}
 	return Result{
 		Path:       path,

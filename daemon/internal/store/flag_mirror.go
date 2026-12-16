@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/internal/mirrorchain"
@@ -10,6 +11,7 @@ import (
 
 // SQLite is the source of truth; the forensic mirror retains the active file
 // and one previous file, rotating before an append when the cap is reached.
+// Segments that cannot continue a verified chain are archived separately.
 const defaultFlagMirrorRotateBytes int64 = 8 << 20
 
 // flagMirror owns the JSONL file lifecycle. Store serializes all access with
@@ -33,17 +35,43 @@ func openFlagMirror(path string) (*flagMirror, error) {
 }
 
 func (m *flagMirror) open() error {
-	f, err := os.OpenFile(m.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(m.path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
-	lastHash, err := mirrorchain.LastLineHash(m.path)
+	result, err := mirrorchain.Verify(f, m.path)
+	if err == nil {
+		m.file = f
+		m.lastHash = result.HeadSHA256
+		return nil
+	}
+	_ = f.Close()
+	if result.FailedLine == 0 {
+		// A read failure does not establish that the file has invalid contents.
+		return err
+	}
+
+	// Preserve existing unsealed records and incomplete writes byte for byte.
+	// Use a separate name so normal rotation cannot overwrite that evidence.
+	archive, err := os.CreateTemp(filepath.Dir(m.path), filepath.Base(m.path)+".unverified-*")
 	if err != nil {
-		_ = f.Close()
+		return err
+	}
+	archivePath := archive.Name()
+	if err := archive.Close(); err != nil {
+		_ = os.Remove(archivePath)
+		return err
+	}
+	if err := os.Rename(m.path, archivePath); err != nil {
+		_ = os.Remove(archivePath)
+		return err
+	}
+	f, err = os.OpenFile(m.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
 		return err
 	}
 	m.file = f
-	m.lastHash = lastHash
+	m.lastHash = mirrorchain.Genesis
 	return nil
 }
 
