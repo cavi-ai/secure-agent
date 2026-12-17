@@ -66,3 +66,78 @@ test('a failed independent report does not discard successfully refreshed data o
   assert.match(state.agentState.error, /chat timeout/);
   assert.equal(state.agentState.status.enabled, true);
 });
+
+test('discussWorktreeTarget and analyzeAgentActivity handle classifier-routed instant replies without spinning', async () => {
+  const fetches = [];
+  const toasts = [];
+  let switchedTo = null;
+  const loadedParts = [];
+  const ctx = {
+    document: {
+      addEventListener() {},
+      getElementById: () => null,
+      querySelector: () => null,
+      body: { classList: { add() {}, remove() {} } },
+    },
+    window: {},
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+    createAgentController({ state }) {
+      return {
+        agentBusy: () => !!(state.agentState.chat && state.agentState.chat.chatting),
+        loadAgent: async parts => { loadedParts.push(parts); },
+        sendAgentMessage: async () => {},
+        runLocalAgentAction: async () => {},
+      };
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(new URL('../../../daemon/internal/api/web_dist/panel-agent.js', import.meta.url), 'utf8'), ctx);
+  const panel = ctx.createAgentPanel({
+    async apiFetch(path, opts) {
+      fetches.push({ path, opts });
+      if (path === '/agent/worktree') {
+        return {
+          ok: true,
+          async text() {
+            return JSON.stringify({
+              message: { id: 10, role: 'user', content: 'worktree question' },
+              reply: { id: 11, role: 'assistant', content: 'Classifier triage (likely_removable)' },
+              escalated: false,
+            });
+          },
+        };
+      }
+      return {
+        ok: true,
+        async text() {
+          return JSON.stringify({
+            message: { id: 12, role: 'user', content: 'analysis' },
+            reply: { id: 13, role: 'assistant', content: 'Classifier triage (routine_activity)' },
+            escalated: false,
+          });
+        },
+      };
+    },
+    showToast(msg, level) { toasts.push({ msg, level }); },
+    markDirty() {},
+    renderNow() {},
+    confirm: async () => true,
+    drawer: { close() {} },
+    isSessionEnded: () => false,
+    getActiveTab: () => 'worktrees',
+    switchTab(tab) { switchedTo = tab; },
+    getTelemetryData: () => ({}),
+  });
+
+  await panel.discussWorktreeTarget({ path: '/tmp/wt' });
+  assert.equal(switchedTo, 'agent');
+  assert.equal(panel.state.chat.chatting, false);
+  assert.deepEqual(Array.from(panel.state.chat.messages, m => m.id), [10, 11]);
+  assert.deepEqual(Array.from(loadedParts[0]), ['chat']);
+
+  await panel.analyzeActivity(['flag-1']);
+  assert.deepEqual(Array.from(loadedParts[1]), ['chat', 'recommendations']);
+  assert.match(toasts[0].msg, /Local classifier triaged recorded activity/);
+});

@@ -160,19 +160,25 @@ var (
 // worktreeTarget decodes {"path"} or {"repo"}: exactly one, absolute. A
 // refusal is already answered.
 func worktreeTarget(w http.ResponseWriter, r *http.Request) (path, repo string, ok bool) {
+	path, repo, _, ok = worktreeTargetWithOptions(w, r)
+	return path, repo, ok
+}
+
+func worktreeTargetWithOptions(w http.ResponseWriter, r *http.Request) (path, repo string, escalate, ok bool) {
 	var req struct {
-		Path string `json:"path"`
-		Repo string `json:"repo"`
+		Path     string `json:"path"`
+		Repo     string `json:"repo"`
+		Escalate bool   `json:"escalate"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Path == "") == (req.Repo == "") ||
 		(req.Path != "" && !filepath.IsAbs(req.Path)) || (req.Repo != "" && !filepath.IsAbs(req.Repo)) {
 		http.Error(w, `Invalid payload: {"path"} or {"repo"} (absolute)`, http.StatusBadRequest)
-		return "", "", false
+		return "", "", false, false
 	}
 	if req.Repo != "" {
-		return "", filepath.Clean(req.Repo), true
+		return "", filepath.Clean(req.Repo), req.Escalate, true
 	}
-	return req.Path, "", true
+	return req.Path, "", req.Escalate, true
 }
 
 // reportRepo finds a repository in a report by its main worktree path.
