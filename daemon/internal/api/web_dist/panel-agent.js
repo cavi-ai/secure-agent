@@ -304,6 +304,10 @@ function createAgentPanel(runtime) {
 
     const stateEl = document.getElementById('agent-state');
     if (stateEl) stateEl.textContent = agentState.error || agentStateText(st);
+    const localLabel = document.getElementById('agent-local-label');
+    if (localLabel && typeof agentLocalLabelText === 'function') {
+      localLabel.innerHTML = html`<span class="agent-local-dot" aria-hidden="true"></span>${agentLocalLabelText(st)}`;
+    }
     const dockStateEl = document.getElementById('agent-dock-state');
     if (dockStateEl) dockStateEl.textContent = agentState.error || agentStateText(st);
     const advisorStateEl = document.getElementById('advisor-state');

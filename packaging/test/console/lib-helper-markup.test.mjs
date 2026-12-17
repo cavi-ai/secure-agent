@@ -210,12 +210,12 @@ const cases = {
   ], { loading: true, scopeMutations: new Map([['p2', { status: 'saved' }], ['p3', { status: 'unconfirmed' }], ['p5', { status: 'saving' }]]) }),
   '<p class="policy-read-status" role="status">Refreshing scoped permissions…</p>' + policyList('scope', group(unknownChip,
     policyRow(`<b>${E}</b> · Guarded ${E} access <code>${E}</code> → ${E}`,
-      `${E} · executable path ${E} (observed, not signature verified) · ${E} · Session ${E}<br>Saved ${stamp(T0)} · Permission ${E}`,
+      `${E} · executable path ${E} (observed, not signature verified) · <span class="policy-scope-pill" data-scope-state="unknown">${E}</span> · Session ${E}<br>Saved ${stamp(T0)} · Permission ${E}`,
       `<button type="button" class="btn btn-ghost btn-sm" data-action="permission-session" data-id="${E}">Inspect session</button><button type="button" class="btn btn-ghost btn-sm" data-action="revoke-scope" data-id="${E}" disabled>Revoke</button>`)
-    + policyRow(`<b>${E}</b> · Expected read/connect activity <code>${E}</code>`, scopeSub(`Revoked · Expires ${stamp(T0)}`, 'p2', '<p role="status">Revocation saved. Other permissions may still apply; past access is unchanged.</p>'))
-    + policyRow(`<b>${E}</b> · Operation unavailable <code>${E}</code>`, scopeSub('Active', 'p3', '<p role="status">Revocation not confirmed. Refresh permissions before trying again.</p><button type="button" class="link-btn" data-action="policy-refresh">Refresh permissions</button>'))
-    + policyRow(`<b>${E}</b> · Operation unavailable <code>${E}</code>`, scopeSub('Applicability unknown', 'p4'))
-    + policyRow(`<b>${E}</b> · Operation unavailable <code>${E}</code>`, scopeSub('Active', 'p5', '<p role="status">Saving revocation…</p>'),
+    + policyRow(`<b>${E}</b> · Expected read/connect activity <code>${E}</code>`, scopeSub(`<span class="policy-scope-pill" data-scope-state="revoked">Revoked</span> · Expires ${stamp(T0)}`, 'p2', '<p role="status">Revocation saved. Other permissions may still apply; past access is unchanged.</p>'))
+    + policyRow(`<b>${E}</b> · Operation unavailable <code>${E}</code>`, scopeSub('<span class="policy-scope-pill" data-scope-state="unknown">Active</span>', 'p3', '<p role="status">Revocation not confirmed. Refresh permissions before trying again.</p><button type="button" class="link-btn" data-action="policy-refresh">Refresh permissions</button>'))
+    + policyRow(`<b>${E}</b> · Operation unavailable <code>${E}</code>`, scopeSub('<span class="policy-scope-pill" data-scope-state="unknown">Applicability unknown</span>', 'p4'))
+    + policyRow(`<b>${E}</b> · Operation unavailable <code>${E}</code>`, scopeSub('<span class="policy-scope-pill" data-scope-state="unknown">Active</span>', 'p5', '<p role="status">Saving revocation…</p>'),
       '<button type="button" class="btn btn-ghost btn-sm" data-action="revoke-scope" data-id="p5" disabled>Revoke</button>')))],
   'reviewPermissionItems': [() => JSON.stringify(ctx.reviewPermissionItems({ id: H, revision: 3, evidence_available: true,
     available_scopes: [{ kind: 'once' }, { kind: 'session' }, { kind: 'exact', expiry: '7d' }, { kind: 'exact', expiry: '24h' }, { kind: H }] })),
