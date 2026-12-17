@@ -163,6 +163,11 @@ func (a *Agent) config() config.SystemAgentConfig {
 	return c
 }
 
+// Enabled reports whether the current configuration allows agent requests.
+func (a *Agent) Enabled() bool {
+	return a.config().Enabled
+}
+
 // AutoReview reports whether new findings go to the review queue on their
 // own: the agent is enabled and system_agent.auto_review is on.
 func (a *Agent) AutoReview() bool {

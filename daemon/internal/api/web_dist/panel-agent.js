@@ -421,9 +421,14 @@ function createAgentPanel(runtime) {
     if (flagIds && flagIds.length && typeof window !== 'undefined' && window.location) window.location.hash = 'agent';
     setAgentPanel('queue');
     try {
-      await agentFetch('/agent/analyze', { method: 'POST', body: flagIds && flagIds.length ? { flag_ids: flagIds } : {} });
-      runtime.showToast('Local Ollama is reviewing recorded activity; the result will appear in the queue', 'info');
-      loadAgent(['chat']);
+      const res = await agentFetch('/agent/analyze', { method: 'POST', body: flagIds && flagIds.length ? { flag_ids: flagIds } : {} });
+      runtime.showToast(
+        res && res.escalated === false
+          ? 'Local classifier triaged recorded activity; open the queue or reply to ask the full model'
+          : 'Local model is reviewing recorded activity; the result will appear in the queue',
+        'info'
+      );
+      loadAgent(res && res.escalated === false ? ['chat', 'recommendations'] : ['chat']);
     } catch (err) {
       runtime.showToast('Analysis not started: ' + (err.message || err), 'danger');
     }
@@ -545,19 +550,27 @@ function createAgentPanel(runtime) {
   // (a repository's, from its cached report) and the local model answers in
   // the conversation, docked beside the page. target is {path} or {repo}.
   async function discussWorktreeTarget(target) {
+    let escalated = true;
     try {
       const res = await agentFetch('/agent/worktree', { method: 'POST', body: target });
+      escalated = !res || res.escalated !== false;
+      const chat = agentState.chat || (agentState.chat = { messages: [] });
       if (res && res.message && res.message.id) {
-        const chat = agentState.chat || (agentState.chat = { messages: [] });
         agentState.readVersion.chat = (agentState.readVersion.chat || 0) + 1;
         if (!(chat.messages || []).some(m => m.id === res.message.id)) chat.messages = [...(chat.messages || []), res.message];
-        chat.chatting = true;
+      }
+      if (res && res.reply && res.reply.id) {
+        if (!(chat.messages || []).some(m => m.id === res.reply.id)) chat.messages = [...(chat.messages || []), res.reply];
+      }
+      if (res && res.message && res.message.id) {
+        chat.chatting = escalated;
       }
     } catch (err) {
       runtime.showToast(err.message || String(err), 'danger');
       return;
     }
     openAgentDock();
+    if (!escalated) loadAgent(['chat']);
   }
 
   function applyQuickPrompt(command) {
