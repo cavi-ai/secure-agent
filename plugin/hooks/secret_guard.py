@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # secure-agent-hook: secret_guard
 # secure-agent-hook-dependency: guard_rules.py
+# secure-agent-hook-dependency: daemon_client.py
 """Deny agent mutation of the keychain and shell config; keep secrets out of agent reach.
 
 Shared single copy. Symlinked into ~/.cursor/hooks/ and ~/.claude/hooks/.
@@ -34,16 +35,13 @@ This layer raises the bar; it is not a complete seal.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import fnmatch
 import hashlib
 import json
 import os
 import re
-import select
 import shlex
 import signal
-import socket as _socket
 import subprocess
 import sys
 import time
@@ -53,6 +51,7 @@ from datetime import datetime, timezone
 _HOOK_DIR = os.path.dirname(os.path.realpath(__file__))
 if _HOOK_DIR not in sys.path:
     sys.path.insert(0, _HOOK_DIR)
+import daemon_client  # noqa: E402
 from activity_log import app_running, log_payload, redact_str
 from guard_rules import (  # noqa: E402
     ALLOW_VERDICT,
@@ -736,51 +735,7 @@ def _shell_command(event: str):
 
 def _shell_check_query(payload: dict):
     """One HTTP exchange bounded by body size and an absolute deadline."""
-    body = json.dumps(payload).encode("utf-8")
-    if len(body) > 32768:
-        return None
-    deadline = time.monotonic() + 6
-
-    class DeadlineSocket(_socket.socket):
-        def budget(self):
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise TimeoutError("shell check deadline")
-            self.settimeout(left)
-
-        def sendall(self, *args, **kwargs):
-            self.budget()
-            return super().sendall(*args, **kwargs)
-
-        def recv_into(self, *args, **kwargs):
-            while True:
-                if hook_inactive(socket_connected=True):
-                    raise InterruptedError("hook owner stopped")
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise TimeoutError("shell check deadline")
-                if select.select([self], [], [], min(left, 0.2))[0]:
-                    self.budget()
-                    return super().recv_into(*args, **kwargs)
-
-    with DeadlineSocket(_socket.AF_UNIX, _socket.SOCK_STREAM) as sock:
-        sock.budget()
-        sock.connect(SOCK_PATH)
-        import http.client
-        client = http.client.HTTPConnection("localhost")
-        client.sock = sock
-        try:
-            client.request("POST", "/guard/shell-check", body=body,
-                           headers={"Content-Type": "application/json", "Connection": "close"})
-            response = client.getresponse()
-            if response.status != 200:
-                return None
-            data = response.read(8193)
-            if len(data) > 8192:
-                return None
-            return json.loads(data.decode("utf-8"))
-        finally:
-            client.close()
+    return daemon_client.shell_check_query(payload, SOCK_PATH, is_inactive=hook_inactive)
 
 
 def enforce_shell(command: str, event: str) -> bool:
@@ -842,30 +797,11 @@ def observe_shell(verdict: str, command: str, event: str) -> None:
         if len(command.encode("utf-8")) > 8192 or len(safe.encode("utf-8")) > 8192:
             reason = "evidence_too_large"
             return
-        body = json.dumps({"command": safe, "cwd": redact_str(_cwd_for_request()),
-                           "session_id": redact_str(session_id()),
-                           "call_id": redact_str(str(_PAYLOAD.get("tool_use_id") or "")),
-                           "guard_verdict": verdict}).encode("utf-8")
-        if len(body) > 32768:
-            reason = "evidence_too_large"
-            return
-        request = ("POST /guard/shell-review HTTP/1.1\r\nHost: localhost\r\n"
-                   "Content-Type: application/json\r\nConnection: close\r\n"
-                   f"Content-Length: {len(body)}\r\n\r\n").encode("ascii") + body
-        with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as sock:
-            deadline = time.monotonic() + 0.1
-            sock.settimeout(0.1)
-            sock.connect(SOCK_PATH)
-            sock.settimeout(max(0.000001, deadline - time.monotonic()))
-            sock.sendall(request)
-            # Read only a bounded status line; never interpret a model or
-            # permission response. A slow/broken daemon cannot hold the hook.
-            sock.settimeout(max(0.000001, deadline - time.monotonic()))
-            response = sock.recv(256)
-            if response.startswith(b"HTTP/1.1 202 ") or response.startswith(b"HTTP/1.0 202 "):
-                reason = ""
-            else:
-                reason = "not_accepted"
+        payload = {"command": safe, "cwd": redact_str(_cwd_for_request()),
+                   "session_id": redact_str(session_id()),
+                   "call_id": redact_str(str(_PAYLOAD.get("tool_use_id") or "")),
+                   "guard_verdict": verdict}
+        reason = daemon_client.observe_shell_request(payload, SOCK_PATH)
     except Exception:
         pass
     finally:
@@ -915,48 +851,7 @@ def _guard_query(agent, tool, path, rule_id, deadline_s, workspace="", probe_id=
     else:
         payload["session_id"] = session_id()
     deadline_s = min(deadline_s, _budget_left())
-    if deadline_s <= 0:
-        return {"verdict": "deny", "scope": "once", "reason": "timeout"}
-    body = json.dumps(payload)
-    req = ("POST /guard/decision HTTP/1.1\r\nHost: localhost\r\n"
-           "Content-Type: application/json\r\nConnection: close\r\n"
-           f"Content-Length: {len(body)}\r\n\r\n{body}")
-    s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
-    s.settimeout(deadline_s)
-    try:
-        s.connect(SOCK_PATH)
-    except OSError:
-        return None  # daemon down
-    try:
-        s.sendall(req.encode())
-        chunks = []
-        deadline = time.monotonic() + deadline_s
-        while True:
-            if hook_inactive(socket_connected=True):
-                return None
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return {"verdict": "deny", "scope": "once", "reason": "timeout"}
-            s.settimeout(min(remaining, 0.2))
-            try:
-                b = s.recv(4096)
-            except _socket.timeout:
-                continue
-            if not b:
-                break
-            chunks.append(b)
-    except (OSError, _socket.timeout):
-        return {"verdict": "deny", "scope": "once", "reason": "timeout"}
-    finally:
-        s.close()
-    raw = b"".join(chunks)
-    i = raw.find(b"\r\n\r\n")
-    if i < 0:
-        return {"verdict": "deny", "scope": "once", "reason": "timeout"}
-    try:
-        return json.loads(raw[i + 4:].decode())
-    except ValueError:
-        return {"verdict": "deny", "scope": "once", "reason": "timeout"}
+    return daemon_client.guard_query(payload, SOCK_PATH, deadline_s, is_inactive=hook_inactive)
 
 
 def runtime() -> str:
@@ -1087,17 +982,11 @@ TOKEN_SEGMENT_RE = re.compile(r"[A-Za-z0-9+/=_]{20,}")
 def _stable_session_id(payload: dict) -> str:
     """The harness-supplied session id, or "" when only the per-invocation
     fallback exists: a random id cannot carry taint between tool calls."""
-    v = payload.get("conversation_id") or payload.get("session_id") or payload.get("sessionId")
-    if v:
-        return str(v)[:64]
-    for var in ("CLAUDE_SESSION_ID", "SECURE_AGENT_SESSION_ID"):
-        if os.environ.get(var):
-            return os.environ[var][:64]
-    return ""
+    return daemon_client.stable_session_id(payload)
 
 
 def _taint_path(sid: str) -> str:
-    return os.path.join(TAINT_DIR, hashlib.sha256(sid.encode("utf-8")).hexdigest()[:32] + ".json")
+    return daemon_client.taint_path(TAINT_DIR, sid)
 
 
 def _gh_sub(argv: list):
@@ -1364,35 +1253,12 @@ def _origin(inp: dict) -> str:
 
 @contextlib.contextmanager
 def _taint_lock():
-    os.makedirs(TAINT_DIR, exist_ok=True)
-    os.chmod(TAINT_DIR, 0o700)
-    lock_path = TAINT_DIR.rstrip(os.sep) + ".lock"
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with daemon_client.taint_lock(TAINT_DIR):
         yield
-    finally:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        finally:
-            os.close(fd)
 
 
 def _prune_taint() -> None:
-    cutoff = time.time() - TAINT_MAX_AGE_S
-    try:
-        names = os.listdir(TAINT_DIR)
-    except OSError:
-        return
-    for name in names:
-        if not name.endswith((".json", ".tmp", ".instr")):
-            continue
-        p = os.path.join(TAINT_DIR, name)
-        try:
-            if os.path.getmtime(p) < cutoff:
-                os.unlink(p)
-        except OSError:
-            continue
+    daemon_client.prune_taint(TAINT_DIR, TAINT_MAX_AGE_S)
 
 
 def record_taint(payload: dict, event: str) -> None:
@@ -1426,61 +1292,33 @@ def _add_source(payload: dict, inp: dict, event: str) -> None:
             if rec is not None and not _can_add_source(rec, inp):
                 return
             inp = {"ts": now(), **inp, "origin": _clip(origin if origin is not None else _origin(inp))}
+            initial = None
             if rec is None:
                 _prune_taint()
                 push_context = _git_push_context(str(payload.get("cwd") or ""))
                 initial = {"ts": inp["ts"], "source": _short_source(inp), "sources": [inp]}
                 if push_context:
                     initial["git_push_context"] = push_context
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump(initial, fh)
             else:
                 rec["sources"] = _sources_of(rec) + [inp]
-                tmp = f"{path}.{os.getpid()}.tmp"
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump(rec, fh)
-                os.replace(tmp, path)
+            daemon_client.write_taint_record(path, rec, initial)
         audit("allow", "untrusted-input:" + inp["kind"], inp["location"], event)
     except Exception:
         pass
 
 
 def _sources_of(rec: dict) -> list:
-    sources = rec.get("sources")
-    return [s for s in sources if isinstance(s, dict)] if isinstance(sources, list) else []
+    return daemon_client.sources_of(rec)
 
 
 def _can_add_source(rec: dict, inp: dict) -> bool:
-    sources = _sources_of(rec)
-    if "source" in rec and rec.get("source") == "unreadable":
-        return False
-    return len(sources) < TAINT_MAX_SOURCES and not any(
-        s.get("kind") == inp["kind"] and s.get("location") == inp["location"] for s in sources)
+    return daemon_client.can_add_source(rec, inp, TAINT_MAX_SOURCES)
 
 
 def taint_of(payload: dict):
     """The session's taint record, or None. Expired records are ignored and
     pruned by the locked writer; unreadable fresh records count as taint."""
-    sid = _stable_session_id(payload)
-    if not sid:
-        return None
-    path = _taint_path(sid)
-    try:
-        st = os.stat(path)
-    except FileNotFoundError:
-        return None
-    except OSError:
-        return {"source": "unreadable"}
-    if st.st_mtime < time.time() - TAINT_MAX_AGE_S:
-        return None
-    try:
-        with open(path, encoding="utf-8") as fh:
-            rec = json.load(fh)
-        return rec if isinstance(rec, dict) else {"source": "unreadable"}
-    except Exception:
-        return {"source": "unreadable"}
+    return daemon_client.taint_of(payload, TAINT_DIR, TAINT_MAX_AGE_S)
 
 
 def _is_loopback(host: str) -> bool:
