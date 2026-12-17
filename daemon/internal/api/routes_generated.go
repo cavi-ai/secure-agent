@@ -93,6 +93,7 @@ func (a *API) routes() map[string]http.HandlerFunc {
 		"/firewall/fingerprints/ingest": a.handleFingerprintIngest,
 		"/firewall/sources":             a.handleFirewallSources,
 		"/guard/decision":               a.handleGuardDecision,
+		"/mcp/inspect":                  a.handleMCPInspect,
 		"/guard/pending":                a.handleGuardPending,
 		"/guard/resolve":                a.handleGuardResolve,
 		"/guard/rules":                  a.handleGuardRules,
