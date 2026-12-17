@@ -42,6 +42,96 @@ func (a *Agent) SendWorktree(prompt, workdir string) (model.SysAgentMessage, err
 	return a.send(ChatInput{Message: prompt, Workdir: workdir}, "worktree", nil)
 }
 
+// RecordRoutedAnalysis persists a classifier-triaged analysis question and its
+// immediate advisory answer without calling the local chat LLM.
+func (a *Agent) RecordRoutedAnalysis(prompt string, flagIDs []string, replyText, modelName string) (model.SysAgentMessage, model.SysAgentMessage, error) {
+	return a.recordRouted(ChatInput{Message: prompt, Workdir: a.home}, "analysis", flagIDs, replyText, modelName)
+}
+
+// RecordRoutedWorktree persists a classifier-triaged worktree question and its
+// immediate advisory answer without calling the local chat LLM.
+func (a *Agent) RecordRoutedWorktree(prompt, workdir, replyText, modelName string) (model.SysAgentMessage, model.SysAgentMessage, error) {
+	return a.recordRouted(ChatInput{Message: prompt, Workdir: workdir}, "worktree", nil, replyText, modelName)
+}
+
+func (a *Agent) recordRouted(in ChatInput, origin string, flagIDs []string, replyText, modelName string) (model.SysAgentMessage, model.SysAgentMessage, error) {
+	cfg := a.config()
+	if !cfg.Enabled {
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, ErrDisabled
+	}
+	if origin == "analysis" && a.st.PendingSysAgentRecommendations() >= 100 {
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, fmt.Errorf("%w: review pending recommendations before starting another analysis", ErrBusy)
+	}
+	text := strings.TrimSpace(in.Message)
+	if text == "" || len(text) > maxMessageLen {
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, fmt.Errorf("%w: the message must be 1-%d characters", ErrInvalid, maxMessageLen)
+	}
+	if !a.maskAll(&text) {
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, ErrSecret
+	}
+	reply := strings.TrimSpace(replyText)
+	if reply == "" {
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, fmt.Errorf("%w: routed reply cannot be empty", ErrInvalid)
+	}
+	if !a.maskAll(&reply) {
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, ErrSecret
+	}
+	a.mu.Lock()
+	if a.storageError != "" {
+		a.mu.Unlock()
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, fmt.Errorf("%w: encrypted history is locked", ErrUnavailable)
+	}
+	if a.chatting {
+		a.mu.Unlock()
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, fmt.Errorf("%w: the agent is still answering the previous message", ErrBusy)
+	}
+	var session model.SysAgentSession
+	if origin != "analysis" {
+		var err error
+		session, err = a.prepareSession(in.Workdir, len(text))
+		if err != nil {
+			a.mu.Unlock()
+			return model.SysAgentMessage{}, model.SysAgentMessage{}, err
+		}
+		in.Workdir = session.Scope
+	}
+	a.mu.Unlock()
+
+	now := a.now()
+	userMsg := model.SysAgentMessage{
+		TS: now, Role: "user", Content: text,
+		Workdir: cleanWorkdir(in.Workdir, ""), Origin: origin, FlagIDs: flagIDs, SessionID: session.ID,
+	}
+	userMsg.ID = a.st.PutSysAgentMessage(userMsg)
+	if userMsg.ID == 0 {
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, fmt.Errorf("%w: the message could not be stored", ErrUnavailable)
+	}
+	var usage *model.SysAgentUsage
+	if modelName != "" {
+		usage = &model.SysAgentUsage{Model: modelName}
+	}
+	assistantMsg := model.SysAgentMessage{
+		TS: now, Role: "assistant", Content: reply,
+		Origin: origin, FlagIDs: flagIDs, SessionID: session.ID, Usage: usage,
+	}
+	if origin == "analysis" {
+		assistantMsg.ReviewState = "pending"
+	}
+	assistantMsg.ID = a.st.PutSysAgentMessage(assistantMsg)
+	if assistantMsg.ID == 0 {
+		return model.SysAgentMessage{}, model.SysAgentMessage{}, fmt.Errorf("%w: the routed reply could not be stored", ErrUnavailable)
+	}
+	if session.ID != 0 {
+		s := a.Session()
+		if s.ID == session.ID {
+			s.Bytes += len(reply)
+			s.UpdatedAt = a.now()
+			a.st.PutSysAgentSession(s)
+		}
+	}
+	return userMsg, assistantMsg, nil
+}
+
 func (a *Agent) send(in ChatInput, origin string, flagIDs []string) (model.SysAgentMessage, error) {
 	cfg := a.config()
 	if !cfg.Enabled {

@@ -31,11 +31,77 @@ type AgentStatusResponse struct {
 // sysAgentHandlers serves the system agent routes and builds the analysis
 // prompt, and holds only what those handlers use.
 type sysAgentHandlers struct {
-	classifierStatus func(context.Context) advisor.ClassifierHealth
+	classifierStatus   func(context.Context) advisor.ClassifierHealth
+	classifyDiscussion func(context.Context, string, string) advisor.RoutingDecision
 
 	sysAgent  *sysagent.Agent
 	store     *store.Store
 	worktrees *worktreehunter.Hunter
+}
+
+const classifierRouteThreshold = 0.70
+
+func (h *sysAgentHandlers) routeDiscussion(ctx context.Context, kind, evidence string) advisor.RoutingDecision {
+	if h.classifyDiscussion == nil || !h.sysAgent.Enabled() {
+		return advisor.RoutingDecision{Available: false}
+	}
+	return h.classifyDiscussion(ctx, kind, evidence)
+}
+
+func shouldHandleWithClassifier(kind string, route advisor.RoutingDecision) bool {
+	if !route.Available || route.Confidence < classifierRouteThreshold {
+		return false
+	}
+	switch kind {
+	case "worktree":
+		return route.Choice == "likely_removable" || route.Choice == "needs_review"
+	case "analysis":
+		return route.Choice == "routine_activity"
+	default:
+		return false
+	}
+}
+
+func formatClassifierReply(kind string, route advisor.RoutingDecision) string {
+	pct := int(route.Confidence*100 + 0.5)
+	switch {
+	case kind == "worktree" && route.Choice == "likely_removable":
+		return fmt.Sprintf("Classifier triage (%s, %d%% confidence): the worktree checker marked this worktree removable at the time of its check. Recheck before removing it. Ask a follow-up in chat for the branch and file details.", route.Choice, pct)
+	case kind == "worktree" && route.Choice == "needs_review":
+		return fmt.Sprintf("Classifier triage (%s, %d%% confidence): the worktree checker marked this worktree for review or retention. Ask a follow-up in chat for the specific reasons before removing anything.", route.Choice, pct)
+	case kind == "analysis" && route.Choice == "routine_activity":
+		return fmt.Sprintf("Classifier triage (%s, %d%% confidence): recorded observations appear consistent with routine local developer activity, so the full local model was not escalated. This is advisory routing only (monitoring and firewall rules are unchanged). Reply in chat or request full escalation if you want a detailed deep dive.", route.Choice, pct)
+	default:
+		return fmt.Sprintf("Classifier triage (%s, %d%% confidence): advisory routing complete. Reply in chat for full local model analysis.", route.Choice, pct)
+	}
+}
+
+func writeRoutedResponse(w http.ResponseWriter, userMsg, replyMsg model.SysAgentMessage, route advisor.RoutingDecision, escalated bool) {
+	resp := map[string]any{
+		"message":   userMsg,
+		"escalated": escalated,
+	}
+	if !escalated {
+		resp["reply"] = replyMsg
+	}
+	if route.Available {
+		resp["routing"] = route
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func withRoutingHint(prompt string, route advisor.RoutingDecision) string {
+	if !route.Available || route.Choice == "" {
+		return prompt
+	}
+	pct := int(route.Confidence*100 + 0.5)
+	hint := fmt.Sprintf("[Classifier routing: choice=%s confidence=%d%% — advisory triage hint only]\n", route.Choice, pct)
+	if len(hint)+len(prompt) > 8000 {
+		return prompt
+	}
+	return hint + prompt
 }
 
 // handleAgentAnalyze builds the context on the daemon. The browser cannot
@@ -50,7 +116,8 @@ func (h *sysAgentHandlers) handleAgentAnalyze(w http.ResponseWriter, r *http.Req
 	}
 	limitBody(w, r)
 	var in struct {
-		FlagIDs []string `json:"flag_ids"`
+		FlagIDs  []string `json:"flag_ids"`
+		Escalate bool     `json:"escalate"`
 	}
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(&in); err != nil && err != io.EOF {
@@ -84,14 +151,22 @@ func (h *sysAgentHandlers) handleAgentAnalyze(w http.ResponseWriter, r *http.Req
 	}
 
 	prompt, ids := h.analysisPrompt(flags)
-	m, err := h.sysAgent.SendAnalysis(prompt, ids)
+	route := h.routeDiscussion(r.Context(), "analysis", prompt)
+	if !in.Escalate && shouldHandleWithClassifier("analysis", route) {
+		userMsg, replyMsg, err := h.sysAgent.RecordRoutedAnalysis(prompt, ids, formatClassifierReply("analysis", route), route.Model)
+		if err != nil {
+			writeSysAgentError(w, err)
+			return
+		}
+		writeRoutedResponse(w, userMsg, replyMsg, route, false)
+		return
+	}
+	m, err := h.sysAgent.SendAnalysis(withRoutingHint(prompt, route), ids)
 	if err != nil {
 		writeSysAgentError(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]any{"message": m})
+	writeRoutedResponse(w, m, model.SysAgentMessage{}, route, true)
 }
 
 // handleAgentWorktree starts a conversation about one worktree ({"path"}) or
@@ -111,7 +186,7 @@ func (h *sysAgentHandlers) handleAgentWorktree(w http.ResponseWriter, r *http.Re
 		return
 	}
 	limitBody(w, r)
-	p, repoPath, ok := worktreeTarget(w, r)
+	p, repoPath, escalate, ok := worktreeTargetWithOptions(w, r)
 	if !ok {
 		return
 	}
@@ -132,15 +207,29 @@ func (h *sysAgentHandlers) handleAgentWorktree(w http.ResponseWriter, r *http.Re
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	m, err := h.sysAgent.SendWorktree(worktreeQuestion(req), req.Path)
+	question := worktreeQuestion(req)
+	route := h.routeDiscussion(r.Context(), "worktree", question)
+	if (route.Choice == "likely_removable" && req.State != worktreehunter.StateRemove) ||
+		(route.Choice == "needs_review" && req.State != worktreehunter.StateReview && req.State != worktreehunter.StateKeep) {
+		route = advisor.RoutingDecision{}
+	}
+	if !escalate && shouldHandleWithClassifier("worktree", route) {
+		userMsg, replyMsg, err := h.sysAgent.RecordRoutedWorktree(question, req.Path, formatClassifierReply("worktree", route), route.Model)
+		if err != nil {
+			writeSysAgentError(w, err)
+			return
+		}
+		_ = h.sysAgent.Remember(req.Path, "worktree-check", shortObservation("Recorded worktree check: "+req.State+"; branch "+req.Branch+". Recheck before removal.", 300), []string{"worktree:" + req.Path})
+		writeRoutedResponse(w, userMsg, replyMsg, route, false)
+		return
+	}
+	m, err := h.sysAgent.SendWorktree(withRoutingHint(question, route), req.Path)
 	if err != nil {
 		writeSysAgentError(w, err)
 		return
 	}
 	_ = h.sysAgent.Remember(req.Path, "worktree-check", shortObservation("Recorded worktree check: "+req.State+"; branch "+req.Branch+". Recheck before removal.", 300), []string{"worktree:" + req.Path})
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]any{"message": m})
+	writeRoutedResponse(w, m, model.SysAgentMessage{}, route, true)
 }
 
 const (
@@ -281,14 +370,13 @@ func (h *sysAgentHandlers) discussRepo(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "the repository has no linked worktree to ask about", http.StatusConflict)
 		return
 	}
+	// Repository requests need an answer for each worktree in the report.
 	m, err := h.sysAgent.SendWorktree(question, repo.Path)
 	if err != nil {
 		writeSysAgentError(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]any{"message": m})
+	writeRoutedResponse(w, m, model.SysAgentMessage{}, advisor.RoutingDecision{}, true)
 }
 
 // worktreeMergeVerdicts are the hunter's merge verdicts; anything else stays

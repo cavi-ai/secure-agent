@@ -309,9 +309,10 @@ type DoctorDeps struct {
 // WorkspaceDeps serve /worktrees, /cleanup and /agent/* (optional; unwired
 // answers 503).
 type WorkspaceDeps struct {
-	ClassifierStatus func(context.Context) advisor.ClassifierHealth
-	Worktrees        *worktreehunter.Hunter
-	Clutter          *clutter.Clutter
+	ClassifierStatus   func(context.Context) advisor.ClassifierHealth
+	ClassifyDiscussion func(context.Context, string, string) advisor.RoutingDecision
+	Worktrees          *worktreehunter.Hunter
+	Clutter            *clutter.Clutter
 	// Asker resumes a worktree's owning agent for /worktrees/ask.
 	Asker    *agentask.Asker
 	SysAgent *sysagent.Agent
@@ -401,6 +402,7 @@ func New(d Deps) *API {
 	a.worktreeHandlers.store = d.Store
 	a.worktreeHandlers.openPath = a.openPath
 	a.sysAgentHandlers.classifierStatus = d.Workspace.ClassifierStatus
+	a.sysAgentHandlers.classifyDiscussion = d.Workspace.ClassifyDiscussion
 	a.sysAgentHandlers.sysAgent = d.Workspace.SysAgent
 	a.sysAgentHandlers.store = d.Store
 	a.sysAgentHandlers.worktrees = d.Workspace.Worktrees
