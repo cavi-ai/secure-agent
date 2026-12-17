@@ -271,17 +271,28 @@ test('Resource and memory panels render only in System Resources', () => {
 });
 
 test('saved views capture the independent System sub-view and retain filters', () => {
-  const source = readFileSync(path.join(webDist, 'app.js'), 'utf8');
-  const start = source.indexOf('  function currentViewSnapshot(');
-  const end = source.indexOf('  window.saveCurrentView', start);
-  const runtime = {activeTab:'system', activeSub:'events', activeProtection:'audit', activeSystemSub:'resources',
-    filters:{flags:{agent:'codex'},events:{type:'model'}}, document:{getElementById:() => ({value:'api-service'})}};
+  const source = readFileSync(path.join(webDist, 'saved-views.js'), 'utf8');
+  const routeSource = readFileSync(path.join(webDist, 'lib.js'), 'utf8');
+  const runtime = {
+    activeTab: 'system', activeSub: 'events', activeProtection: 'audit', activeSystemSub: 'resources',
+    filters: { flags: { agent: 'codex' }, events: { type: 'model' } },
+    document: { getElementById: () => ({ value: 'api-service' }) },
+  };
   vm.createContext(runtime);
-  vm.runInContext(readFileSync(path.join(webDist, 'lib.js'), 'utf8'), runtime);
-  vm.runInContext(source.slice(start, end), runtime);
-  for (const view of ['resources','worktrees','clutter']) {
+  vm.runInContext(routeSource, runtime);
+  vm.runInContext(source, runtime);
+  const views = runtime.createSavedViews({
+    getRouteKey: () => runtime.routeKey({
+      tab: runtime.activeTab,
+      sub: runtime.activeTab === 'protection' ? runtime.activeProtection : runtime.activeTab === 'system' ? runtime.activeSystemSub : runtime.activeSub,
+    }),
+    getFilters: () => runtime.filters,
+    showToast() {},
+    storage: null,
+  });
+  for (const view of ['resources', 'worktrees', 'clutter']) {
     runtime.activeSystemSub = view;
-    const saved = runtime.currentViewSnapshot('My view');
+    const saved = views.snapshot('My view');
     assert.equal(saved.tab, 'system/' + view);
     assert.equal(saved.search, 'api-service');
     assert.equal(saved.flags.agent, 'codex');
@@ -289,7 +300,7 @@ test('saved views capture the independent System sub-view and retain filters', (
     assert.notEqual(saved.flags, runtime.filters.flags);
   }
   runtime.activeTab = 'sessions';
-  assert.equal(runtime.currentViewSnapshot('My view').tab, 'sessions/events');
+  assert.equal(views.snapshot('My view').tab, 'sessions/events');
 });
 
 

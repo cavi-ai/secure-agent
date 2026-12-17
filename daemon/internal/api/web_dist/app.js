@@ -204,83 +204,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // NOT the drawer itself: a confirm raised from inside the policy editor must
   // not blow away the editor behind it. Returns a Promise so call sites read
   // like the native confirm()/prompt() they replaced.
-  const confirmLayer = document.getElementById('confirm-layer');
-  const confirmTitleEl = document.getElementById('confirm-title');
-  const confirmMessageEl = document.getElementById('confirm-message');
-  const confirmInputEl = document.getElementById('confirm-input');
-  const confirmOkEl = document.getElementById('confirm-ok');
-  const confirmCancelEl = document.getElementById('confirm-cancel');
-  let cancelDialog = null;
-
-  function saDialog({ title, message, messageHTML, okLabel, withInput, placeholder, danger, focusCancel }) {
-    if (sessionEnded) return Promise.resolve(withInput ? null : false);
-    if (cancelDialog) cancelDialog();
-    const opener = document.activeElement;
-    if (!confirmLayer) {
-      const text = withInput ? window.prompt(message, '') : null;
-      return Promise.resolve(withInput ? text : window.confirm(message));
-    }
-    confirmTitleEl.textContent = title || 'Confirm';
-    confirmMessageEl.textContent = message || '';
-    // HTML comes only from escaped, local renderers; ordinary dialogs keep
-    // their text-only message path.
-    if (messageHTML) confirmMessageEl.innerHTML = messageHTML;
-    confirmOkEl.textContent = okLabel || 'Confirm';
-    confirmOkEl.className = 'btn ' + (danger === false ? 'btn-primary' : 'btn-danger');
-    confirmInputEl.hidden = !withInput;
-    confirmInputEl.value = '';
-    if (withInput) confirmInputEl.placeholder = placeholder || '';
-    confirmLayer.hidden = false;
-    const shouldFocusCancel = focusCancel ?? (danger !== false);
-    (withInput ? confirmInputEl : shouldFocusCancel ? confirmCancelEl : confirmOkEl).focus();
-
-    return new Promise((resolve) => {
-      const keyHandler = (e) => {
-        if (confirmLayer.hidden) return;
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          cancelHandler();
-          return;
-        }
-        if (e.key === 'Enter' && withInput && document.activeElement === confirmInputEl) {
-          e.preventDefault();
-          okHandler();
-          return;
-        }
-        if (e.key === 'Tab') {
-          const controls = Array.from(confirmLayer.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]'))
-            .filter(el => !el.disabled && !el.hidden && (!el.getClientRects || el.getClientRects().length));
-          if (!controls.length) return;
-          const first = controls[0], last = controls[controls.length - 1];
-          if (e.shiftKey && (!confirmLayer.contains(document.activeElement) || document.activeElement === first)) {
-            e.preventDefault();
-            last.focus();
-          } else if (!e.shiftKey && (!confirmLayer.contains(document.activeElement) || document.activeElement === last)) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
-      };
-      const finish = (value) => {
-        confirmOkEl.removeEventListener('click', okHandler);
-        confirmCancelEl.removeEventListener('click', cancelHandler);
-        document.removeEventListener('keydown', keyHandler);
-        confirmLayer.hidden = true;
-        cancelDialog = null;
-        if (opener?.isConnected) opener.focus({ preventScroll: true });
-        resolve(value);
-      };
-      const okHandler = () => finish(withInput ? (confirmInputEl.value || '') : true);
-      const cancelHandler = () => finish(withInput ? null : false);
-      cancelDialog = cancelHandler;
-      confirmOkEl.addEventListener('click', okHandler, { once: true });
-      confirmCancelEl.addEventListener('click', cancelHandler, { once: true });
-      document.addEventListener('keydown', keyHandler);
-    });
-  }
-  window.saConfirm = (message, opts = {}) => saDialog({ message, danger: true, ...opts });
-  window.saPrompt = (message, opts = {}) => saDialog({ message, withInput: true, danger: false, ...opts });
+  const confirmDialog = createConfirmDialog({ isSessionEnded: () => sessionEnded });
+  window.saConfirm = confirmDialog.confirm;
+  window.saPrompt = confirmDialog.prompt;
 
   // Theme: explicit pin (persisted) or follow the system. The pre-paint
   // inline script already applied the initial choice; this wires the toggle.
@@ -396,8 +322,8 @@ document.addEventListener('DOMContentLoaded', () => {
       store: telemetryStore,
       state: {
         get SS_TOKEN_KEY() { return SS_TOKEN_KEY; },
-        get cancelDialog() { return cancelDialog; },
-        set cancelDialog(value) { cancelDialog = value; },
+        get cancelDialog() { return confirmDialog.getCancel(); },
+        set cancelDialog(value) { confirmDialog.setCancel(value); },
         get consoleAuth() { return consoleAuth; },
         get consoleToken() { return consoleToken; },
         set consoleToken(value) { consoleToken = value; },
@@ -894,93 +820,21 @@ document.addEventListener('DOMContentLoaded', () => {
   historyControllerControllerModule().bindFilters();
   let eventHistoryPage = createEventHistoryPage();
   // ---------- saved views ----------
-  // A view is a named snapshot of what the operator is looking at: the tab,
-  // the flag/event filters, and the free-text search. Persisted in
-  // localStorage (per browser, not per daemon — a view is a UI convenience,
-  // not a fleet policy). No secrets are stored; only filter values.
-  const VIEWS_KEY = 'sa.views';
-  function loadViews() {
-    try { return JSON.parse(localStorage.getItem(VIEWS_KEY) || '[]') || []; } catch { return []; }
-  }
-  function persistViews(views) {
-    try { localStorage.setItem(VIEWS_KEY, JSON.stringify(views)); } catch { /* private mode */ }
-  }
-  function currentViewSnapshot(name) {
-    return {
-      name,
-      tab: routeKey({ tab: activeTab, sub: activeTab === 'protection' ? activeProtection : activeTab === 'system' ? activeSystemSub : activeSub }),
-      search: (document.getElementById('global-search') || {}).value || '',
-      flags: { ...filters.flags },
-      events: { ...filters.events },
-    };
-  }
-  window.saveCurrentView = function() {
-    const nameEl = document.getElementById('view-name');
-    const name = ((nameEl && nameEl.value) || '').trim();
-    if (!name) { showToast('Give the view a name.', 'info'); return; }
-    const views = loadViews().filter(v => v.name !== name);
-    views.push(currentViewSnapshot(name));
-    persistViews(views);
-    if (nameEl) nameEl.value = '';
-    renderViews();
-    showToast(`View saved: ${name}`, 'success');
-  };
-  window.removeView = function(name) {
-    persistViews(loadViews().filter(v => v.name !== name));
-    renderViews();
-  };
-  function renderViews() {
-    const list = document.getElementById('views-list');
-    if (!list) return;
-    const views = loadViews();
-    list.innerHTML = views.length
-      ? views.map(v => html`<div class="view-row">
-          <button class="view-load" data-action="apply-view" data-name="${v.name}" title="Apply ${v.name}">${v.name}</button>
-          <span class="view-tab">${v.tab || 'overview'}</span>
-          <button class="source-remove" data-action="remove-view" data-name="${v.name}" title="Delete view"><svg class="icon"><use href="#i-close"/></svg></button>
-        </div>`).join('')
-      : '<div class="notify-scope-empty">No saved views yet</div>';
-  }
-  // Push the filter model back into the <select> controls after applying a view.
-  function syncFilterControls() {
-    const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
-    set('flags-agent', filters.flags.agent);
-    set('flags-rule', filters.flags.rule);
-    set('flags-severity', filters.flags.minsev);
-    set('flags-window', filters.flags.since);
-    set('event-filter', filters.events.kind);
-    set('event-window', filters.events.since);
-  }
-  function setViewsOpen(open, { restoreFocus = false } = {}) {
-    const btnViews = document.getElementById('btn-views');
-    const viewsPop = document.getElementById('views-pop');
-    if (!btnViews || !viewsPop) return;
-    if (open) renderViews();
-    viewsPop.hidden = !open;
-    btnViews.setAttribute('aria-expanded', String(open));
-    if (!open && restoreFocus) btnViews.focus({ preventScroll: true });
-  }
-  {
-    const btnViews = document.getElementById('btn-views');
-    const viewsPop = document.getElementById('views-pop');
-    if (btnViews && viewsPop) {
-      btnViews.addEventListener('click', (e) => {
-        e.stopPropagation();
-        setViewsOpen(viewsPop.hidden);
-      });
-      document.addEventListener('click', (e) => {
-        if (!viewsPop.hidden && !e.target.closest?.('.views-wrap')) setViewsOpen(false);
-      });
-      document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape' || viewsPop.hidden) return;
-        const active = document.activeElement;
-        if (!viewsPop.contains(active) && active !== btnViews) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setViewsOpen(false, { restoreFocus: true });
-      }, true);
-    }
-  }
+  const savedViews = createSavedViews({
+    getRouteKey: () => routeKey({
+      tab: activeTab,
+      sub: activeTab === 'protection' ? activeProtection : activeTab === 'system' ? activeSystemSub : activeSub,
+    }),
+    getFilters: () => filters,
+    showToast,
+  });
+  function loadViews() { return savedViews.load(); }
+  function renderViews() { return savedViews.render(); }
+  function syncFilterControls() { return savedViews.syncFilterControls(); }
+  function setViewsOpen(open, opts) { return savedViews.setOpen(open, opts); }
+  window.saveCurrentView = () => savedViews.saveCurrent();
+  window.removeView = name => savedViews.remove(name);
+  savedViews.bind();
 
   // ---------- global search ----------
   // One box that narrows the panels by free text. It matches agent, rule,

@@ -76,7 +76,10 @@ function createConsoleAuth({ token = '', fetchImpl = globalThis.fetch, onRejecte
         }
         return wrap(response, current, controller, timeoutMs);
       } catch (err) {
-        if (err?.name === 'AbortError' && timedOut && !externalSignal?.aborted && current()) throw timedOutError();
+        if (err?.name === 'AbortError') {
+          if (timedOut && !externalSignal?.aborted && current()) throw timedOutError();
+          if (!current() || controller.signal.aborted) throw cancelled();
+        }
         throw err;
       } finally {
         clearTimeout(timer);

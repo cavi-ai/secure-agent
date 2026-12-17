@@ -74,9 +74,13 @@ const cases = {
   },
   'saved views': () => {
     const list = node();
-    const ctx = appBlock(context(['lib.js'], { document: { getElementById: () => list }, loadViews: () => [{ name: H, tab: H }, { name: 'b' }] }),
-      '  function renderViews(', '  function syncFilterControls(');
-    ctx.renderViews();
+    const ctx = context(['lib.js', 'saved-views.js'], { document: { getElementById: () => list } });
+    ctx.createSavedViews({
+      getRouteKey: () => 'overview',
+      getFilters: () => ({ flags: {}, events: {} }),
+      showToast() {},
+      storage: { getItem: () => JSON.stringify([{ name: H, tab: H }, { name: 'b' }]), setItem() {} },
+    }).render();
     return list.innerHTML;
   },
   'agent skill': async () => {
