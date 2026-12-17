@@ -44,10 +44,24 @@ enum HookRegistry {
         defer { try? file.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
-        let header = Data("#!/usr/bin/env python3\n# secure-agent-hook: secret_guard\n# secure-agent-hook-dependency: guard_rules.py\n".utf8)
+        let prefix = "#!/usr/bin/env python3\n# secure-agent-hook: secret_guard\n"
+        let depPrefix = "# secure-agent-hook-dependency: "
         let assets = ["secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"]
         do {
-            return try file.read(upToCount: header.count) == header ? assets + ["guard_rules.py"] : assets
+            guard let data = try file.read(upToCount: 4096) else { return assets }
+            let text = String(decoding: data, as: UTF8.self)
+            guard text.hasPrefix(prefix) else { return assets }
+            var deps: [String] = []
+            for rawLine in text.dropFirst(prefix.count).split(separator: "\n", omittingEmptySubsequences: false) {
+                let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : String(rawLine)
+                guard line.hasPrefix(depPrefix) else { break }
+                let name = line.dropFirst(depPrefix.count).trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"), !deps.contains(name) else {
+                    continue
+                }
+                deps.append(name)
+            }
+            return assets + deps
         } catch {
             return nil
         }

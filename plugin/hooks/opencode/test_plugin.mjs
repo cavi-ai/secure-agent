@@ -17,7 +17,7 @@ test('OpenCode v2 callback contract checks tool input and guard failures', async
     process.env.SECURE_AGENT_ACTIVITY_LOG = join(root, 'activity.jsonl');
     process.env.SECURE_AGENT_GUARD_MODES = join(root, 'modes.json');
     await writeFile(join(root, 'modes.json'), JSON.stringify({ 'ssh-keys': 'deny' }));
-    for (const name of ['harness_guard.py', 'secret_guard.py', 'guard_rules.py', 'activity_log.py', 'injection_scan.py', 'guard-rules.json']) {
+    for (const name of ['harness_guard.py', 'secret_guard.py', 'guard_rules.py', 'daemon_client.py', 'activity_log.py', 'injection_scan.py', 'guard-rules.json']) {
       await copyFile(new URL('../' + name, import.meta.url), join(root, name));
     }
     for (const name of ['index.js', 'package.json']) await copyFile(new URL('./' + name, import.meta.url), join(root, name));

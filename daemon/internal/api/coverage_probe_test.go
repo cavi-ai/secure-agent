@@ -19,7 +19,7 @@ func coverageProbeFixture(t *testing.T) (*API, string) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
+	for _, name := range []string{"secret_guard.py", "guard_rules.py", "daemon_client.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -55,6 +55,23 @@ func TestCoverageProbeIncludesSplitGuardDependency(t *testing.T) {
 	_, updated, err := coverageProbeFingerprint("claude")
 	if err != nil || updated == initial {
 		t.Fatalf("changed rules did not invalidate fingerprint: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, "daemon_client.py")); err != nil {
+		t.Fatal(err)
+	}
+	write("secret_guard.py", hookconfig.SplitGuardHeader+"# secure-agent-hook-dependency: daemon_client.py\n")
+	if _, _, err := coverageProbeFingerprint("claude"); !os.IsNotExist(err) {
+		t.Fatalf("multi-dependency guard without daemon_client.py was accepted: %v", err)
+	}
+	write("daemon_client.py", "initial client")
+	_, clientInitial, err := coverageProbeFingerprint("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("daemon_client.py", "updated client")
+	_, clientUpdated, err := coverageProbeFingerprint("claude")
+	if err != nil || clientUpdated == clientInitial {
+		t.Fatalf("changed daemon_client.py did not invalidate fingerprint: %v", err)
 	}
 }
 
