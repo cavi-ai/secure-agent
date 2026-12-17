@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cavi-ai/secure-agent/internal/sandbox"
 )
 
 const tok = "abcdef0123456789abcdef0123456789"
@@ -87,5 +89,12 @@ func TestWriteSnippetPerms(t *testing.T) {
 	}
 	if st.Mode().Perm() != 0o600 {
 		t.Fatalf("snippet carries the proxy token; mode = %v, want 0600", st.Mode().Perm())
+	}
+}
+
+func TestSnippetRoundTripsThroughSandboxParser(t *testing.T) {
+	port, gotTok, ok := sandbox.ParseSnippet([]byte(Snippet(8443, tok)))
+	if !ok || port != 8443 || gotTok != tok {
+		t.Fatalf("ParseSnippet(Snippet(8443, tok)) = (%d, %q, %v), want (8443, %q, true)", port, gotTok, ok, tok)
 	}
 }
