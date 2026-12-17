@@ -4,15 +4,17 @@ function createSavedViews({
   getRouteKey,
   getFilters,
   showToast,
-  storage = typeof localStorage !== 'undefined' ? localStorage : null,
+  storage,
   viewsKey = 'sa.views',
 }) {
+  const viewStorage = () => storage === undefined ? globalThis.localStorage : storage;
+
   function load() {
-    try { return JSON.parse(storage?.getItem(viewsKey) || '[]') || []; } catch { return []; }
+    try { return JSON.parse(viewStorage()?.getItem(viewsKey) || '[]') || []; } catch { return []; }
   }
 
   function persist(views) {
-    try { storage?.setItem(viewsKey, JSON.stringify(views)); } catch { /* private mode */ }
+    try { viewStorage()?.setItem(viewsKey, JSON.stringify(views)); } catch { /* private mode */ }
   }
 
   function snapshot(name) {
