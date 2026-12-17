@@ -69,7 +69,7 @@ extension HookRegistry {
         if harness == "hermes" { try Hermes.unregister(at: home + "/.hermes/config.yaml") }
         if harness == "opencode" { try OpenCode.unregister(home: home) }
         let assets = harness == "hermes" ? ["plugin.yaml", "__init__.py"] : ["package.json", "index.js"]
-        for name in assets + ["secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json", "harness_guard.py"] {
+        for name in assets + ["secret_guard.py", "guard_rules.py", "daemon_client.py", "activity_log.py", "injection_scan.py", "guard-rules.json", "harness_guard.py"] {
             if fm.fileExists(atPath: target + "/" + name) { try fm.removeItem(atPath: target + "/" + name) }
         }
     }

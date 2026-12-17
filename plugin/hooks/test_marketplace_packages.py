@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOOKS = ROOT / "plugin/hooks"
 SCRIPT = ROOT / "plugin/package_marketplace.py"
 RUNTIME = (
-    "secret_guard.py", "guard_rules.py", "harness_guard.py", "activity_log.py",
+    "secret_guard.py", "guard_rules.py", "daemon_client.py", "harness_guard.py", "activity_log.py",
     "injection_scan.py", "guard-rules.json",
 )
 ADAPTERS = {

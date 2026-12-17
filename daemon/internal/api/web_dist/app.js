@@ -63,8 +63,10 @@ document.addEventListener('DOMContentLoaded', () => {
     setTimeout(() => { liveRegion.textContent = text; }, 30);
   };
 
-  // Agent panel controller (createAgentPanel): the drawer closes the dock on open.
+  // Agent and secondary panel controllers wired through createConsoleRuntime.
   let agentPanel = null;
+  let resourcePolicyPanel = null;
+  let notifyRulesPanel = null;
   let attentionGeneration = 0;
   const attentionWrites = new Set();
   const detailDrawer = createDrawer({
@@ -927,7 +929,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ['endpoints', renderEndpoints], ['recurring-egress', renderEgressEpisodes], ['firewall', renderFirewall], ['incidents', renderIncidents], ['fleet', renderFleet],
     ['audit', renderAudit], ['sources', renderSources], ['flags', renderFlags], ['attention', renderAttention], ['session-daily', renderSessionDaily],
     ['events', renderEvents], ['activity', renderActivity], ['worktrees', renderWorktrees], ['clutter', renderClutter], ['tab-badges', renderTabBadges],
-    ['notify', renderNotifyRules], ['policy', renderPolicyLists], ['expected-egress', renderExpectedEgressRules], ['agent', () => agentPanel?.render()]
+    ['notify', () => notifyRulesPanel?.render()], ['policy', renderPolicyLists], ['expected-egress', renderExpectedEgressRules], ['agent', () => agentPanel?.render()]
   ];
   // Panel → where it lives: tab, tab/sub-view, or tab:group (a Home
   // <details> group). A panel absent here is global (always on screen).
@@ -1372,6 +1374,24 @@ document.addEventListener('DOMContentLoaded', () => {
   window.deleteAgentPlan = (...args) => agentPanel.deletePlan(...args);
   window.clearAgentChat = (...args) => agentPanel.clearChat(...args);
   window.showAgentSkill = (...args) => agentPanel.showSkill(...args);
+  resourcePolicyPanel = createResourcePolicyPanel(consoleRuntime, {
+    refreshTelemetry: (...args) => fetchTelemetry(...args),
+    getSelectedResourceKey: () => selectedResourceKey,
+    familyByKey: (...args) => familyByKey(...args),
+    familyLabel: (...args) => familyLabel(...args),
+    harnessMeta: (...args) => harnessMeta(...args),
+  });
+  window.openResourcePolicyEditor = (...args) => resourcePolicyPanel.openEditor(...args);
+  window.addResourceOverride = (...args) => resourcePolicyPanel.addOverride(...args);
+  window.removeResourceOverride = (...args) => resourcePolicyPanel.removeOverride(...args);
+  window.killOrphans = (...args) => resourcePolicyPanel.killOrphans(...args);
+  window.killFamilyOrphans = (...args) => resourcePolicyPanel.killFamilyOrphans(...args);
+  notifyRulesPanel = createNotifyRulesPanel(consoleRuntime, {
+    refreshTelemetry: (...args) => fetchTelemetry(...args),
+  });
+  window.addNotifyScope = (...args) => notifyRulesPanel.addScope(...args);
+  window.removeNotifyScope = (...args) => notifyRulesPanel.removeScope(...args);
+  notifyRulesPanel.bind();
 
   // Home groups: markup supplies defaults; saved booleans restore the tab. A panel
   // in a closed group does not render; opening the group renders it.
@@ -2925,193 +2945,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   window.resolveGuardPrompt = guardDecisions.resolve;
 
-  let resourcePolicyDraft = null;
-
-  function resourcePolicyFromSnapshot(policy) {
-    return {
-      cwd_prefix: policy.cwd_prefix || '',
-      mode: policy.mode || 'observe',
-      max_rss_mb: Math.round(Number(policy.max_rss_bytes || 0) / (1024 * 1024)),
-      max_cpu_percent: Number(policy.max_cpu_percent || 0),
-      sustain_seconds: Number(policy.sustain_seconds || 0),
-	  cooldown_seconds: Number(policy.cooldown_seconds || 0),
-	  interventions: (policy.interventions || []).map(step => ({
-		action: step.action, after_seconds: Number(step.after_seconds || 0), nice: Number(step.nice || 0)
-	  }))
-    };
-  }
-
-  function resourcePolicyFields(policy, index, isDefault) {
-    const selected = (mode) => policy.mode === mode ? ' selected' : '';
-	const step = (action) => (policy.interventions || []).find(item => item.action === action);
-	const intervention = (action, label, defaultAfter, extra = '') => {
-	  const current = step(action);
-	  return html`<label class="resource-policy-step"><input type="checkbox" data-step-enabled data-step-action="${action}"${current ? ' checked' : ''}><span>${label}</span><input class="input" type="number" min="0" step="1" data-step-after value="${Number(current?.after_seconds ?? defaultAfter)}" aria-label="${label} delay in seconds">${raw(extra)}</label>`;
-	};
-    return html`<div class="resource-policy-editor-row${isDefault ? ' default' : ''}" data-policy-row data-policy-index="${index}" data-policy-default="${isDefault ? 'true' : 'false'}">
-      ${isDefault ? '' : raw(html`<label class="resource-policy-field resource-policy-path">Workspace path<input class="input" data-policy-field="cwd_prefix" value="${policy.cwd_prefix || ''}" placeholder="Absolute project path" spellcheck="false"></label>`)}
-      <label class="resource-policy-field">Action<select class="select" data-policy-field="mode"><option value="observe"${selected('observe')}>Observe</option><option value="prompt"${selected('prompt')}>Ask first</option><option value="terminate"${selected('terminate')}>Terminate</option></select></label>
-      <label class="resource-policy-field">Memory (MiB)<input class="input" type="number" min="0" step="1" data-policy-field="max_rss_mb" value="${Number(policy.max_rss_mb || 0)}"></label>
-      <label class="resource-policy-field">CPU (%)<input class="input" type="number" min="0" step="1" data-policy-field="max_cpu_percent" value="${Number(policy.max_cpu_percent || 0)}"></label>
-      <label class="resource-policy-field">Grace (sec)<input class="input" type="number" min="0" step="1" data-policy-field="sustain_seconds" value="${Number(policy.sustain_seconds || 0)}"></label>
-      <label class="resource-policy-field">Cooldown (sec)<input class="input" type="number" min="0" step="1" data-policy-field="cooldown_seconds" value="${Number(policy.cooldown_seconds || 0)}"></label>
-	  <div class="resource-policy-ladder"><span class="resource-policy-ladder-title">Intervention ladder <small>seconds after grace</small></span>
-		${raw(intervention('notify', 'Notify', 0))}
-		${raw(intervention('lower_priority', 'Lower priority', 30, html`<input class="input resource-policy-nice" type="number" min="1" max="19" step="1" data-step-nice value="${Number(step('lower_priority')?.nice || 10)}" aria-label="Nice value">`))}
-		${raw(intervention('pause', 'Pause', 60))}
-		${raw(intervention('terminate', 'Terminate', 120))}
-	  </div>
-      ${isDefault ? '' : raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="remove-resource-override" data-index="${index}">Remove</button>`)}
-    </div>`;
-  }
-
-  function renderResourcePolicyEditor() {
-    if (!drawerBody || !resourcePolicyDraft) return;
-    drawerBody.innerHTML = html`<p class="resource-policy-intro">Set machine-wide budgets, then add complete policies for specific workspace trees. The most specific matching path wins.</p>
-      <section class="resource-policy-section"><div class="resource-policy-section-head"><h4>Machine default</h4></div>${raw(resourcePolicyFields(resourcePolicyDraft.default, -1, true))}</section>
-      <section class="resource-policy-section"><div class="resource-policy-section-head"><h4>Workspace overrides</h4><span><button type="button" class="btn btn-ghost btn-sm" data-action="add-resource-override" data-source="current">Add current workspace</button><button type="button" class="btn btn-ghost btn-sm" data-action="add-resource-override" data-source="manual">Add path</button></span></div>
-      <div id="resource-policy-overrides">${raw(resourcePolicyDraft.overrides.map((p, i) => resourcePolicyFields(p, i, false)).join('') || '<div class="resource-detail-empty">No workspace overrides. Every session uses the machine default.</div>')}</div></section>
-	  <p class="resource-policy-danger">Terminate mode applies every enabled intervention automatically. Pause stops the full attributed session until resumed; terminate ends it.</p>`;
-  }
-
-  function readResourcePolicyEditor() {
-    if (!drawerBody || !resourcePolicyDraft) return resourcePolicyDraft;
-    const read = (row) => {
-      const value = (name) => row.querySelector(`[data-policy-field="${name}"]`)?.value || '';
-      return {
-        ...(row.dataset.policyDefault === 'true' ? {} : { cwd_prefix: value('cwd_prefix').trim() }),
-        mode: value('mode'), max_rss_mb: Number(value('max_rss_mb')),
-        max_cpu_percent: Number(value('max_cpu_percent')), sustain_seconds: Number(value('sustain_seconds')),
-		cooldown_seconds: Number(value('cooldown_seconds')),
-		interventions: Array.from(row.querySelectorAll('[data-step-enabled]:checked')).map(enabled => {
-		  const stepRow = enabled.closest('.resource-policy-step');
-		  return { action: enabled.dataset.stepAction, after_seconds: Number(stepRow.querySelector('[data-step-after]').value),
-			...(enabled.dataset.stepAction === 'lower_priority' ? { nice: Number(stepRow.querySelector('[data-step-nice]').value) } : {}) };
-		})
-      };
-    };
-    const rows = Array.from(drawerBody.querySelectorAll('[data-policy-row]'));
-    return { default: read(rows[0]), overrides: rows.slice(1).map(read) };
-  }
-
-  window.openResourcePolicyEditor = function() {
-    const control = (telemetryData.resources && telemetryData.resources.control) || {};
-    resourcePolicyDraft = {
-      default: resourcePolicyFromSnapshot(control),
-      overrides: (control.workspace_overrides || []).map(resourcePolicyFromSnapshot)
-    };
-    detailDrawer.setMode('policy');
-    detailDrawer.open({
-      title: 'Resource policy editor',
-      icon: 'activity',
-      variant: 'resource-policy',
-      foot: html`<button type="button" class="btn btn-ghost" data-action="policy-cancel">Cancel</button>`
-        + html`<button type="button" class="btn btn-primary" data-action="policy-save">Save and apply</button>`,
-      onClose: () => { resourcePolicyDraft = null; detailDrawer.setMode(null); },
-    });
-    renderResourcePolicyEditor();
-    drawerFoot.querySelector('[data-action="policy-cancel"]')?.addEventListener('click', detailDrawer.close);
-    drawerFoot.querySelector('[data-action="policy-save"]')?.addEventListener('click', saveResourcePolicy);
-  };
-
-  window.addResourceOverride = function(source) {
-    resourcePolicyDraft = readResourcePolicyEditor();
-    const selected = (telemetryData.resources?.sessions || []).find(s => s.key === selectedResourceKey);
-    const path = source === 'current' && selected ? (selected.workspace || '') : '';
-    if (source === 'current' && !path) {
-      showToast('Select a session with a workspace first.', 'info');
-      return;
-    }
-    if (path && resourcePolicyDraft.overrides.some(p => p.cwd_prefix === path)) {
-      showToast('That workspace already has an override.', 'info');
-      return;
-    }
-    resourcePolicyDraft.overrides.push({ ...resourcePolicyDraft.default, cwd_prefix: path });
-    renderResourcePolicyEditor();
-    const paths = drawerBody.querySelectorAll('[data-policy-field="cwd_prefix"]');
-    if (paths.length) paths[paths.length - 1].focus();
-  };
-
-  window.removeResourceOverride = function(index) {
-    resourcePolicyDraft = readResourcePolicyEditor();
-    resourcePolicyDraft.overrides.splice(Number(index), 1);
-    renderResourcePolicyEditor();
-  };
-
-  async function saveResourcePolicy() {
-    const mine = detailDrawer.seq();
-    const draft = readResourcePolicyEditor();
-    if (!draft) return;
-    const invalid = draft.overrides.find(p => !p.cwd_prefix.startsWith('/'));
-    if (invalid) {
-      showToast('Workspace paths must be absolute.', 'danger');
-      return;
-    }
-    const body = { ...draft.default, workspace_overrides: draft.overrides };
-    if ([body, ...body.workspace_overrides].some(p => p.mode === 'terminate') &&
-		!await saConfirm('Terminate mode will automatically apply the enabled intervention ladder to entire agent sessions. Save this policy?', { title: 'Enable terminate mode', okLabel: 'Save policy' })) return;
-    if (mine !== detailDrawer.seq() || detailDrawer.mode() !== 'policy') return;
-    const saveBtn = drawerFoot.querySelector('[data-action="policy-save"]');
-    if (saveBtn) saveBtn.disabled = true;
-    try {
-      const res = await apiFetch('/resources/policy', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      if (!res.ok) throw new Error((await res.text()).trim() || 'save failed');
-      if (mine === detailDrawer.seq() && detailDrawer.mode() === 'policy') detailDrawer.close();
-      showToast('Resource policy saved and applied.', 'success');
-      fetchTelemetry({ slow: true });
-    } catch (err) {
-      showToast(`Resource policy save failed: ${err.message || err}`, 'danger');
-    } finally {
-      if (mine === detailDrawer.seq() && detailDrawer.mode() === 'policy') {
-        const b = drawerFoot.querySelector('[data-action="policy-save"]');
-        if (b) b.disabled = false;
-      }
-    }
-  }
-
-  window.killOrphans = function(family) {
-    const agents = (telemetryData.status && telemetryData.status.agents) ? telemetryData.status.agents : [];
-    return killLeftovers(agents.filter(a => harnessMeta(a.name).key === family && a.is_orphan), family);
-  };
-  // One family's leftovers, from the family drawer.
-  window.killFamilyOrphans = function(key) {
-    const fam = familyByKey(key);
-    if (!fam) return;
-    return killLeftovers((fam.processes || []).filter(p => p.is_orphan), familyLabel(fam, telemetryData.sessions));
-  };
-  async function killLeftovers(orphans, family) {
-    if (orphans.length === 0) return;
-    if (!await saConfirm(`Terminate ${orphans.length} leftover ${family} process${orphans.length === 1 ? '' : 'es'}?`, { title: 'Clean up leftovers', okLabel: 'Terminate' })) return;
-    let killed = 0;
-    let failed = 0;
-    for (const a of orphans) {
-      const body = { pid: a.pid };
-      if (a.started_at) body.started_at = a.started_at;
-      try {
-        const res = await apiFetch('/kill', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        if (!res.ok) {
-          failed++;
-          showToast(`Failed to terminate PID ${a.pid}.`, 'danger');
-        } else {
-          killed++;
-        }
-      } catch (err) {
-        failed++;
-        showToast(`Error terminating PID ${a.pid}: ${err}`, 'danger');
-      }
-    }
-    if (killed > 0 && failed === 0) {
-      showToast(`Leftover ${family} processes terminated.`, 'success');
-    } else if (killed > 0) {
-      showToast(`Terminated ${killed} leftover ${family} process${killed === 1 ? '' : 'es'}; ${failed} failed.`, 'warning');
-    }
-    fetchTelemetry();
-  }
-
   async function saveExpectedEgress(episodeId, kind) {
     if (!['destination', 'scope'].includes(kind)) return;
     let row = (telemetryData.egressEpisodes || []).find(e => e.id === episodeId);
@@ -3764,146 +3597,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 4000);
   }
 
-  // ---------- notification preferences ----------
-  // Per-rule overrides over the daemon's default policy (severity >= 3
-  // notifies). Each rule gets Default / Always / Never; the menubar reads the
-  // same store, so one choice silences both surfaces.
-  const NOTIFY_RULES = [
-    ['proxy-secret-leak', 'Secret leaving in agent traffic'],
-    ['sensitive-read-then-connect', 'Sensitive read near a connection'],
-    ['keychain-access', 'Keychain file access'],
-    ['keychain-security-cli', 'Keychain CLI (security tool)'],
-    ['tcc-tamper', 'Privacy permissions (TCC) tamper'],
-    ['proxy-prompt-injection', 'Prompt injection in a response'],
-    ['secret-in-transcript', 'Secret appeared in an agent transcript']
-  ];
-
-  // patchList-keyed by rule id: a reconcile while nothing changed for a row
-  // (or a different row's override changed) leaves that row's <select> node
-  // alone — no lost focus mid-pick.
-  function renderNotifyRules() {
-    const list = document.getElementById('notify-rules-list');
-    if (!list) return;
-    const overrides = (telemetryData.notifyCfg && telemetryData.notifyCfg.overrides) || {};
-    const curOf = (rule) => rule in overrides ? (overrides[rule] ? 'always' : 'never') : 'default';
-    patchList(list, NOTIFY_RULES, {
-      key: ([rule]) => rule,
-      hash: ([rule]) => curOf(rule),
-      html: ([rule, label]) => {
-        const cur = curOf(rule);
-        return html`<div class="notify-rule-row">
-        <span class="notify-rule-name" title="${rule}">${label}</span>
-        <select class="select select-sm" data-notify-rule="${rule}" aria-label="Notifications for ${label}">
-          <option value="default"${cur === 'default' ? ' selected' : ''}>Default</option>
-          <option value="always"${cur === 'always' ? ' selected' : ''}>Always</option>
-          <option value="never"${cur === 'never' ? ' selected' : ''}>Never</option>
-        </select>
-      </div>`;
-      }
-    });
-    renderNotifyScopes();
-  }
-
-  // Per-workspace scopes: existing ones with a remove button, patchList-keyed
-  // by rule+workspace, plus a compact add form (rule + path prefix +
-  // page/silence). The daemon matches by path prefix, longest first. The add
-  // form is static DOM outside the patched list — a reconcile while the
-  // operator is typing a workspace path must never touch it.
-  function renderNotifyScopes() {
-    const list = document.getElementById('notify-scopes-list');
-    if (!list) return;
-    const scopes = (telemetryData.notifyCfg && telemetryData.notifyCfg.scopes) || [];
-    patchList(list, scopes, {
-      key: s => s.rule + '|' + s.workspace,
-      hash: s => s.notify,
-      html: s => html`<div class="notify-rule-row">
-        <span class="notify-rule-name" title="${s.workspace}">${s.rule} <span class="notify-scope-path">${s.workspace}</span></span>
-        <span class="notify-scope-mode ${s.notify ? 'on' : 'off'}">${s.notify ? 'page' : 'quiet'}</span>
-        <button class="source-remove" title="Remove this scope" data-action="notify-scope-remove" data-rule="${s.rule}" data-workspace="${s.workspace}"><svg class="icon"><use href="#i-close"/></svg></button>
-      </div>`,
-      empty: '<div class="notify-scope-empty">No workspace scopes yet</div>'
-    });
-    ensureNotifyScopeAddForm();
-  }
-
-  // Built once and left alone on every later render: the add-form's own
-  // inputs (the workspace path in particular) must survive a telemetry
-  // reconcile while the operator is mid-edit.
-  function ensureNotifyScopeAddForm() {
-    if (document.getElementById('notify-scope-add-form')) return;
-    const list = document.getElementById('notify-scopes-list');
-    if (!list || !list.parentNode) return;
-    const form = document.createElement('div');
-    form.className = 'notify-scope-add';
-    form.id = 'notify-scope-add-form';
-    form.innerHTML = html`
-        <select class="select select-sm" id="notify-scope-rule" aria-label="Rule for the workspace scope">
-          ${NOTIFY_RULES.map(([rule, label]) => raw(html`<option value="${rule}">${label}</option>`))}
-        </select>
-        <input class="input input-sm" id="notify-scope-path" aria-label="Workspace path for notification scope" placeholder="repo path, e.g. ~/work/prod" autocomplete="off" spellcheck="false">
-        <select class="select select-sm" id="notify-scope-mode" aria-label="Scope action">
-          <option value="always">Page</option>
-          <option value="never">Quiet</option>
-        </select>
-        <button class="btn btn-ghost btn-sm" data-action="notify-scope-add" title="Add this workspace scope"><svg class="icon"><use href="#i-arrow"/></svg><span>Add</span></button>`;
-    list.parentNode.insertBefore(form, list.nextSibling);
-  }
-
-  window.addNotifyScope = async function() {
-    const rule = (document.getElementById('notify-scope-rule') || {}).value;
-    const workspace = ((document.getElementById('notify-scope-path') || {}).value || '').trim();
-    const mode = (document.getElementById('notify-scope-mode') || {}).value;
-    if (!rule || !workspace) { showToast('Pick a rule and enter a workspace path.', 'info'); return; }
-    await setNotifyScope(rule, workspace, mode === 'always');
-  };
-
-  window.removeNotifyScope = async function(rule, workspace) {
-    await setNotifyScope(rule, workspace, null);
-  };
-
-  async function setNotifyScope(rule, workspace, notify) {
-    try {
-      const res = await apiFetch('/notify/rules', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rule, workspace, notify })
-      });
-      if (!res.ok) throw new Error(await res.text());
-      showToast(notify === null ? `Scope removed: ${rule} in ${workspace}`
-        : notify ? `${rule}: always pages in ${workspace}`
-        : `${rule}: quiet in ${workspace}`, 'success');
-      fetchTelemetry();
-    } catch (err) {
-      showToast(`Failed to update workspace scope: ${err.message || err}`, 'danger');
-    }
-  }
-
-  // Notification rules live in Protection → Rules & permissions (the header
-  // bell is a link to it); the panel keeps the popover's element ids.
-  const notifyPop = document.getElementById('notify-pop');
-  if (notifyPop) {
-    notifyPop.addEventListener('change', async (e) => {
-      const sel = e.target.closest('select[data-notify-rule]');
-      if (!sel) return;
-      const rule = sel.dataset.notifyRule;
-      const v = sel.value;
-      const body = v === 'default' ? { rule, notify: null } : { rule, notify: v === 'always' };
-      try {
-        const res = await apiFetch('/notify/rules', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        if (!res.ok) throw new Error(await res.text());
-        showToast(v === 'default' ? `${rule}: back to the default policy`
-          : v === 'always' ? `${rule}: will always notify`
-          : `${rule}: notifications off`, 'success');
-        fetchTelemetry();
-      } catch (err) {
-        showToast(`Failed to update notification rule: ${err.message || err}`, 'danger');
-      }
-    });
-  }
+  // Notification preferences: wired through panel-notify-rules.js and consoleRuntime.
 
   // Live updates: SSE push when the endpoint is available, with a 2s poll as
   // the fallback (older daemon, or a stream that keeps failing). The stream

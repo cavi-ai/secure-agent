@@ -68,7 +68,7 @@ if [[ "$(plutil -extract ModelFilterIncluded raw -o - "${app}/Contents/Info.plis
     [[ "$provider_class" == "ModelFilterProvider.FilterDataProvider" ]] || fail "model filter provider class mismatch"
     check_signing_identity "$filter" "$filter_id"
 fi
-for hook in secret_guard.py guard_rules.py harness_guard.py activity_log.py injection_scan.py guard-rules.json; do
+for hook in secret_guard.py guard_rules.py daemon_client.py harness_guard.py activity_log.py injection_scan.py guard-rules.json; do
     [ -f "${app}/Contents/Resources/hooks/${hook}" ] || fail "missing Contents/Resources/hooks/${hook}"
 done
 short_version="$(plutil -extract CFBundleShortVersionString raw -o - "${app}/Contents/Info.plist")" || fail "no CFBundleShortVersionString"
