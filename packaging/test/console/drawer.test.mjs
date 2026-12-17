@@ -324,3 +324,31 @@ test('the drawer overlays until the main column keeps 720px beside it', () => {
   assert.equal(drawer.attributes.get('role'), 'complementary');
   assert.equal(main.inert, false);
 });
+
+test('drawer surfaces normalize AbortError messages and suppress error rendering after session end', async () => {
+  const active = loadDrawer({
+    deps: {
+      respond: async () => { throw new DOMException('Fetch is aborted', 'AbortError'); },
+    },
+  });
+  await active.api.openIncidentReport('inc-123');
+  assert.doesNotMatch(active.dom.body.innerHTML, /Error:\s*Fetch is aborted/);
+  assert.match(active.dom.body.innerHTML, /Connection interrupted while loading/);
+
+  await active.api.openFileDetail('/tmp/secret.txt');
+  assert.doesNotMatch(active.dom.body.innerHTML, /Fetch is aborted/);
+  assert.match(active.dom.body.innerHTML, /Could not read this file: Connection interrupted while loading/);
+
+  await active.api.openEndpointDetail('api.example.com', 'claude');
+  assert.doesNotMatch(active.dom.body.innerHTML, /Fetch is aborted/);
+  assert.match(active.dom.body.innerHTML, /Could not identify this endpoint: Connection interrupted while loading/);
+
+  const ended = loadDrawer({
+    ended: true,
+    deps: {
+      respond: async () => { throw new DOMException('Fetch is aborted', 'AbortError'); },
+    },
+  });
+  await ended.api.openIncidentReport('inc-ended');
+  assert.doesNotMatch(ended.dom.body.innerHTML, /Connection interrupted|Fetch is aborted|Retry/);
+});

@@ -266,6 +266,14 @@ function drawerOpenReviewResult(s, result) {
     } });
 }
 
+function drawerErrorMessage(err, fallback = 'Request failed') {
+  if (err?.name === 'AbortError') {
+    if (/timed out/i.test(err.message || '')) return err.message;
+    return 'Connection interrupted while loading — retry once Secure Agent reconnects.';
+  }
+  return (err && err.message) || String(err || fallback);
+}
+
 async function drawerOpenIncidentReport(s, id, { back } = {}) {
   const { drawer, body, request, plan } = s;
   if (!drawer) return;
@@ -305,8 +313,9 @@ async function drawerOpenIncidentReport(s, id, { back } = {}) {
       body.innerHTML = html`<div class="empty" role="status"><svg class="icon"><use href="#i-doc"/></svg><span>${message}</span>${raw(retry)}</div>`;
     }
   } catch (err) {
-    if (mine !== s.seq) return;
-    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Error: ${err.message || err}</span><button type="button" class="btn btn-ghost btn-sm" data-action="retry-incident" data-id="${id}">Retry</button></div>`;
+    if (mine !== s.seq || s.auth?.ended?.()) return;
+    const text = err?.name === 'AbortError' ? drawerErrorMessage(err) : `Error: ${drawerErrorMessage(err)}`;
+    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>${text}</span><button type="button" class="btn btn-ghost btn-sm" data-action="retry-incident" data-id="${id}">Retry</button></div>`;
   }
 }
 
@@ -335,8 +344,8 @@ async function drawerOpenEndpointDetail(s, host, agent, { back } = {}) {
     if (mine !== s.seq) return;
     body.innerHTML = endpointDetailHTML(detail, agent);
   } catch (err) {
-    if (mine !== s.seq) return;
-    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-globe"/></svg><span>Could not identify this endpoint: ${err.message || err}</span></div>`;
+    if (mine !== s.seq || s.auth?.ended?.()) return;
+    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-globe"/></svg><span>Could not identify this endpoint: ${drawerErrorMessage(err)}</span></div>`;
   }
 }
 
@@ -365,8 +374,8 @@ async function drawerOpenFileDetail(s, path, { back } = {}) {
     body.innerHTML = fileDetailHTML(detail) + planSlotHTML('file:' + path);
     plan.load('file:' + path);
   } catch (err) {
-    if (mine !== s.seq) return;
-    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Could not read this file: ${err.message || err}</span><button type="button" class="btn btn-ghost btn-sm" data-action="retry-file" data-path="${path}">Retry</button></div>`;
+    if (mine !== s.seq || s.auth?.ended?.()) return;
+    body.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-doc"/></svg><span>Could not read this file: ${drawerErrorMessage(err)}</span><button type="button" class="btn btn-ghost btn-sm" data-action="retry-file" data-path="${path}">Retry</button></div>`;
   }
 }
 
@@ -420,13 +429,13 @@ async function drawerOpenFlagDetail(s, id, { back } = {}) {
     </div>`;
     plan.load(subject);
   } catch (err) {
-    if (mine !== s.seq) return;
+    if (mine !== s.seq || s.auth?.ended?.()) return;
     title.textContent = summary?.title || 'Security flag';
     const facts = [['Flag ID', id], ['Rule', summary?.rule], ['Session', summary?.session_id], ['Workspace', summary?.group?.workspace]].filter(([, value]) => value);
     body.innerHTML = html`<div class="panel-body flag-inspector">
         <h3>${missing ? 'Evidence unavailable' : 'Evidence could not be loaded'}</h3>
         ${summary ? raw(html`<p>${summary.detail || summary.title}</p><p>This is the queued summary, not the source evidence.</p>`) : ''}
-        <p role="status">${err.message || err}</p>
+        <p role="status">${drawerErrorMessage(err)}</p>
         <dl class="finding-facts">${facts.map(([label, value]) => raw(html`<dt>${label}</dt><dd>${value}</dd>`))}</dl>
         ${summary || !missing ? raw(html`<div class="flag-actions-row">
           <button type="button" class="btn btn-ghost btn-sm" data-action="open-flag" data-id="${id}">Retry evidence</button>
