@@ -582,7 +582,7 @@ func TestAgentDiscussAndAnalyzeClassifierFirstRouting(t *testing.T) {
 	agent := sysagent.New(st, t.TempDir(), func(s string) (string, bool) { return s, true })
 	agent.SetConfig(config.SystemAgentConfig{Enabled: true, Endpoint: ollama.URL, TimeoutMinutes: 1})
 
-	home, _, repo, clean, _, _ := worktreeFixture(t)
+	home, _, repo, clean, dirty, _ := worktreeFixture(t)
 
 	routeDecision := advisor.RoutingDecision{Available: true, Choice: "likely_removable", Confidence: 0.88, Model: "kev-latest"}
 	a := New(Deps{
@@ -633,6 +633,19 @@ func TestAgentDiscussAndAnalyzeClassifierFirstRouting(t *testing.T) {
 	}
 	if llmCalls != 0 {
 		t.Fatalf("llmCalls = %d, want 0 when classifier handles routine analysis", llmCalls)
+	}
+
+	routeDecision = advisor.RoutingDecision{Available: true, Choice: "likely_removable", Confidence: 0.88, Model: "kev-latest"}
+	for _, body := range []string{fmt.Sprintf(`{"path":%q}`, dirty), fmt.Sprintf(`{"repo":%q}`, repo)} {
+		before := llmCalls
+		code, resp = post("/agent/worktree", body)
+		if code != http.StatusAccepted || resp["escalated"] != true || resp["routing"] != nil {
+			t.Fatalf("worktree request %s: status=%d response=%+v", body, code, resp)
+		}
+		agent.Wait()
+		if llmCalls != before+1 || strings.Contains(lastPrompt, "Classifier routing:") {
+			t.Fatalf("worktree request %s passed the classifier conclusion through: calls=%d prompt=%q", body, llmCalls-before, lastPrompt)
+		}
 	}
 
 	// 3. Explicit escalate=true, deep_discussion, low confidence, or unavailable classifier escalates to LLM.
