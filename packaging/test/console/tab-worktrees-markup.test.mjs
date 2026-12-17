@@ -218,7 +218,7 @@ const expected = {
   'clutter pills': clutterPill('', 'All', '3 KB', false) + clutterPill(E, E, '1 KB', false) + clutterPill('tmp', '.tmp', '2 KB', true),
   'render clutter error': { 'clutter-container': `<div class="empty"><svg class="icon"><use href="#i-server"/></svg><span>${E}</span></div>`, 'clutter-pills': '' },
   'render clutter report': {
-    'clutter-container': `<section class="wt-repo">\n    <div class="wt-repo-head">\n      <span class="wt-repo-path" title="${E}">${E}</span>\n      <span class="wt-repo-meta">1 item</span>\n      <span class="wt-repo-size">1 KB</span>\n      <button type="button" class="link-btn wt-hide" data-action="clutter-advise" data-project="${E}">Ask advisor</button>\n    </div>\n    \n    ${trashedClutter}\n    \n  </section>`,
+    'clutter-container': `<section class="wt-repo">\n    <div class="wt-repo-head">\n      <span class="wt-repo-path" title="${E}">${E}</span>\n      <span class="wt-repo-meta">1 item</span>\n      <span class="wt-repo-size">1 KB</span>\n      <button type="button" class="link-btn wt-hide" data-action="clutter-advise" data-project="${E}">Ask advisor</button>\n    </div>\n    \n    ${trashedClutter.replace('<span class="wt-size">', '<span class="cl-size-bar" aria-hidden="true"><i data-w="100.0"></i></span><span class="wt-size">')}\n    \n  </section>`,
     'clutter-pills': clutterPill('', 'All', '1 KB', true) + clutterPill(E, E, '1 KB', false),
   },
 };
