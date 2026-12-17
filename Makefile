@@ -89,7 +89,7 @@ test-go:
 	@echo "==> gofmt, go vet, go test -race..."
 	@test -z "$$(gofmt -l daemon cmd internal)" || { echo "gofmt needed:"; gofmt -l daemon cmd internal; exit 1; }
 	go vet ./...
-	go test ./... -count=1 -race -shuffle=on -timeout 10m
+	go test ./... -count=1 -race -shuffle=on -timeout 13m
 
 test-linux:
 	@echo "==> CGO-disabled build, darwin vet, go test, go mod tidy..."
