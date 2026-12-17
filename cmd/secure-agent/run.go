@@ -90,10 +90,12 @@ func runCommand(stdout, stderr io.Writer, stdin io.Reader, args []string) int {
 
 	port := *proxyPort
 	token := *proxyToken
-	if port == 0 {
+	if port == 0 || token == "" {
 		sPort, sTok := resolveProxyFromSnippet(*snippetPath)
-		port = sPort
-		if token == "" {
+		if port == 0 {
+			port = sPort
+		}
+		if token == "" && port == sPort {
 			token = sTok
 		}
 	}
