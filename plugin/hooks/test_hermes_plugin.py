@@ -15,7 +15,7 @@ class HermesPluginTests(unittest.TestCase):
         source = Path(__file__).parent
         with tempfile.TemporaryDirectory() as directory, running_app(directory):
             root = Path(directory)
-            for name in ("harness_guard.py", "secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py", "guard-rules.json"):
+            for name in ("harness_guard.py", "secret_guard.py", "guard_rules.py", "daemon_client.py", "activity_log.py", "injection_scan.py", "guard-rules.json"):
                 shutil.copy2(source / name, root / name)
             shutil.copy2(source / "hermes/__init__.py", root / "__init__.py")
             (root / "modes.json").write_text(json.dumps({"ssh-keys": "deny"}))

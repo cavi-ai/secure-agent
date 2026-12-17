@@ -902,7 +902,7 @@ def test_non_dict_tool_input_is_malformed():
 
 def test_guard_rules_load_through_a_symlinked_hook():
     linked = tempfile.mkdtemp(prefix="secret-guard-link-")
-    for name in ("secret_guard.py", "guard_rules.py", "activity_log.py", "injection_scan.py"):
+    for name in ("secret_guard.py", "guard_rules.py", "daemon_client.py", "activity_log.py", "injection_scan.py"):
         os.symlink(os.path.join(os.path.dirname(HOOK), name), os.path.join(linked, name))
     env = {**os.environ, "HOME": HOME, "SECURE_AGENT_ACTIVITY_LOG": os.path.join(HOME, "activity.jsonl")}
     p = subprocess.run([sys.executable, os.path.join(linked, "secret_guard.py")], input=json.dumps(bash("ls")),
@@ -2209,6 +2209,7 @@ def test_taint_of_expires_records_past_ttl():
 
 
 def test_evaluate_payload_and_guard_rules_seam():
+    import daemon_client
     import guard_rules
 
     for sym in (
@@ -2219,6 +2220,14 @@ def test_evaluate_payload_and_guard_rules_seam():
     ):
         assert hasattr(guard_rules, sym), f"guard_rules missing {sym}"
         assert getattr(secret_guard, sym) is getattr(guard_rules, sym), f"secret_guard.{sym} must re-export guard_rules.{sym}"
+
+    for sym in (
+        "DeadlineSocket", "shell_check_query", "observe_shell_request", "guard_query",
+        "stable_session_id", "taint_path", "taint_lock", "prune_taint",
+        "sources_of", "can_add_source", "taint_of", "write_taint_record",
+    ):
+        assert hasattr(daemon_client, sym), f"daemon_client missing {sym}"
+    assert secret_guard.daemon_client is daemon_client
 
     sentinel = {"_sentinel": "preserve-me"}
     with in_process():

@@ -3,7 +3,6 @@
 package hookconfig
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -14,6 +13,40 @@ import (
 )
 
 const SplitGuardHeader = "#!/usr/bin/env python3\n# secure-agent-hook: secret_guard\n# secure-agent-hook-dependency: guard_rules.py\n"
+
+const (
+	guardHeaderPrefix = "#!/usr/bin/env python3\n# secure-agent-hook: secret_guard\n"
+	guardDepPrefix    = "# secure-agent-hook-dependency: "
+)
+
+func isSafeHookDependencyName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
+}
+
+// GuardDependencies parses consecutive leading `# secure-agent-hook-dependency:`
+// headers after the secret_guard header prefix, rejecting path traversal or
+// directory separators and deduplicating in declaration order.
+func GuardDependencies(data []byte) []string {
+	text := string(data)
+	if !strings.HasPrefix(text, guardHeaderPrefix) {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var deps []string
+	for _, line := range strings.Split(text[len(guardHeaderPrefix):], "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if !strings.HasPrefix(line, guardDepPrefix) {
+			break
+		}
+		name := strings.TrimSpace(strings.TrimPrefix(line, guardDepPrefix))
+		if !isSafeHookDependencyName(name) || seen[name] {
+			continue
+		}
+		seen[name] = true
+		deps = append(deps, name)
+	}
+	return deps
+}
 
 func validMarketplaceHookFiles(dir string) bool {
 	names := []string{"secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"}
@@ -38,16 +71,18 @@ func validMarketplaceHookFiles(dir string) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	header := make([]byte, len(SplitGuardHeader))
+	header := make([]byte, 4096)
 	n, err := io.ReadFull(f, header)
 	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return false
 	}
-	if !bytes.Equal(header[:n], []byte(SplitGuardHeader)) {
-		return true
+	for _, dep := range GuardDependencies(header[:n]) {
+		info, err = os.Lstat(filepath.Join(dir, dep))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
 	}
-	info, err = os.Lstat(filepath.Join(dir, "guard_rules.py"))
-	return err == nil && info.Mode().IsRegular()
+	return true
 }
 
 // ClaudeSettingsPath is the user-level Claude Code settings file the guard
