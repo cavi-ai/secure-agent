@@ -6,19 +6,28 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 )
 
 // Opt-in probe uses a synthetic finding, never the operator's stored evidence.
+// Both TestLocalAdvisorToolIntegration and `go test -tags=localadvisor ./daemon/internal/advisor/...`
+// support SECURE_AGENT_TEST_ADVISOR_BACKEND=ollama|mlx-agent|mlx-lm|openai-compatible (custom builds).
 func TestLocalAdvisorToolIntegration(t *testing.T) {
 	endpoint := os.Getenv("SECURE_AGENT_TEST_ADVISOR_ENDPOINT")
 	if endpoint == "" {
 		t.Skip("set local model and classifier endpoints to run the integration probe")
 	}
-	s := New(Config{Enabled: true, Endpoint: endpoint, Model: os.Getenv("SECURE_AGENT_TEST_ADVISOR_MODEL"),
-		Timeout: 120 * time.Second, ClassifierEndpoint: os.Getenv("SECURE_AGENT_TEST_CLASSIFIER_ENDPOINT")}, &scopedTestSink{})
+	cfg, _, err := localAdvisorRubricConfig(
+		endpoint,
+		os.Getenv("SECURE_AGENT_TEST_ADVISOR_MODEL"),
+		os.Getenv("SECURE_AGENT_TEST_ADVISOR_BACKEND"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ClassifierEndpoint = os.Getenv("SECURE_AGENT_TEST_CLASSIFIER_ENDPOINT")
+	s := New(cfg, &scopedTestSink{})
 	if s == nil || s.cfg.ClassifierEndpoint == "" {
 		t.Fatal("local model and classifier endpoints are required")
 	}
