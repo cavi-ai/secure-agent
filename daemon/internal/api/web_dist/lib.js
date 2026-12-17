@@ -2304,6 +2304,8 @@ function policyListHTML(kind, rows, st) {
       const saved = mutation?.status === 'saved', unconfirmed = mutation?.status === 'unconfirmed';
       const pending = mutation?.status === 'confirming' || mutation?.status === 'saving';
       const lifetime = saved ? 'Revoked' : applicability.label;
+      const scopeState = lifetime === 'Revoked' ? 'revoked' : lifetime === 'Expired' ? 'expired'
+        : ['Session permission', 'Timed permission'].includes(lifetime) ? 'saved' : 'unknown';
       const duration = r.expires_at ? html` · Expires ${raw(localTimestampHTML(r.expires_at))}` : r.kind === 'session' && r.session_id ? html` · Session ${r.session_id}` : '';
       const feedback = saved ? html`<p role="status">Revocation saved. Other permissions may still apply; past access is unchanged.</p>`
         : unconfirmed ? html`<p role="status">Revocation not confirmed. Refresh permissions before trying again.</p><button type="button" class="link-btn" data-action="policy-refresh">Refresh permissions</button>`
@@ -2311,7 +2313,7 @@ function policyListHTML(kind, rows, st) {
       const recipient = r.destination ? ` → ${r.destination}` : '';
       const operation = r.operation.startsWith('guard:') ? 'Guarded ' + r.operation.slice(6) + ' access' : r.operation === 'read-connect' ? 'Expected read/connect activity' : 'Operation unavailable';
       return row(html`<b>${r.agent}</b> · ${operation} <code>${r.resource_path}</code>${recipient}`,
-        html`${r.workspace || 'Workspace not recorded'} · executable path ${r.reader_exe || 'Unknown'} (observed, not signature verified) · ${lifetime}${raw(duration)}<br>Saved ${raw(localTimestampHTML(r.created_at))} · Permission ${r.id}${raw(feedback)}`,
+        html`${r.workspace || 'Workspace not recorded'} · executable path ${r.reader_exe || 'Unknown'} (observed, not signature verified) · <span class="policy-scope-pill" data-scope-state="${scopeState}">${lifetime}</span>${raw(duration)}<br>Saved ${raw(localTimestampHTML(r.created_at))} · Permission ${r.id}${raw(feedback)}`,
         html`${r.session_id ? raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="permission-session" data-id="${r.id}">Inspect session</button>`) : ''}${!applicability.revoke || saved || unconfirmed || s.error ? '' : raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="revoke-scope" data-id="${r.id}"${s.loading || pending ? raw(' disabled') : ''}>Revoke</button>`)}`);
     }
     if (kind === 'guard') {

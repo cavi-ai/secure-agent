@@ -110,3 +110,38 @@
   .monitoring-row, .monitoring-search input { transition: none; }
 }
 .service-remediation-input { display: block; width: 100%; min-width: 0; box-sizing: border-box; padding: 12px; margin-block: 8px 16px; background: var(--bg-1); color: var(--tx-1); border: 1px solid var(--line-2); border-radius: var(--r-sm); }
+
+.monitoring-summary {
+  display: grid; grid-template-columns: auto auto repeat(3, minmax(120px, 1fr));
+  align-items: center; gap: 12px 18px;
+  padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg-1);
+}
+.monitoring-summary[hidden] { display: none; }
+.monitoring-kpi { display: grid; gap: 2px; padding-right: 14px; border-right: 1px solid var(--line); }
+.monitoring-kpi span { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tx-3); }
+.monitoring-kpi strong { font: 700 1.05rem/1.15 var(--mono); color: var(--tx-1); font-variant-numeric: tabular-nums; }
+.monitoring-kpi strong.is-warn { color: var(--warn); }
+.monitoring-meter { display: grid; gap: 5px; min-width: 0; }
+.monitoring-meter-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 0.74rem; color: var(--tx-2); }
+.monitoring-meter-head b { font: 600 0.74rem/1 var(--mono); color: var(--tx-1); }
+.monitoring-meter-track { height: 7px; border-radius: 999px; background: var(--bg-3); border: 1px solid var(--line); overflow: hidden; }
+.monitoring-meter-fill { display: block; height: 100%; border-radius: 999px; background: var(--ok); }
+.monitoring-identity-state[data-linked="true"] { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-line); }
+.monitoring-identity-state[data-linked="false"] { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-line); }
+.monitoring-state { padding: 2px 8px; border-radius: 999px; background: var(--bg-2); border: 1px solid var(--line); width: fit-content; }
+.monitoring-state[data-path-state="observed"] { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok); }
+.monitoring-state[data-path-state="off"],
+.monitoring-state[data-path-state="stale"],
+.monitoring-state[data-path-state="unattributed"] { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn); }
+.monitoring-state[data-path-state="off"] span,
+.monitoring-state[data-path-state="stale"] span,
+.monitoring-state[data-path-state="unattributed"] span { background: var(--warn); }
+.monitoring-path[data-path-state] { padding-left: 12px; border-left: 3px solid var(--line-2); border-radius: 4px; }
+.monitoring-path[data-path-state="observed"] { border-left-color: var(--ok); }
+.monitoring-path[data-path-state="off"],
+.monitoring-path[data-path-state="stale"],
+.monitoring-path[data-path-state="unattributed"] { border-left-color: var(--warn); }
+@media (max-width: 900px) {
+  .monitoring-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .monitoring-kpi { border-right: 0; padding-right: 0; }
+}

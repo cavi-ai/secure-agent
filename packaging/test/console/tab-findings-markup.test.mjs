@@ -168,6 +168,7 @@ test('findings markup: incident body', () => {
 
 const needCtx = () => ({ now: 0, SA: {}, flags: new Map(), patterns: new Map(), routine: new Map(), incidents: new Map(), advisor: null });
 const chev = '<svg class="icon need-chev" aria-hidden="true"><use href="#i-arrow"/></svg>';
+const badge = text => `<span class="need-badge">${text}</span>`;
 const head = (kind, what, why, meta) => `<button type="button" class="need-head" data-action="select-attention" data-need-kind="${kind}" data-need-id="${E}" aria-pressed="false">`
   + `<i>chip</i><span class="need-what" title="${what}">${what}</span><span class="need-why">${why}</span><span class="need-meta">${meta}</span></button>`;
 const li = (cls, kind) => `<li class="need need-row ${cls}" data-kind="${kind}" data-need-key="${kind}:${E}">`;
@@ -176,24 +177,24 @@ const guardItem = { kind: 'guard', id: H, title: H, tool: H, path: H, workspace:
   available_scopes: [{ kind: 'once' }, { kind: 'session', expiry: H, category: true }], group: { agent: H } };
 
 const needs = {
-  guard: [guardItem, li('sev-warn', 'guard') + head('guard', E, `${E} is paused until you answer · Future access requires a chosen limit · ${E}`, 'access request' + chev)
+  guard: [guardItem, li('sev-warn', 'guard') + head('guard', E, `${E} is paused until you answer · Future access requires a chosen limit · ${E}`, badge('access request') + chev)
     + `<div class="guard-request-summary">${guardFacts}<p>Once answers only this request. Inspection leaves it unanswered; its timeout continues.</p></div>`
     + `<div class="need-actions"><a data-action="guard-resolve" data-id="${E}" data-verdict="allow" data-scope="once">Allow once</a><a data-action="guard-resolve" data-id="${E}" data-verdict="deny" data-scope="once">Deny</a>`
     + `<a data-action="guard-inspect" data-id="${E}">Inspect session</a><a data-action="guard-resolve" data-id="${E}" data-verdict="allow" data-scope="session" data-expiry="${E}" data-category="kind">Allow for session</a></div></li>`],
-  resource: [{ kind: 'resource', id: H, title: H, action: H, group: { label: H, processCount: 1 } }, li('sev-warn', 'resource') + head('resource', E, `${E} · 1 process`, 'resource')
+  resource: [{ kind: 'resource', id: H, title: H, action: H, group: { label: H, processCount: 1 } }, li('sev-warn', 'resource') + head('resource', E, `${E} · 1 process`, badge('resource'))
     + `<div class="need-actions"><a data-action="resource-control" data-id="${E}" data-decision="dismiss">Keep running</a><a data-action="resource-control" data-id="${E}" data-decision="apply" data-intervention="${E}">Apply ${E}</a></div></li>`],
   review: [{ kind: 'review', id: H, review: { id: H, revision: 3, agent: H, last_seen: H, evidence_available: true, context: { resources: [H, H] }, assessment: { reason: H } } },
-    li('sev-bad need-assessed', 'review') + head('review', `${E}, ${E}`, E, 'Assessed' + chev) + '<div class="need-assessment"><i>assessment</i></div>'
+    li('sev-bad need-assessed', 'review') + head('review', `${E}, ${E}`, E, badge('Assessed') + chev) + '<div class="need-assessment"><i>assessment</i></div>'
     + '<p class="need-consequence">Records this evidence revision as reviewed; risk and control outcomes stay unchanged.</p>'
     + `<div class="need-actions"><a data-action="review-decision" data-id="${E}" data-revision="3" data-decision="acknowledge">Mark reviewed</a><a data-action="review-decision" data-id="${E}" data-revision="3" data-decision="close_reported">Report closure</a></div></li>`],
-  hook: [{ kind: 'hook', id: H, title: H, session_id: H, hook_finding: { detail: H, last_at: H } }, li('sev-warn', 'hook') + head('hook', E, E, 'hook repair' + chev)
+  hook: [{ kind: 'hook', id: H, title: H, session_id: H, hook_finding: { detail: H, last_at: H } }, li('sev-warn', 'hook') + head('hook', E, E, badge('hook repair') + chev)
     + `<div class="need-actions"><a data-action="session-current" data-session="${E}">Inspect session hooks</a></div></li>`],
-  hook_delivery: [{ kind: 'hook_delivery', id: H, title: H, detail: H, hook_delivery: { received_at: H, report: { forwarder_id: H } } }, li('sev-warn', 'hook_delivery') + head('hook_delivery', E, E, 'hook delivery' + chev)
+  hook_delivery: [{ kind: 'hook_delivery', id: H, title: H, detail: H, hook_delivery: { received_at: H, report: { forwarder_id: H } } }, li('sev-warn', 'hook_delivery') + head('hook_delivery', E, E, badge('hook delivery') + chev)
     + `<div class="need-actions"><a data-action="hook-delivery-inspect" data-id="${E}">Inspect delivery</a></div></li>`],
-  incident: [{ kind: 'incident', id: H, rule: H, status: 'open' }, li('sev-bad', 'incident') + head('incident', E, 'open', 'Incident')
+  incident: [{ kind: 'incident', id: H, rule: H, status: 'open' }, li('sev-bad', 'incident') + head('incident', E, 'open', badge('Incident'))
     + `<div class="need-actions"><a data-action="open-incident" data-id="${E}">View report</a><a data-action="incident-status" data-id="${E}" data-status="acknowledged" title="Remove from Needs you; keep the report and monitoring">Dismiss</a>`
     + `<a data-action="incident-status" data-id="${E}" data-status="resolved">Report resolved</a></div></li>`],
-  flag: [{ kind: 'flag', id: H, disposition: { text: H } }, li('sev-bad', 'flag') + head('flag', '', 'Evidence is outside the current event view. Dismiss marks this flag reviewed; the rule keeps watching.', E)
+  flag: [{ kind: 'flag', id: H, disposition: { text: H } }, li('sev-bad', 'flag') + head('flag', '', 'Evidence is outside the current event view. Dismiss marks this flag reviewed; the rule keeps watching.', badge(E))
     + `<div class="need-actions"><a data-action="open-flag" data-id="${E}">View evidence</a><a data-action="dismiss-flag" data-id="${E}">Dismiss</a></div></li>`],
 };
 

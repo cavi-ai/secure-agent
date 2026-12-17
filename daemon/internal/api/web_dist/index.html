@@ -240,6 +240,7 @@
           <summary tabindex="0">Monitoring issues</summary>
           <ul id="monitoring-issue-list"></ul>
         </details>
+        <div class="monitoring-summary" id="monitoring-summary"></div>
         <div class="monitoring-workbench">
           <aside class="monitoring-rail" aria-label="Sessions and detected processes">
             <label class="monitoring-search" for="monitoring-search">Find a session or workspace
@@ -306,10 +307,10 @@
           </aside>
           </div>
           <details class="home-group" id="home-spend" data-group="spend" open>
-            <summary><svg class="icon"><use href="#i-activity"/></svg>Usage</summary>
+            <summary><svg class="icon"><use href="#i-activity"/></svg>Usage<span class="home-group-fact" id="home-spend-fact"></span></summary>
             <section class="panel chart-panel">
               <div class="panel-head">
-                <h2><svg class="icon"><use href="#i-activity"/></svg>Daily usage</h2>
+                <h2><svg class="icon"><use href="#i-activity"/></svg>Breakdown</h2>
                 <div class="spend-controls">
                   <span id="spend-cache" class="spend-cache" role="status" hidden></span>
                   <select id="spend-by" class="select select-sm" aria-label="Group spend by">
@@ -393,7 +394,7 @@
         </details>
 
         <details class="home-group" id="home-trends" data-group="trends">
-          <summary><svg class="icon"><use href="#i-activity"/></svg>Trends</summary>
+          <summary><svg class="icon"><use href="#i-activity"/></svg>Trends<span class="home-group-fact" id="home-trends-fact"></span></summary>
           <section class="panel chart-panel">
             <div class="panel-head">
               <h2><svg class="icon"><use href="#i-activity"/></svg>Activity over time</h2>
@@ -408,6 +409,7 @@
               <div class="act-legend">
                 <span class="act-key"><span class="act-swatch act-sw-events"></span>events</span>
                 <span class="act-key"><span class="act-swatch act-sw-flags"></span>flags</span>
+                <span class="act-metrics" id="activity-metrics"></span>
               </div>
             </div>
           </section>
@@ -555,14 +557,18 @@
             <div class="panel-body" id="recurring-egress-container">
               <div class="empty"><span>No recurring connection pattern observed yet</span></div>
             </div>
+            <p class="egress-section-foot">Expectations quiet informational repeats. Security checks and the connection record continue.</p>
           </section>
           <section class="panel" id="endpoints-panel">
             <div class="panel-head">
               <div><h2><svg class="icon"><use href="#i-globe"/></svg><span id="endpoints-title">Connection coverage · last 24 h</span></h2><p id="endpoints-summary"></p></div>
             </div>
             <p class="report-health" data-reports="uninspected egress" role="status" hidden></p>
-            <div class="panel-body" id="endpoints-container">
-              <div class="empty"><svg class="icon"><use href="#i-globe"/></svg><span>No uninspected endpoints in the last 24h — the blind spot is closed</span></div>
+            <div class="panel-body">
+              <div class="endpoints-breakdown" id="endpoints-breakdown" hidden></div>
+              <div id="endpoints-container">
+                <div class="empty"><svg class="icon"><use href="#i-globe"/></svg><span>No uninspected endpoints in the last 24h — the blind spot is closed</span></div>
+              </div>
             </div>
           </section>
         </div>
@@ -665,6 +671,7 @@
             <div class="harness-pills" id="clutter-pills"></div>
           </div>
           <p class="wt-summary" id="clutter-summary"></p>
+          <div class="clutter-breakdown" id="clutter-breakdown" hidden></div>
           <div class="panel-body" id="clutter-container">
             <div class="loading">Looking for clutter…</div>
           </div>
@@ -675,93 +682,96 @@
       <!-- Protection rules and audit retain their existing renderer targets. -->
       <div class="tabpanel" id="tab-policy" role="tabpanel" hidden>
         <div class="protection-view" id="protection-rules" data-protection-section="rules" role="tabpanel" aria-labelledby="protection-tab-rules" hidden>
+          <div class="policy-overview" id="policy-summary" aria-label="Policy overview"></div>
           <section class="panel" id="workspace-permissions-panel" aria-labelledby="workspace-permissions-title">
-            <div class="panel-head"><h2 id="workspace-permissions-title" tabindex="-1">Saved permissions</h2><span class="badge" id="badge-scopes">0</span><button type="button" class="btn btn-ghost btn-sm" data-action="policy-refresh-report" data-kind="scope">Refresh permissions</button></div>
+            <div class="panel-head"><h2 id="workspace-permissions-title" tabindex="-1">Saved permissions</h2><span class="badge" id="badge-scopes">0</span><button type="button" class="btn btn-ghost btn-sm" data-action="policy-refresh-report" data-kind="scope"><svg class="icon"><use href="#i-refresh"/></svg><span>Refresh permissions</span></button></div>
             <div class="permission-review-intro"><p>Review saved permissions by project. These records do not establish current access; live session and identity checks still apply. Expected read/connect activity does not grant network access.</p>
-              <div class="permission-filters"><label>Workspace<select class="select" id="permission-workspace"><option value="all">All workspaces</option><option value="unassigned">Workspace not recorded</option></select></label><label>Status<select class="select" id="permission-status"><option value="all">All statuses</option><option value="saved">Session &amp; timed</option><option value="unknown">Unknown</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label></div>
-              <button type="button" class="link-btn" data-action="permission-broader">Review broader policies and expectations</button>
+              <div class="permission-toolbar">
+                <div class="permission-filters"><label>Workspace<select class="select select-sm" id="permission-workspace"><option value="all">All workspaces</option><option value="unassigned">Workspace not recorded</option></select></label><label>Status<select class="select select-sm" id="permission-status"><option value="all">All statuses</option><option value="saved">Session &amp; timed</option><option value="unknown">Unknown</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label></div>
+                <button type="button" class="link-btn" data-action="permission-broader">Review broader policies and expectations</button>
+              </div>
             </div>
             <div class="panel-body" id="policy-scopes"><div class="loading">Loading permissions…</div></div>
           </section>
           <div class="permission-broader-head"><h2 id="broader-policies-title" tabindex="-1">Other policies &amp; expectations</h2><p>These controls are not filtered by workspace. Broader rules and exceptions may still affect matching activity after a scoped permission is revoked.</p></div>
-          <section class="panel" id="firewall-panel">
+          <div class="policy-cards-grid">
+            <section class="panel" id="firewall-panel">
+              <div class="panel-head">
+                <h2><svg class="icon"><use href="#i-shield"/></svg>Egress firewall</h2>
+                <span class="badge" id="badge-firewall-mode">monitor</span>
+              </div>
+              <p class="report-health" data-reports="snapshot|allowlist" role="status" hidden></p>
+              <p class="policy-effect">Monitor reports matches; Block stops matching inspected requests. Traffic outside inspection is not covered.</p>
+              <div class="panel-body" id="firewall-container">
+                <div class="empty"><svg class="icon"><use href="#i-shield"/></svg><span>No egress inspected yet — traffic is scanned as your agents run</span></div>
+              </div>
+            </section>
+            <section class="panel" id="expected-egress-panel">
+              <div class="panel-head"><h2><svg class="icon"><use href="#i-globe"/></svg>Expected connections</h2><span class="badge" id="badge-expected-egress">0</span></div>
+              <p class="report-health" data-reports="expected egress" role="status" hidden></p>
+              <p class="policy-effect">Classifies matching connections as expected. Does not route or inspect traffic, or grant file access.</p>
+              <div class="panel-body" id="expected-egress-container"><div class="empty"><span>No expected connections saved</span></div></div>
+            </section>
+            <section class="panel" id="policy-guard-panel">
+              <div class="panel-head">
+                <h2><svg class="icon"><use href="#i-shield"/></svg>Legacy guard decisions</h2>
+                <span class="badge" id="badge-guard-rules">0</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-action="policy-refresh" title="Reload the policy lists"><svg class="icon"><use href="#i-refresh"/></svg><span>Refresh</span></button>
+              </div>
+              <p class="policy-effect">Agent-wide allow or deny decisions for a rule, with no expiry. Session and timed permissions are listed above.</p>
+              <div class="panel-body" id="policy-guard-rules">
+                <div class="loading">Loading guard decisions…</div>
+              </div>
+            </section>
+            <section class="panel" id="policy-path-panel">
+              <div class="panel-head">
+                <h2><svg class="icon"><use href="#i-doc"/></svg>File exceptions</h2>
+                <span class="badge" id="badge-path-allows">0</span>
+              </div>
+              <p class="policy-effect">Approves matching guarded paths, including descendants. Independent hard-deny checks still apply.</p>
+              <div class="panel-body" id="policy-path-allows">
+                <div class="loading">Loading file exceptions…</div>
+              </div>
+            </section>
+            <section class="panel" id="policy-mute-panel">
+              <div class="panel-head">
+                <h2><svg class="icon"><use href="#i-bell"/></svg>Muted flag classes</h2>
+                <span class="badge" id="badge-mutes">0</span>
+              </div>
+              <p class="policy-effect">Suppresses matching finding classes. Does not grant file or network access.</p>
+              <div class="panel-body" id="policy-mutes">
+                <div class="loading">Loading muted flag classes…</div>
+              </div>
+            </section>
+            <section class="panel" id="policy-expected-panel">
+              <div class="panel-head">
+                <h2><svg class="icon"><use href="#i-key"/></svg>Expected secret reads</h2>
+                <span class="badge" id="badge-expected">0</span>
+              </div>
+              <p class="policy-effect">Changes how matching read/connect activity is classified. File guards and payload rules remain separate.</p>
+              <div class="panel-body" id="policy-expected">
+                <div class="loading">Loading expected secret reads…</div>
+              </div>
+            </section>
+          </div>
+          <section class="panel" id="notify-pop">
             <div class="panel-head">
-              <h2><svg class="icon"><use href="#i-shield"/></svg>Egress firewall</h2>
-              <span class="badge" id="badge-firewall-mode">monitor</span>
+              <h2><svg class="icon"><use href="#i-bell"/></svg>Notifications</h2>
             </div>
-            <p class="report-health" data-reports="snapshot|allowlist" role="status" hidden></p>
-            <p class="policy-effect">Monitor reports matches; Block stops matching inspected requests. Traffic outside inspection is not covered.</p>
-            <div class="panel-body" id="firewall-container">
-              <div class="empty"><svg class="icon"><use href="#i-shield"/></svg><span>No egress inspected yet — traffic is scanned as your agents run</span></div>
-            </div>
-          </section>
-          <section class="panel" id="expected-egress-panel">
-            <div class="panel-head"><h2><svg class="icon"><use href="#i-globe"/></svg>Expected connections</h2><span class="badge" id="badge-expected-egress">0</span></div>
-            <p class="report-health" data-reports="expected egress" role="status" hidden></p>
-            <p class="policy-effect">Classifies matching connections as expected. Does not route or inspect traffic, or grant file access.</p>
-            <div class="panel-body" id="expected-egress-container"><div class="empty"><span>No expected connections saved</span></div></div>
-          </section>
-          <div class="grid protection-rule-grid">
-            <div class="col">
-              <section class="panel" id="policy-guard-panel">
-                <div class="panel-head">
-                  <h2><svg class="icon"><use href="#i-shield"/></svg>Legacy guard decisions</h2>
-                  <span class="badge" id="badge-guard-rules">0</span>
-                  <button type="button" class="btn btn-ghost btn-sm" data-action="policy-refresh" title="Reload the policy lists"><svg class="icon"><use href="#i-refresh"/></svg><span>Refresh</span></button>
-                </div>
-                <p class="policy-effect">Agent-wide allow or deny decisions for a rule, with no expiry. Session and timed permissions are listed above.</p>
-                <div class="panel-body" id="policy-guard-rules">
-                  <div class="loading">Loading guard decisions…</div>
-                </div>
-              </section>
-              <section class="panel" id="policy-path-panel">
-                <div class="panel-head">
-                  <h2><svg class="icon"><use href="#i-doc"/></svg>File exceptions</h2>
-                  <span class="badge" id="badge-path-allows">0</span>
-                </div>
-                <p class="policy-effect">Approves matching guarded paths, including descendants. Independent hard-deny checks still apply.</p>
-                <div class="panel-body" id="policy-path-allows">
-                  <div class="loading">Loading file exceptions…</div>
-                </div>
-              </section>
-              <section class="panel" id="policy-mute-panel">
-                <div class="panel-head">
-                  <h2><svg class="icon"><use href="#i-bell"/></svg>Muted flag classes</h2>
-                  <span class="badge" id="badge-mutes">0</span>
-                </div>
-                <p class="policy-effect">Suppresses matching finding classes. Does not grant file or network access.</p>
-                <div class="panel-body" id="policy-mutes">
-                  <div class="loading">Loading muted flag classes…</div>
-                </div>
-              </section>
-              <section class="panel" id="policy-expected-panel">
-                <div class="panel-head">
-                  <h2><svg class="icon"><use href="#i-key"/></svg>Expected secret reads</h2>
-                  <span class="badge" id="badge-expected">0</span>
-                </div>
-                <p class="policy-effect">Changes how matching read/connect activity is classified. File guards and payload rules remain separate.</p>
-                <div class="panel-body" id="policy-expected">
-                  <div class="loading">Loading expected secret reads…</div>
-                </div>
-              </section>
-            </div>
-            <div class="col">
-              <section class="panel" id="notify-pop">
-                <div class="panel-head">
-                  <h2><svg class="icon"><use href="#i-bell"/></svg>Notifications</h2>
-                </div>
-                <div class="panel-body">
-                  <div class="notify-pop-sub">Default: only critical flags notify. Strongest rule first: a workspace scope beats a per-rule override, which beats the default. Applies to the menu bar app and this console.</div>
-                  <p class="policy-effect">Changes notifications. Monitoring and protection rules are unchanged.</p>
-                  <p class="report-health" data-reports="notification rules" role="status" hidden></p>
-                  <div id="notify-rules-list"></div>
+            <div class="panel-body">
+              <div class="notify-pop-sub">Default: only critical flags notify. Strongest rule first: a workspace scope beats a per-rule override, which beats the default. Applies to the menu bar app and this console.</div>
+              <p class="policy-effect">Changes notifications. Monitoring and protection rules are unchanged.</p>
+              <p class="report-health" data-reports="notification rules" role="status" hidden></p>
+              <div class="notify-split">
+                <div><div id="notify-rules-list"></div></div>
+                <div>
                   <div class="notify-pop-head notify-scope-head">Per-workspace scopes</div>
                   <div class="notify-pop-sub">Page me for a rule only in one repo (or silence it there), matched by path prefix. Example: always notify for <code>proxy-secret-leak</code> under <code>/Users/me/work/prod</code>.</div>
                   <div id="notify-scopes-list"></div>
                 </div>
-              </section>
+              </div>
             </div>
-          </div>
+          </section>
         </div>
         <div class="protection-view" id="protection-audit" data-protection-section="audit" role="tabpanel" aria-labelledby="protection-tab-audit" hidden>
           <section class="panel" id="audit-panel">
@@ -814,7 +824,7 @@
                   <label class="sr-only" for="agent-input">Message the system agent</label>
                   <textarea id="agent-input" class="input agent-input" rows="2" maxlength="8000" placeholder="Ask a question or describe a local task…"></textarea>
                   <div class="agent-composer-row">
-                    <span class="agent-local-label"><span class="agent-local-dot" aria-hidden="true"></span>Local Ollama · no harness</span>
+                    <span class="agent-local-label" id="agent-local-label"><span class="agent-local-dot" aria-hidden="true"></span>Local model server · no harness</span>
                     <details class="agent-folder">
                       <summary>Working folder</summary>
                       <label class="sr-only" for="agent-workdir">Folder for a proposed local command</label>
@@ -835,7 +845,7 @@
               </header>
               <div class="agent-inspector-body">
                 <section id="agent-review-panel" data-agent-pane="queue">
-                  <p class="agent-review-intro">Review recommendations from local Ollama. Approve an exact command, save a plan, or dismiss it.</p>
+                  <p class="agent-review-intro">Review recommendations from your local model. Approve an exact command, save a plan, or dismiss it.</p>
                   <div id="agent-recommendations"><div class="loading">Loading…</div></div>
                 </section>
                 <section data-agent-pane="history" hidden>
