@@ -1255,13 +1255,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const fwStats = (telemetryData.status && telemetryData.status.firewall_stats) || {};
     const fwKeys = Object.keys(fwStats);
     const fwBlock = fwKeys.filter(k => fwStats[k]?.mode === 'block').length;
-    const fwHits = fwKeys.reduce((n, k) => n + Number(fwStats[k]?.blocked || 0) + Number(fwStats[k]?.would_block || 0), 0);
+    const blocked = fwKeys.reduce((n, k) => n + Number(fwStats[k]?.blocked || 0), 0);
+    const observed = fwKeys.reduce((n, k) => n + Number(fwStats[k]?.would_block || 0), 0);
+    const firewallDetail = blocked || observed ? `${blocked} blocked · ${observed} monitor hits` : `${fwKeys.length} rules`;
     const expConn = (telemetryData.expectedEgress || []).filter(r => !r.revoked_at).length;
     const scopes = Array.isArray(st.scopes) ? st.scopes.length : null;
     const kpi = (label, val, sub, state = '') => html`<div class="policy-kpi"${raw(state ? ` data-state="${state}"` : '')}><span>${label}</span><strong>${val}</strong><small>${sub}</small></div>`;
     el.innerHTML = [
       kpi('Saved permissions', scopes === null ? '—' : scopes, 'project-scoped', scopes ? 'brand' : ''),
-      kpi('Egress firewall', fwBlock ? `${fwBlock} blocking` : 'Monitor', fwHits ? `${fwHits} intercepted` : `${fwKeys.length} rules`, fwBlock ? 'ok' : fwKeys.length ? 'warn' : ''),
+      kpi('Egress firewall', fwBlock ? `${fwBlock} blocking` : 'Monitor', firewallDetail, fwBlock ? 'ok' : fwKeys.length ? 'warn' : ''),
       kpi('Expected connections', expConn, 'host / scope rules', expConn ? 'ok' : ''),
       kpi('Legacy guard rules', st.guardRules ? st.guardRules.length : '—', 'no expiry'),
       kpi('File exceptions', st.pathAllows ? st.pathAllows.length : '—', 'path allow rules'),
