@@ -20,7 +20,7 @@ func TestLocalAdvisorRubricLive(t *testing.T) {
 	minPassRate := 0.85
 	if raw := os.Getenv("SECURE_AGENT_TEST_ADVISOR_MIN_PASS_RATE"); raw != "" {
 		v, err := strconv.ParseFloat(raw, 64)
-		if err != nil || v <= 0 || v > 1 {
+		if err != nil || !(v > 0 && v <= 1) {
 			t.Fatalf("invalid SECURE_AGENT_TEST_ADVISOR_MIN_PASS_RATE %q", raw)
 		}
 		minPassRate = v
