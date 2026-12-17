@@ -753,6 +753,7 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('scroll', scheduleSyncTabsStuck, { passive: true });
   window.addEventListener('resize', scheduleSyncTabsStuck);
 
+  let firewallFlashTimer = null;
   function flashFirewallPanel() {
     if (reducedMotion) return;
     const panel = document.getElementById('firewall-panel');
@@ -760,6 +761,11 @@ document.addEventListener('DOMContentLoaded', () => {
     panel.classList.remove('intercepted');
     void panel.offsetWidth;
     panel.classList.add('intercepted');
+    if (firewallFlashTimer) clearTimeout(firewallFlashTimer);
+    firewallFlashTimer = setTimeout(() => {
+      panel.classList.remove('intercepted');
+      firewallFlashTimer = null;
+    }, 1300);
   }
 
   let historyControllerController;
@@ -1239,7 +1245,33 @@ document.addEventListener('DOMContentLoaded', () => {
     if (status) status.value=st.scopeStatus;
     const filters = {workspace:st.scopeWorkspace,status:st.scopeStatus};
     put('policy-scopes', 'badge-scopes', st.scopes && workspacePermissionReview(st.scopes,st.scopeWorkspace,st.scopeStatus,st.scopeMutations).rows, workspacePermissionsHTML(st.scopes,filters,view('scopes')));
+    renderPolicyOverview();
   }
+
+  function renderPolicyOverview() {
+    const el = document.getElementById('policy-summary');
+    if (!el) return;
+    const st = policyState;
+    const fwStats = (telemetryData.status && telemetryData.status.firewall_stats) || {};
+    const fwKeys = Object.keys(fwStats);
+    const fwBlock = fwKeys.filter(k => fwStats[k]?.mode === 'block').length;
+    const blocked = fwKeys.reduce((n, k) => n + Number(fwStats[k]?.blocked || 0), 0);
+    const observed = fwKeys.reduce((n, k) => n + Number(fwStats[k]?.would_block || 0), 0);
+    const firewallDetail = blocked || observed ? `${blocked} blocked · ${observed} monitor hits` : `${fwKeys.length} rules`;
+    const expConn = (telemetryData.expectedEgress || []).filter(r => !r.revoked_at).length;
+    const scopes = Array.isArray(st.scopes) ? st.scopes.length : null;
+    const kpi = (label, val, sub, state = '') => html`<div class="policy-kpi"${raw(state ? ` data-state="${state}"` : '')}><span>${label}</span><strong>${val}</strong><small>${sub}</small></div>`;
+    el.innerHTML = [
+      kpi('Saved permissions', scopes === null ? '—' : scopes, 'project-scoped', scopes ? 'brand' : ''),
+      kpi('Egress firewall', fwBlock ? `${fwBlock} blocking` : 'Monitor', firewallDetail, fwBlock ? 'ok' : fwKeys.length ? 'warn' : ''),
+      kpi('Expected connections', expConn, 'host / scope rules', expConn ? 'ok' : ''),
+      kpi('Legacy guard rules', st.guardRules ? st.guardRules.length : '—', 'no expiry'),
+      kpi('File exceptions', st.pathAllows ? st.pathAllows.length : '—', 'path allow rules'),
+      kpi('Muted classes', st.mutes ? st.mutes.length : '—', 'suppressed flags'),
+      kpi('Expected reads', st.expected ? st.expected.length : '—', 'secret rules'),
+    ].join('');
+  }
+  if (window.SA) window.SA.renderPolicyOverview = renderPolicyOverview;
 
   window.revokeScope = async function(id) {
     const record = policyState.scopes?.find(r => r.id === id);

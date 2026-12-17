@@ -969,8 +969,9 @@ function clutterGroups(rep, filter, term) {
   return [...byProject.values()].sort((a, b) => b.bytes - a.bytes);
 }
 
-function clutterItemHTML(it, project) {
+function clutterItemHTML(it, project, maxBytes = 0) {
   const size = it.size_bytes ? (it.size_partial ? '≥' : '') + fmtDisk(it.size_bytes) : '';
+  const sizePct = maxBytes > 0 && Number(it.size_bytes) > 0 ? Math.max(4, Math.min(100, (Number(it.size_bytes) / maxBytes) * 100)).toFixed(1) : '';
   const idle = it.last_touched ? (it.idle_days === 0 ? 'today' : `${it.idle_days}d idle`) : '—';
   const label = project ? worktreePathLabel(it.path, project) : it.path;
   let action = '';
@@ -989,7 +990,7 @@ function clutterItemHTML(it, project) {
       <span class="wt-state cl-kind">${clutterKindLabel(it.kind)}</span>
       <span class="wt-branch">${it.name}</span>
       <span class="wt-path" title="${it.path}">${label}</span>
-      <span class="wt-size">${size}</span>
+      ${sizePct ? raw(html`<span class="cl-size-bar" aria-hidden="true"><i data-w="${sizePct}"></i></span>`) : ''}<span class="wt-size">${size}</span>
       <span class="wt-idle">${idle}</span>
       ${raw(action)}
     </div>
@@ -1015,6 +1016,7 @@ function clutterGroupHTML(g, expanded, advice) {
   const open = expanded && expanded.has(g.project);
   const shown = open ? g.items : g.items.slice(0, CLUTTER_GROUP_ROWS);
   const more = g.items.length - shown.length;
+  const maxItemBytes = Math.max(0, ...shown.map(it => Number(it.size_bytes) || 0));
   return html`<section class="wt-repo">
     <div class="wt-repo-head">
       <span class="wt-repo-path" title="${title}">${title}</span>
@@ -1023,7 +1025,7 @@ function clutterGroupHTML(g, expanded, advice) {
       <button type="button" class="link-btn wt-hide" data-action="clutter-advise" data-project="${key}">Ask advisor</button>
     </div>
     ${raw(clutterPlanHTML((advice || {})[key]))}
-    ${shown.map(it => raw(clutterItemHTML(it, g.project)))}
+    ${shown.map(it => raw(clutterItemHTML(it, g.project, maxItemBytes)))}
     ${more > 0 ? raw(html`<button type="button" class="link-btn cl-more" data-action="clutter-more" data-project="${g.project}">Show ${more} more</button>`) : ''}
   </section>`;
 }
@@ -1052,6 +1054,7 @@ function renderClutter() {
   const container = document.getElementById('clutter-container');
   const pills = document.getElementById('clutter-pills');
   const summary = document.getElementById('clutter-summary');
+  const breakdown = document.getElementById('clutter-breakdown');
   if (!container) return;
   const state = SA.clutter;
   const rep = state.report;
@@ -1061,13 +1064,25 @@ function renderClutter() {
       : html`<div class="empty"><svg class="icon"><use href="#i-server"/></svg><span>${state.error || 'No inventory yet.'}</span></div>`;
     if (pills) pills.innerHTML = '';
     if (summary) summary.textContent = '';
+    if (breakdown) breakdown.hidden = true;
     return;
   }
   if (pills) pills.innerHTML = clutterPillsHTML(rep, state.filter);
   if (summary) summary.textContent = clutterSummaryText(rep) + (state.loading ? ' · rescanning…' : '');
+  if (breakdown) {
+    const kinds = (rep.kinds || []).filter(k => Number(k.bytes) > 0);
+    const totalBytes = kinds.reduce((n, k) => n + Number(k.bytes), 0);
+    breakdown.hidden = totalBytes <= 0;
+    if (totalBytes > 0) {
+      breakdown.innerHTML = html`<div class="cl-bar" role="img" aria-label="Storage by category">${raw(kinds.map((k, i) => html`<span class="cl-seg cl-seg-${i % 5}" data-w="${((Number(k.bytes) / totalBytes) * 100).toFixed(1)}" title="${clutterKindLabel(k.kind)}: ${fmtDisk(k.bytes)}"></span>`).join(''))}</div>
+        <div class="cl-legend">${raw(kinds.map((k, i) => html`<span><i class="cl-seg-${i % 5}"></i>${clutterKindLabel(k.kind)} <b>${fmtDisk(k.bytes)}</b></span>`).join(''))}</div>`;
+      applyInlineMetrics(breakdown);
+    }
+  }
   const term = SA.globalSearchTerm ? SA.globalSearchTerm() : '';
   const groups = clutterGroups(rep, state.filter, term);
   container.innerHTML = groups.length
     ? groups.map(g => clutterGroupHTML(g, state.expanded, rep.advice)).join('')
     : html`<div class="empty"><svg class="icon"><use href="#i-server"/></svg><span>${term && (rep.items || []).length ? 'No clutter matches the search.' : 'Nothing to clear.'}</span></div>`;
+  applyInlineMetrics(container);
 }

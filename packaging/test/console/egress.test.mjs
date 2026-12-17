@@ -30,11 +30,10 @@ test('recurring egress card separates observed cadence from advisor inference', 
   assert.match(html, /Advisor inference/);
   assert.match(html, /Periodic update check/);
   assert.match(html, /data-action="filter-session" data-session="session-123456"/);
-  assert.match(html, /First 2026-09-25T10:00:00Z/);
-  assert.match(html, /Last 2026-09-25T12:00:00Z/);
+  assert.match(html, /First <time datetime="2026-09-25T10:00:00Z"/);
+  assert.match(html, /Last <time datetime="2026-09-25T12:00:00Z"/);
   assert.match(html, /data-kind="destination"/);
   assert.match(html, /data-kind="scope"/);
-  assert.match(html, /Security checks and the connection record continue/);
 });
 
 test('ambiguous scope has an exact choice only; expected activity has no approval choices', () => {

@@ -618,7 +618,8 @@ function sessionHooksHTML(rows, state, health, healthState, ingestion, sessionId
   const retry = '<button type="button" class="link-btn" data-action="session-hooks-retry">Retry hooks</button>';
   const notice = state.error ? html`Hook runs unavailable.${rows ? ' Showing the last loaded totals; they may be out of date.' : ''} ${raw(retry)}`
     : !rows ? 'Loading hook runs…' : '';
-  const head = sessionHookHealthHTML(health, healthState, sessionId) + hookIngestionHTML(ingestion, healthState) + html`<header data-session-part="hooks-head"><h4>Hook history</h4><button type="button" class="link-btn" data-action="hook-setup">Hook setup and verification</button><p>Recorded completions from session transcripts and connected hosts. Errors and cancellations are separate. Blocks can be expected protection or validation decisions. Cumulative runtime can include overlapping callbacks. Outcome counts are historical; current repair findings are assessed separately. Measurement sorts use reported totals; unknown values sort last.</p>${notice ? raw(html`<p role="status">${raw(notice)}</p>`) : ''}</header>`;
+  const head = sessionHookHealthHTML(health, healthState, sessionId) + hookIngestionHTML(ingestion, healthState)
+    + html`<header data-session-part="hooks-head"><div class="sd-hooks-title-row"><h4>Hook history</h4><button type="button" class="link-btn" data-action="hook-setup">Hook setup and verification</button></div><details class="sd-hook-about"><summary>About hook history</summary><p>Recorded completions from session transcripts and connected hosts. Errors and cancellations are separate. Blocks can be expected protection or validation decisions. Cumulative runtime can include overlapping callbacks. Outcome counts are historical; current repair findings are assessed separately. Measurement sorts use reported totals; unknown values sort last.</p></details>${notice ? raw(html`<p role="status">${raw(notice)}</p>`) : ''}</header>`;
   // Static markup keeps native inputs and their caret stable during refreshes.
   const tools = html`<div class="sd-hook-controls" data-session-part="hooks-controls" role="group" aria-label="Filter hook history">
     <label>Search hook history<input type="search" maxlength="256" data-hook-history="query" placeholder="Event, script or handler ID"></label>
@@ -626,20 +627,39 @@ function sessionHooksHTML(rows, state, health, healthState, ingestion, sessionId
     <label>Sort by<select data-hook-history="sort"><option value="runs">Most runs</option><option value="total_ms">Cumulative runtime</option><option value="chars">Returned characters</option></select></label>
     <button type="button" class="link-btn" data-action="hook-history-clear">Clear filters</button></div>`;
   if (!rows) return head;
+  let kpis = '';
+  if (rows.length) {
+    const tot = rows.reduce((a, r) => ({
+      runs: a.runs + Number(r.runs || 0),
+      errors: a.errors + Number(r.errors || 0),
+      blocks: a.blocks + Number(r.blocks || 0),
+      cancelled: a.cancelled + Number(r.cancelled || 0),
+    }), { runs: 0, errors: 0, blocks: 0, cancelled: 0 });
+    const ok = Math.max(0, tot.runs - tot.errors - tot.blocks - tot.cancelled);
+    const pct = n => tot.runs > 0 ? ((n / tot.runs) * 100).toFixed(1) : '0';
+    kpis = html`<div class="sd-hook-kpis" data-session-part="hooks-summary">
+      <div class="sd-hook-kpi"><span>Total runs</span><strong>${tot.runs}</strong></div>
+      <div class="sd-hook-kpi"><span>Succeeded</span><strong class="${ok ? 'is-ok' : ''}">${ok}</strong></div>
+      <div class="sd-hook-kpi"><span>Blocked</span><strong class="${tot.blocks ? 'is-warn' : ''}">${tot.blocks}</strong></div>
+      <div class="sd-hook-kpi"><span>Cancelled</span><strong class="${tot.cancelled ? 'is-info' : ''}">${tot.cancelled}</strong></div>
+      <div class="sd-hook-kpi"><span>Errors</span><strong class="${tot.errors ? 'is-bad' : ''}">${tot.errors}</strong></div>
+      <div class="sd-hook-bar" role="img" aria-label="Hook outcome distribution"><span class="seg ok" data-w="${pct(ok)}"></span><span class="seg warn" data-w="${pct(tot.blocks)}"></span><span class="seg info" data-w="${pct(tot.cancelled)}"></span><span class="seg bad" data-w="${pct(tot.errors)}"></span></div>
+    </div>`;
+  }
   const selected = selectHookHistory(rows, controls);
   const count = html`<p data-session-part="hooks-count" role="status">${selected.length} of ${rows.length} recorded hook groups.</p>`;
   if (!rows.length) return head + tools + count + '<p data-session-part="hooks-empty">No hook runs recorded for this session.</p>';
-  if (!selected.length) return head + tools + count + '<p data-session-part="hooks-empty">No hook groups match these filters. Clear filters to see retained history.</p>';
+  if (!selected.length) return head + kpis + tools + count + '<p data-session-part="hooks-empty">No hook groups match these filters. Clear filters to see retained history.</p>';
   const metric = (r, key, samples, format) => {
     if (!hookMeasurementKnown(r, key, samples)) return 'unknown';
     return html`${format(r[key])}${r[samples] !== undefined && r[samples] < r.runs ? ` (${r[samples]}/${r.runs} measured)` : ''}`;
   };
-  const cell = (label, value) => raw(html`<td role="cell" data-label="${label}">${value}</td>`);
+  const cell = (label, value, cls = '') => raw(html`<td${raw(cls ? ` class="${cls}"` : '')} role="cell" data-label="${label}">${value}</td>`);
   const body = selected.map(r => raw(html`<tr${raw(r.errors > 0 ? ' class="sd-hook-failed"' : '')} role="row" data-row-id="${JSON.stringify([r.harness || '',r.event,r.script || '',r.handler_id || '',r.config_id || ''])}">
-      ${cell('Event',r.event)}${cell('Handler',raw(html`${r.script || 'not recorded'}<details><summary>Handler details</summary><p>Handler: ${r.handler_id || 'identity unavailable'}<br>Configuration: ${r.config_id || 'not supplied'}</p></details>${raw(hookEvidenceButtonHTML(r, sessionId))}`))}
-      ${cell('Runs',r.runs)}${cell('Errors',r.errors)}${cell('Blocked',r.blocks)}${cell('Cancelled',r.cancelled || 0)}
+      ${cell('Event',raw(html`<span class="hook-event-pill">${r.event}</span>`))}${cell('Handler',raw(html`${r.script || 'not recorded'}<details><summary>Handler details</summary><p>Handler: ${r.handler_id || 'identity unavailable'}<br>Configuration: ${r.config_id || 'not supplied'}</p></details>${raw(hookEvidenceButtonHTML(r, sessionId))}`))}
+      ${cell('Runs',r.runs)}${cell('Errors',r.errors,r.errors > 0 ? 'hook-num is-bad' : '')}${cell('Blocked',r.blocks,r.blocks > 0 ? 'hook-num is-warn' : '')}${cell('Cancelled',r.cancelled || 0,(r.cancelled || 0) > 0 ? 'hook-num is-info' : '')}
       ${cell('Chars returned',raw(metric(r, 'chars', 'char_samples', fmtCompact)))}${cell('Cumulative runtime',raw(metric(r, 'total_ms', 'duration_samples', fmtDurationMs)))}</tr>`));
-  return head + tools + count + html`<div class="sd-hooks-scroll" data-session-part="hooks-table" role="region" aria-label="Hook history" tabindex="0"><table class="sd-hooks" role="table"><thead role="rowgroup"><tr role="row">
+  return head + kpis + tools + count + html`<div class="sd-hooks-scroll" data-session-part="hooks-table" role="region" aria-label="Hook history" tabindex="0"><table class="sd-hooks" role="table"><thead role="rowgroup"><tr role="row">
       <th scope="col" role="columnheader">Event</th><th scope="col" role="columnheader">Handler</th><th scope="col" role="columnheader">Runs</th><th scope="col" role="columnheader">Errors</th>
       <th scope="col" role="columnheader">Blocked</th><th scope="col" role="columnheader">Cancelled</th><th scope="col" role="columnheader">Chars returned</th><th scope="col" role="columnheader">Cumulative runtime</th>
     </tr></thead><tbody role="rowgroup">${body}</tbody></table></div>`;
@@ -656,7 +676,7 @@ function recentWorkActivity(s) {
 
 function recentWorkSessions(sessions, search, order = []) {
   const rank = new Map(order.map((id, i) => [id, i]));
-  return sessions.filter(s => ['active', 'idle', 'ended'].includes(s.status) && sessionMatchesText(s, search))
+  return sessions.filter(s => ['active', 'idle', 'ended'].includes(s.status) && !harnessMeta(s.harness).infra && sessionMatchesText(s, search))
     .sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
       || recentWorkActivity(b).ms - recentWorkActivity(a).ms || a.id.localeCompare(b.id));
 }
@@ -784,7 +804,8 @@ function sessionCoverageHTML(data, state = {}) {
       else if (path.state === 'unattributed') { next = 'Session identity is unresolved. Compare the harness and workspace before relying on attribution.'; action = guide; }
       else if (path.state === 'off') { next = 'Review this capability’s configuration if you need it. Nothing is enabled automatically.'; action = guide; }
       else next = 'The current state is unknown. Refresh observations before choosing a setup change.';
-      return html`<article data-coverage-path="${key}"><b>${label}: ${coveragePathLabel(path)}</b><p>${path.detail || ''}</p>${path.last_seen ? raw(html`<time datetime="${path.last_seen}">Last observed: ${path.last_seen}</time>`) : ''}<p class="sd-coverage-next">${next}</p>${action ? raw(action.replace('<button ', html`<button data-coverage-origin="${key}" `)) : ''}</article>`;
+      const pathState = stale ? 'stale' : (['observed', 'not-observed', 'off', 'unattributed', 'unsupported'].includes(path.state) && path.supported !== false ? path.state : path.supported === false ? 'unsupported' : 'unknown');
+      return html`<article data-coverage-path="${key}" data-path-state="${pathState}"><b>${label}: ${coveragePathLabel(path)}</b><p>${path.detail || ''}</p>${path.last_seen ? raw(html`<time datetime="${path.last_seen}">Last observed: ${path.last_seen}</time>`) : ''}<p class="sd-coverage-next">${next}</p>${action ? raw(action.replace('<button ', html`<button data-coverage-origin="${key}" `)) : ''}</article>`;
     }).join('');
 }
 

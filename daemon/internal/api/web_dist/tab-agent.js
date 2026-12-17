@@ -30,13 +30,28 @@ function agentHarnessLabel(status, id) {
   return h ? h.label : harnessMeta(id).label || id || '';
 }
 
+function agentBackendName(status) {
+  if (!status) return 'Local model';
+  const rawBackend = String(status.backend || status.provider || '').trim();
+  if (rawBackend && rawBackend.toLowerCase() !== 'ollama') return rawBackend;
+  if (status.ollama_version || String(status.endpoint || '').includes(':11434') || (!rawBackend && !status.endpoint)) return 'Ollama';
+  return 'Local model';
+}
+
+function agentLocalLabelText(status) {
+  const b = agentBackendName(status);
+  return b.toLowerCase().startsWith('local ') ? `${b} · no harness` : `Local ${b} · no harness`;
+}
+
 // agentStateText: the one-line state beside the chat title.
 function agentStateText(status) {
   if (!status) return 'Loading…';
   if (!status.enabled) return 'Off';
-  if (!status.reachable) return `Ollama is not answering at ${status.endpoint}`;
+  const backend = agentBackendName(status);
+  if (!status.reachable) return `${backend} is not answering at ${status.endpoint}`;
   if (status.reason) return status.reason;
-  return `${status.model} on Ollama ${status.ollama_version || ''}`.trim() + ' · stays on this machine';
+  const ver = backend === 'Ollama' ? (status.ollama_version || '') : (status.backend_version || status.ollama_version || '');
+  return `${status.model} on ${backend} ${ver}`.trim() + ' · stays on this machine';
 }
 
 // Show the advisor's current work separately from interactive chat.

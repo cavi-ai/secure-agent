@@ -8,23 +8,45 @@ function renderActivity() {
   const hours = Number(document.getElementById('activity-window')?.value || 24);
   const s = rollupSeries(SA.t.rollup, hours, Date.now()); // lib.js
   const max = Math.max(1, ...s.events.map((v, i) => v + s.flags[i]));
+  const totalEvents = s.events.reduce((a, b) => a + b, 0);
+  const totalFlags = s.flags.reduce((a, b) => a + b, 0);
+  let peakVal = 0, peakLabel = '';
+  for (let i = 0; i < hours; i++) {
+    const v = s.events[i] + s.flags[i];
+    if (v > peakVal) { peakVal = v; peakLabel = s.labels[i]; }
+  }
   const W = 1200, H = 96, bw = W / hours;
-  let bars = '';
+  let bars = '<g class="act-grid" aria-hidden="true">';
+  for (const frac of [0.25, 0.5, 0.75, 1]) {
+    const y = (H - frac * (H - 14)).toFixed(1);
+    bars += html`<line x1="0" y1="${y}" x2="${W}" y2="${y}"/>`;
+  }
+  bars += html`<line x1="0" y1="${H}" x2="${W}" y2="${H}" class="act-base"/>`;
+  if (peakVal > 0) bars += html`<text x="6" y="12" class="act-axis">peak ${peakVal}/hr</text>`;
+  bars += '</g>';
   for (let i = 0; i < hours; i++) {
     const evH = (s.events[i] / max) * (H - 14);
     const flH = (s.flags[i] / max) * (H - 14);
     const x = (i * bw).toFixed(1);
     if (s.events[i] > 0) {
-      bars += html`<rect x="${x}" y="${(H - evH).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${evH.toFixed(1)}" rx="1.5" class="act-ev"><title>${s.labels[i]} — ${s.events[i]} events${s.flags[i] ? `, ${s.flags[i]} flags` : ''}</title></rect>`;
+      bars += html`<rect x="${x}" y="${(H - evH).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${evH.toFixed(1)}" rx="1.5" class="act-ev"><title>${s.labels[i]} — ${s.events[i]} events${s.flags[i] ? `, ${s.flags[i]} flags` : ''}</title></rect>`;
     }
     if (s.flags[i] > 0) {
-      bars += html`<rect x="${x}" y="${(H - evH - flH).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${flH.toFixed(1)}" rx="1.5" class="act-fl"/>`;
+      bars += html`<rect x="${x}" y="${(H - evH - flH).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${flH.toFixed(1)}" rx="1.5" class="act-fl"><title>${s.labels[i]} — ${s.flags[i]} flags</title></rect>`;
     }
     if (s.events[i] === 0 && s.flags[i] === 0) {
-      bars += html`<rect x="${x}" y="${H - 2}" width="${(bw - 1).toFixed(1)}" height="2" class="act-zero"/>`;
+      bars += html`<rect x="${x}" y="${H - 2}" width="${Math.max(1, bw - 1).toFixed(1)}" height="2" class="act-zero"/>`;
     }
   }
   svg.innerHTML = bars;
+  const metrics = document.getElementById('activity-metrics');
+  if (metrics) {
+    metrics.textContent = peakVal > 0
+      ? `${totalEvents} events · ${totalFlags} flags · peak ${peakVal} (${peakLabel})`
+      : `${totalEvents} events · ${totalFlags} flags`;
+  }
+  const trendsFact = document.getElementById('home-trends-fact');
+  if (trendsFact) trendsFact.textContent = `${totalEvents} events · ${totalFlags} flags`;
 }
 
 function resourceActivityMarkers(activities, samples, width, height) {
@@ -240,7 +262,7 @@ function resourceFamilyRowHTML(f, sessions, nested, now) {
     <span class="resource-metric"><b>${fmtRSS(f.rss_bytes) || '—'}</b><small>memory</small></span>
     <span class="resource-metric"><b>${fmtCPU(f.cpu_percent) || '—'}</b><small>CPU</small></span>
     <span class="resource-metric"><b>${n}</b><small>process${n === 1 ? '' : 'es'}</small></span>
-    <svg class="resource-spark" viewBox="0 0 120 24" preserveAspectRatio="none" role="img" aria-label="Memory over the last hour">${points ? raw(html`<polyline class="resource-spark-memory" points="${points}"/>`) : ''}</svg>
+    <svg class="resource-spark" viewBox="0 0 120 24" preserveAspectRatio="none" role="img" aria-label="Memory over the last hour">${points ? raw(html`<polygon class="resource-spark-area" points="0,24 ${points} 120,24"/><polyline class="resource-spark-memory" points="${points}"/>`) : ''}</svg>
     ${raw(resourceViewFamilyHTML(f))}
   </div>`;
 }
@@ -272,11 +294,12 @@ function resourceFamilyGroupCounts(g) {
 // resourceFamilyGroupCounts in the head, an empty body that
 // resourceFamilyGroupRows fills through patchList; open by default only when
 // a family in it needs attention.
-function resourceFamilyGroupHTML(g, sessions, flagged) {
+function resourceFamilyGroupHTML(g, sessions, flagged, totalRss = 0) {
   const open = g.rows.some(r => [r.family, ...r.children].some(f => flagged.has(f.key)));
   const head = g.infra ? '<span class="family-group-title">Infrastructure</span>' : harnessChipHTML(g.key, { label: true });
+  const pct = totalRss > 0 && g.rss > 0 ? Math.max(4, Math.min(100, (g.rss / totalRss) * 100)).toFixed(1) : '';
   return html`<details class="family-group${g.infra ? ' infra' : ''}" data-harness="${g.key}"${open ? raw(' open') : ''}>
-    <summary class="family-group-head">${raw(head)}<span class="family-group-counts">${resourceFamilyGroupCounts(g)}</span></summary>
+    <summary class="family-group-head">${raw(head)}${pct ? raw(html`<span class="family-mem-bar" title="Memory share"><span class="family-mem-fill" data-w="${pct}"></span></span>`) : ''}<span class="family-group-counts">${resourceFamilyGroupCounts(g)}</span></summary>
     <div class="family-group-body"></div>
   </details>`;
 }
@@ -349,12 +372,13 @@ function renderResourceMissionControl() {
     const groups = resourceFamilyGroups(families, sessions);
     const count = groups.reduce((n, g) => n + g.families, 0);
     const infra = groups.filter(g => g.infra).reduce((n, g) => n + g.rows.length, 0);
+    const totalRss = groups.reduce((n, g) => n + g.rss, 0);
     parts.push({ key: 'attention', html: resourceAttentionHTML(attention, sessions) });
     parts.push({ key: 'families-head', html: html`<h3 class="family-section-head">Families by harness<span>${count} ${count === 1 ? 'family' : 'families'}${infra ? ` · ${infra} infrastructure` : ''}</span></h3>` });
     // A group's shell hashes by key alone: its counts change in place and
     // its body reconciles per row, so a metric update rebuilds only the rows
     // that changed.
-    for (const g of groups) parts.push({ key: 'group:' + g.key, group: g, shell: 'group:' + g.key, html: resourceFamilyGroupHTML(g, sessions, flagged) });
+    for (const g of groups) parts.push({ key: 'group:' + g.key, group: g, shell: 'group:' + g.key, html: resourceFamilyGroupHTML(g, sessions, flagged, totalRss) });
     rowsOf = g => resourceFamilyGroupRows(g, sessions, flagged, now, SA.familyDupOpen);
   }
   parts.push({ key: 'policy', html: resourcePolicyLineHTML(snapshot.control || {}) });
@@ -362,6 +386,7 @@ function renderResourceMissionControl() {
   if (results.length) parts.push({key:'results',html:html`<section aria-label="Recent intervention results"><h3 class="family-section-head">Recent intervention results</h3>${results.map(r => raw(resourceOutcomeHTML(r)))}</section>`});
   patchList(container, parts, { key: p => p.key, html: p => p.html, hash: p => p.shell || p.html });
   const rowOpts = { key: r => r.key, html: r => r.html };
+  const totalGroupRss = parts.reduce((n, p) => n + (p.group ? p.group.rss : 0), 0);
   for (const p of parts) {
     if (!p.group || !rowsOf) continue;
     const node = Array.from(container.children).find(n => n._saKey === p.key);
@@ -369,8 +394,11 @@ function renderResourceMissionControl() {
     const counts = node.querySelector('.family-group-counts');
     const text = resourceFamilyGroupCounts(p.group);
     if (counts && counts.textContent !== text) counts.textContent = text;
+    const fill = node.querySelector('.family-mem-fill');
+    if (fill && totalGroupRss > 0) fill.dataset.w = p.group.rss > 0 ? Math.max(4, Math.min(100, (p.group.rss / totalGroupRss) * 100)).toFixed(1) : '0';
     patchList(node.querySelector('.family-group-body'), rowsOf(p.group), rowOpts);
   }
+  applyInlineMetrics(container);
 }
 
 // Family drawer (app.js openFamilyDrawer): the inspector View family opens
@@ -396,7 +424,7 @@ function familyDrawerSections(f, ctx) {
   const usage = html`<section class="family-drawer-section">
     <h4>Memory and CPU <small>last 60 min</small></h4>
     <div class="family-drawer-now"><span><b>${fmtRSS(f.rss_bytes) || '—'}</b> memory</span><span><b>${fmtCPU(f.cpu_percent) || '—'}</b> CPU</span>${reclaim ? raw(html`<span><b>${reclaim}</b> reclaimable</span>`) : ''}</div>
-    <svg class="family-drawer-spark" viewBox="0 0 480 56" preserveAspectRatio="none" role="img" aria-label="Memory and CPU over the last hour">${memPoints ? raw(html`<polyline class="resource-spark-memory" points="${memPoints}"/>`) : ''}${cpuPoints ? raw(html`<polyline class="resource-spark-cpu" points="${cpuPoints}"/>`) : ''}</svg>
+    <svg class="family-drawer-spark" viewBox="0 0 480 56" preserveAspectRatio="none" role="img" aria-label="Memory and CPU over the last hour">${memPoints ? raw(html`<polygon class="resource-spark-area" points="0,56 ${memPoints} 480,56"/><polyline class="resource-spark-memory" points="${memPoints}"/>`) : ''}${cpuPoints ? raw(html`<polyline class="resource-spark-cpu" points="${cpuPoints}"/>`) : ''}</svg>
     ${diagnoses.length ? diagnoses.map(d => raw(html`<p class="resource-diagnosis">${raw(resourceDiagnosisText(d))}</p>`)) : raw('<p class="resource-diagnosis quiet">Within current thresholds</p>')}
     ${evidence.length ? raw(html`<ul class="family-drawer-evidence">${evidence.map(item => raw(html`<li>${item}</li>`))}</ul>`) : ''}
   </section>`;
@@ -589,6 +617,12 @@ function renderSpend() {
   const hint = document.getElementById('hint-spend');
   if (num) num.textContent = Number(total.calls) ? fmtUSD(total.cost_usd) : '—';
   if (hint) hint.textContent = [spendHintText(total), spendUpdating(report) ? 'updating…' : ''].filter(Boolean).join(' · ');
+  const spendFact = document.getElementById('home-spend-fact');
+  if (spendFact) {
+    const cardTotal = (SA.t.costsCard && SA.t.costsCard.total) || total;
+    const calls = Number(cardTotal.calls || 0);
+    spendFact.textContent = calls ? `${fmtUSD(cardTotal.cost_usd)} · ${calls} call${calls === 1 ? '' : 's'}` : spendHintText(total);
+  }
   const notice = document.getElementById('spend-cache');
   if (notice) {
     const state = SA.t.spendRefresh || {};
@@ -1028,7 +1062,7 @@ function renderEvents() {
     return html`
       <div class="timeline-item${freshCls}">
         <span class="t">${timeStr}</span>
-        <span class="event-kind ${cls}">${label}</span>
+        <span class="event-kind ${cls}" data-kind="${e.kind}">${label}</span>
         <span class="pid" title="${who.title}">${raw(mark)}${who.text}</span>
         <span class="dtl">${detail}</span>
       </div>

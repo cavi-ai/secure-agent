@@ -82,6 +82,7 @@ function renderFirewall() {
     patchList(fold.querySelector('.fw-fold-rows'), quiet.map(r => ({ key: r, html: fwRuleHTML(r, stats[r], false) })), { key: p => p.key, html: p => p.html });
   }
   firewallStatsSeen = stats;
+  SA.renderPolicyOverview?.();
 }
 
 // Split rule ids into those with any would-block, blocked or legit hit and
@@ -100,7 +101,7 @@ function foldRules(stats) {
 function fwRuleHTML(r, st, flash) {
   const action = st.mode === 'block'
     ? html`<span class="mode-chip block">blocking</span><button class="btn btn-ghost btn-sm" data-action="demote" data-rule="${r}" title="Back to monitor-only — blocking is reversible"><svg class="icon"><use href="#i-arrow"/></svg><span>Demote to monitor</span></button>`
-    : html`<button class="btn btn-primary btn-sm" data-action="promote" data-rule="${r}"><svg class="icon"><use href="#i-arrow"/></svg><span>Promote to block</span></button>`;
+    : html`<span class="mode-chip monitor">monitor</span><button class="btn btn-primary btn-sm" data-action="promote" data-rule="${r}"><svg class="icon"><use href="#i-arrow"/></svg><span>Promote to block</span></button>`;
   return html`
       <div class="fw-rule${flash ? ' fw-flash' : ''}">
         <div class="fw-rule-main">
@@ -132,6 +133,31 @@ function renderEndpoints() {
   const n = parts.reduce((sum, part) => sum + (part.count || 0), 0);
   const grouped = groupUninspected(rows);
   const infra = grouped.carriers.length + grouped.apps.length;
+  const breakdown = document.getElementById('endpoints-breakdown');
+  if (breakdown) {
+    const unkN = grouped.unknown.length;
+    const venN = grouped.vendors.reduce((sum, g) => sum + g.rows.length, 0);
+    const carN = grouped.carriers.length;
+    const appN = grouped.apps.length;
+    const total = unkN + venN + carN + appN;
+    breakdown.hidden = total === 0;
+    if (total > 0) {
+      const pct = x => ((x / total) * 100).toFixed(1);
+      breakdown.innerHTML = html`<div class="endpoints-bar" role="img" aria-label="Endpoint coverage breakdown">
+          <span class="seg unknown" data-w="${pct(unkN)}"></span>
+          <span class="seg vendors" data-w="${pct(venN)}"></span>
+          <span class="seg carriers" data-w="${pct(carN)}"></span>
+          <span class="seg apps" data-w="${pct(appN)}"></span>
+        </div>
+        <div class="endpoints-legend">
+          <span><i class="sw unknown"></i>Unknown (${unkN})</span>
+          <span><i class="sw vendors"></i>Vendor APIs (${venN})</span>
+          <span><i class="sw carriers"></i>Cloud/CDN (${carN})</span>
+          <span><i class="sw apps"></i>Infra apps (${appN})</span>
+        </div>`;
+      applyInlineMetrics(breakdown);
+    }
+  }
   if (title) title.textContent = 'Connection coverage · last 24 h';
   if (summary) summary.textContent = `${n} endpoint${n === 1 ? '' : 's'} shown${infra ? ` · ${infra} known infrastructure` : ''}. Connection coverage alone is not a security finding.`;
   const opened = new Set([...container.querySelectorAll('details[data-key][open]')].map(d => d.dataset.key));
@@ -158,7 +184,7 @@ function egressEpisodeHTML(row, selected = false) {
   const scope = [s.agent, s.exe_path, s.harness, s.workspace].filter(Boolean).join(' · ');
   const links = (o.session_ids || []).slice(0, 3).map(sid =>
     raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="filter-session" data-session="${sid}">Session ${String(sid).slice(0, 8)}</button>`));
-  const times = [o.first_seen ? `First ${o.first_seen}` : '', o.last_seen ? `Last ${o.last_seen}` : ''].filter(Boolean).join(' · ');
+  const times = [o.first_seen ? html`First ${raw(localTimestampHTML(o.first_seen))}` : '', o.last_seen ? html`Last ${raw(localTimestampHTML(o.last_seen))}` : ''].filter(Boolean).join(' · ');
   const revoke = row.expected && row.expected_rule_id
     ? html`<button type="button" class="btn btn-ghost btn-sm" data-action="revoke-expected-egress" data-id="${row.expected_rule_id}">Revoke expectation</button>` : '';
   const inspect = row.expected && row.expected_rule_id
@@ -174,11 +200,10 @@ function egressEpisodeHTML(row, selected = false) {
     </div>` : '';
   return html`<article class="egress-episode${selected ? ' is-context-target' : ''}" data-egress-episode-id="${id}" tabindex="-1">
     <div class="egress-episode-head"><strong>${destination}</strong><span class="badge${row.expected ? ' badge-ok' : ''}">${row.expected ? 'expected' : row.candidate ? 'review' : 'observed'}</span></div>
-    <div class="egress-observed"><span>Observed</span><p>${Number(o.count) || 0} calls · ${egressIntervalText(o.intervals)} · ${scope || 'activity scope unavailable'}</p>${times ? raw(html`<p>${times}</p>`) : ''}</div>
+    <div class="egress-observed"><span>Observed</span><p>${Number(o.count) || 0} calls · ${egressIntervalText(o.intervals)} · ${scope || 'activity scope unavailable'}</p>${times ? raw(html`<p>${raw(times)}</p>`) : ''}</div>
     ${raw(why)}
     <div class="egress-episode-actions">${links}${raw(inspect)}${raw(revoke)}${!inference ? raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="assess-egress-episode" data-id="${id}">Ask advisor why</button>`) : ''}</div>
     ${raw(choices)}
-    <p class="egress-security-note">Expectations quiet informational repeats. Security checks and the connection record continue.</p>
   </article>`;
 }
 
@@ -256,6 +281,7 @@ function renderExpectedEgressRules() {
   if (!container) return;
   const rules = (SA.t.expectedEgress || []).filter(rule => !rule.revoked_at);
   if (badge) badge.textContent = rules.length;
+  SA.renderPolicyOverview?.();
   const context = SA.protectionContext?.phase === 'rules' ? SA.protectionContext : null;
   const focused = container.contains(document.activeElement) ? document.activeElement : null;
   const focusedRule = focused?.closest('[data-expected-egress-rule]')?.dataset.expectedEgressRule;
