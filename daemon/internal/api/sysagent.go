@@ -42,7 +42,7 @@ type sysAgentHandlers struct {
 const classifierRouteThreshold = 0.70
 
 func (h *sysAgentHandlers) routeDiscussion(ctx context.Context, kind, evidence string) advisor.RoutingDecision {
-	if h.classifyDiscussion == nil {
+	if h.classifyDiscussion == nil || !h.sysAgent.Enabled() {
 		return advisor.RoutingDecision{Available: false}
 	}
 	return h.classifyDiscussion(ctx, kind, evidence)

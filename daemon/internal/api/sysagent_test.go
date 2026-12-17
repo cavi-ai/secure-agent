@@ -585,12 +585,14 @@ func TestAgentDiscussAndAnalyzeClassifierFirstRouting(t *testing.T) {
 	home, _, repo, clean, dirty, _ := worktreeFixture(t)
 
 	routeDecision := advisor.RoutingDecision{Available: true, Choice: "likely_removable", Confidence: 0.88, Model: "kev-latest"}
+	classifierCalls := 0
 	a := New(Deps{
 		Store: st,
 		Workspace: WorkspaceDeps{
 			SysAgent:  agent,
 			Worktrees: testHunter(t, st, home),
 			ClassifyDiscussion: func(_ context.Context, kind, _ string) advisor.RoutingDecision {
+				classifierCalls++
 				return routeDecision
 			},
 		},
@@ -675,5 +677,12 @@ func TestAgentDiscussAndAnalyzeClassifierFirstRouting(t *testing.T) {
 		if hasHint != tc.wantHint {
 			t.Fatalf("%s: prompt hint=%v want %v", tc.name, hasHint, tc.wantHint)
 		}
+	}
+
+	agent.SetConfig(config.SystemAgentConfig{Endpoint: ollama.URL})
+	before := classifierCalls
+	code, resp = post("/agent/analyze", `{}`)
+	if code != http.StatusConflict || classifierCalls != before {
+		t.Fatalf("disabled agent: status=%d classifier calls=%d response=%+v", code, classifierCalls-before, resp)
 	}
 }
