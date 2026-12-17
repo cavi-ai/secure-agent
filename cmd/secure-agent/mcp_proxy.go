@@ -43,14 +43,26 @@ func (d *daemonMCPInspector) Inspect(ctx context.Context, req mcpproxy.InspectRe
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return mcpproxy.InspectResponse{}, fmt.Errorf("decode /mcp/inspect response: %w", err)
 	}
+	switch out.Action {
+	case "allow", "monitor", "block":
+	default:
+		return mcpproxy.InspectResponse{}, fmt.Errorf("invalid /mcp/inspect verdict")
+	}
 	return out, nil
 }
 
 func handleMCPProxy(args []string) {
-	os.Exit(runMCPProxy(os.Stdout, os.Stderr, os.Stdin, args))
+	input, writer := io.Pipe()
+	go func() {
+		// Closing an inherited stdin descriptor may leave a blocked read in progress.
+		// The relay can close this pipe and exit independently of the terminal.
+		_, err := io.Copy(writer, os.Stdin)
+		_ = writer.CloseWithError(err)
+	}()
+	os.Exit(runMCPProxy(os.Stdout, os.Stderr, input, args))
 }
 
-func runMCPProxy(stdout, stderr io.Writer, stdin io.Reader, args []string) int {
+func runMCPProxy(stdout, stderr io.Writer, stdin io.ReadCloser, args []string) int {
 	fs := flag.NewFlagSet("mcp-proxy", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	serverName := fs.String("server", "", "logical MCP server name for audit/policy context")
@@ -103,6 +115,9 @@ func runMCPProxy(stdout, stderr io.Writer, stdin io.Reader, args []string) int {
 		ErrLog:          stderr,
 	})
 	proxyErr := p.Run(ctx, stdin, stdout, serverIn, serverOut)
+	if proxyErr != nil {
+		cancel()
+	}
 	waitErr := cmd.Wait()
 	if proxyErr != nil {
 		fmt.Fprintf(stderr, "mcp-proxy: %v\n", proxyErr)

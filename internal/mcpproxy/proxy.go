@@ -53,9 +53,9 @@ type toolsCallParams struct {
 }
 
 type jsonRPCErrorResponse struct {
-	JSONRPC string       `json:"jsonrpc"`
-	ID      any          `json:"id"`
-	Error   jsonRPCError `json:"error"`
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Error   jsonRPCError    `json:"error"`
 }
 
 type jsonRPCError struct {
@@ -73,7 +73,8 @@ func (p *Proxy) logf(format string, args ...any) {
 // Run proxies clientIn->serverIn and serverOut->clientOut until both streams
 // complete or ctx is canceled. Closing clientIn closes serverIn. Diagnostics
 // go strictly to ErrLog so stdout stays valid JSON-RPC.
-func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer, serverIn io.WriteCloser, serverOut io.Reader) error {
+func (p *Proxy) Run(ctx context.Context, clientIn io.ReadCloser, clientOut io.Writer, serverIn io.WriteCloser, serverOut io.ReadCloser) error {
+	ctx, cancel := context.WithCancel(ctx)
 	var (
 		clientOutMu  sync.Mutex
 		pendingMu    sync.Mutex
@@ -97,13 +98,9 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 		if len(trimmedID) == 0 {
 			return nil
 		}
-		var parsedID any
-		if err := json.Unmarshal(trimmedID, &parsedID); err != nil {
-			parsedID = string(trimmedID)
-		}
 		b, err := json.Marshal(jsonRPCErrorResponse{
 			JSONRPC: "2.0",
-			ID:      parsedID,
+			ID:      trimmedID,
 			Error: jsonRPCError{
 				Code:    code,
 				Message: msg,
@@ -116,32 +113,37 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 		return writeLine(&clientOutMu, clientOut, b)
 	}
 
-	errCh := make(chan error, 2)
+	clientDone := make(chan error, 1)
+	serverDone := make(chan error, 1)
 	var wg sync.WaitGroup
 	wg.Add(2)
+	defer func() {
+		cancel()
+		_ = clientIn.Close()
+		_ = serverIn.Close()
+		_ = serverOut.Close()
+		wg.Wait()
+	}()
 
 	// Client -> Server
 	go func() {
 		defer wg.Done()
-		defer func() {
-			if serverIn != nil {
-				_ = serverIn.Close()
-			}
-		}()
+		defer serverIn.Close()
 
 		reader := bufio.NewReaderSize(clientIn, 64*1024)
 		for {
 			line, err := readBoundedLine(reader, p.cfg.MaxLineBytes)
 			if len(line) > 0 {
 				if procErr := p.handleClientLine(ctx, line, &pendingMu, pendingCalls, &clientOutMu, clientOut, serverIn, writeLine, writeRPCError); procErr != nil {
-					errCh <- procErr
+					clientDone <- procErr
 					return
 				}
 			}
 			if err != nil {
-				if !errors.Is(err, io.EOF) && ctx.Err() == nil {
-					errCh <- err
+				if errors.Is(err, io.EOF) {
+					err = nil
 				}
+				clientDone <- err
 				return
 			}
 		}
@@ -156,27 +158,34 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.Reader, clientOut io.Writer
 			line, err := readBoundedLine(reader, p.cfg.MaxLineBytes)
 			if len(line) > 0 {
 				if procErr := p.handleServerLine(ctx, line, &pendingMu, pendingCalls, &clientOutMu, clientOut, writeLine, writeRPCError); procErr != nil {
-					errCh <- procErr
+					serverDone <- procErr
 					return
 				}
 			}
 			if err != nil {
-				if !errors.Is(err, io.EOF) && ctx.Err() == nil {
-					errCh <- err
+				if errors.Is(err, io.EOF) {
+					err = nil
 				}
+				serverDone <- err
 				return
 			}
 		}
 	}()
 
-	wg.Wait()
-	close(errCh)
-	for err := range errCh {
-		if err != nil {
+	for {
+		select {
+		case err := <-clientDone:
+			if err != nil {
+				return err
+			}
+			// A client half-close still allows the server to send its final reply.
+			clientDone = nil
+		case err := <-serverDone:
 			return err
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
-	return nil
 }
 
 func (p *Proxy) handleClientLine(
@@ -261,20 +270,24 @@ func (p *Proxy) handleServerLine(
 	writeRPCError func(json.RawMessage, int, string, map[string]any) error,
 ) error {
 	var env jsonRPCEnvelope
-	if err := json.Unmarshal(line, &env); err != nil {
+	if err := json.Unmarshal(line, &env); err != nil || env.Method != "" {
 		return writeLine(clientOutMu, clientOut, line)
 	}
 	idKey := normalizeIDKey(env.ID)
-	toolName := ""
+	var toolName string
+	var tracked bool
 	if idKey != "" {
 		pendingMu.Lock()
-		toolName = pendingCalls[idKey]
+		toolName, tracked = pendingCalls[idKey]
 		delete(pendingCalls, idKey)
 		pendingMu.Unlock()
 	}
 
 	resultBytes := bytes.TrimSpace(env.Result)
-	if len(resultBytes) == 0 || bytes.Equal(resultBytes, []byte("null")) || p.cfg.Inspector == nil {
+	if len(resultBytes) == 0 {
+		resultBytes = bytes.TrimSpace(env.Error)
+	}
+	if !tracked || len(resultBytes) == 0 || bytes.Equal(resultBytes, []byte("null")) || p.cfg.Inspector == nil {
 		return writeLine(clientOutMu, clientOut, line)
 	}
 
