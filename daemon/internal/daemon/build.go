@@ -646,12 +646,14 @@ func (s *buildState) buildAPI() {
 			Routing:   claudeRouting(proxyServer, cfg.ProxyCACertPath),
 		},
 		Workspace: api.WorkspaceDeps{
-			ClassifierStatus:   func(ctx context.Context) advisor.ClassifierHealth { return advisorStk.Load().Sub.ClassifierStatus(ctx) },
-			ClassifyDiscussion: func(ctx context.Context, kind, evidence string) advisor.RoutingDecision { return advisorStk.Load().Sub.ClassifyDiscussion(ctx, kind, evidence) },
-			Worktrees:          hunter,
-			Clutter:            cleanup,
-			Asker:              asker,
-			SysAgent:           sysAgent,
+			ClassifierStatus: func(ctx context.Context) advisor.ClassifierHealth { return advisorStk.Load().Sub.ClassifierStatus(ctx) },
+			ClassifyDiscussion: func(ctx context.Context, kind, evidence string) advisor.RoutingDecision {
+				return advisorStk.Load().Sub.ClassifyDiscussion(ctx, kind, evidence)
+			},
+			Worktrees: hunter,
+			Clutter:   cleanup,
+			Asker:     asker,
+			SysAgent:  sysAgent,
 		},
 	})
 	s.askEgress = func(ctx context.Context, v taint.Verdict) bool {
