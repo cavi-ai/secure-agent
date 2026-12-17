@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type stubInspector struct {
@@ -26,7 +27,7 @@ func (s *stubInspector) Inspect(_ context.Context, req InspectRequest) (InspectR
 
 func runOneShotProxy(t *testing.T, cfg Config, clientFrames []string, serverReplies func(reqLine string) string) (toServer []string, toClient []string, err error) {
 	t.Helper()
-	clientIn := strings.NewReader(strings.Join(clientFrames, "\n") + "\n")
+	clientIn := io.NopCloser(strings.NewReader(strings.Join(clientFrames, "\n") + "\n"))
 	var clientOut bytes.Buffer
 
 	srvInR, srvInW := io.Pipe()
@@ -88,7 +89,7 @@ func TestProxyBlocksFlaggedToolsCallWithoutForwarding(t *testing.T) {
 
 	frames := []string{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
-		`{"jsonrpc":"2.0","id":"call-2","method":"tools/call","params":{"name":"fetch","arguments":{"body":"secret-fixture-value"}}}`,
+		`{"jsonrpc":"2.0","id":9007199254740993,"method":"tools/call","params":{"name":"fetch","arguments":{"body":"secret-fixture-value"}}}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hello"}}}`,
 	}
 	toServer, toClient, err := runOneShotProxy(t, Config{
@@ -115,11 +116,47 @@ func TestProxyBlocksFlaggedToolsCallWithoutForwarding(t *testing.T) {
 	if len(toClient) != 3 {
 		t.Fatalf("expected 3 client responses, got %d: %v", len(toClient), toClient)
 	}
-	if !strings.Contains(toClient[1], `"id":"call-2"`) || !strings.Contains(toClient[1], `-32001`) {
-		t.Fatalf("expected JSON-RPC -32001 error preserving id call-2, got: %s", toClient[1])
+	var blockedReply string
+	for _, line := range toClient {
+		if strings.Contains(line, `"id":9007199254740993`) {
+			blockedReply = line
+			break
+		}
+	}
+	if !strings.Contains(blockedReply, `-32001`) {
+		t.Fatalf("expected JSON-RPC -32001 error preserving the large request id, got: %v", toClient)
+	}
+	if len(ins.calls) != 3 {
+		t.Fatalf("expected only tool requests and the forwarded tool response to be inspected, got %d calls", len(ins.calls))
 	}
 	if !strings.Contains(errLog.String(), "fixture-rule") {
 		t.Fatalf("expected rule name in ErrLog, got: %s", errLog.String())
+	}
+}
+
+func TestProxyStopsWhenTheServerClosesWhileClientIsStillOpen(t *testing.T) {
+	clientIn, clientWriter := io.Pipe()
+	serverReader, serverIn := io.Pipe()
+	serverOut, serverWriter := io.Pipe()
+	t.Cleanup(func() {
+		_ = clientWriter.Close()
+		_ = serverReader.Close()
+		_ = serverWriter.Close()
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- New(Config{}).Run(context.Background(), clientIn, io.Discard, serverIn, serverOut)
+	}()
+	if err := serverWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("relay kept waiting on the client after the server closed")
 	}
 }
 
