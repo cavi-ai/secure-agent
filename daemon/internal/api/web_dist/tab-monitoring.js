@@ -78,8 +78,8 @@ function monitoringSummaryHTML(model) {
   };
   const guard = ratio('guard'), trace = ratio('trace'), payload = ratio('payload');
   const meter = (label, r) => html`<div class="monitoring-meter">
-    <div class="monitoring-meter-head"><span>${label}</span><b>${r.obs}/${r.total}</b></div>
-    <div class="monitoring-meter-track"><span class="monitoring-meter-fill" data-w="${r.p}"></span></div>
+    <div class="monitoring-meter-head"><span>${label}${model.stale ? ' · last known' : ''}</span><b>${r.obs}/${r.total}</b></div>
+    <div class="monitoring-meter-track">${model.stale ? '' : raw(html`<span class="monitoring-meter-fill" data-w="${r.p}"></span>`)}</div>
   </div>`;
   return html`<div class="monitoring-kpi"><span>Linked sessions</span><strong>${model.linkedCount}</strong></div>
     <div class="monitoring-kpi"><span>Other detections</span><strong class="${model.unlinkedCount ? 'is-warn' : ''}">${model.unlinkedCount}</strong></div>
