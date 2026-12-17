@@ -177,8 +177,7 @@ test('CSS tokens meet WCAG AA contrast (>= 4.5:1) in dark and light themes and a
 });
 
 test('saDialog defaults focus to Cancel on destructive confirmations and OK on non-destructive/input dialogs', async () => {
-  const app = readWeb('app.js');
-  const slice = sliceApp(app, '  const confirmLayer = document.getElementById', '  // Theme: explicit pin');
+  const confirmSrc = readWeb('confirm-dialog.js');
 
   const okBtn = makeFakeElement('confirm-ok');
   const cancelBtn = makeFakeElement('confirm-cancel');
@@ -204,7 +203,10 @@ test('saDialog defaults focus to Cancel on destructive confirmations and OK on n
     Array,
     Object,
   });
-  vm.runInContext(slice, ctx);
+  vm.runInContext(confirmSrc, ctx);
+  const dialog = ctx.createConfirmDialog({ isSessionEnded: () => ctx.sessionEnded });
+  ctx.window.saConfirm = dialog.confirm;
+  ctx.window.saPrompt = dialog.prompt;
 
   // Destructive default: Cancel receives focus.
   const p1 = ctx.window.saConfirm('Delete worktree?');
@@ -233,7 +235,8 @@ test('saDialog defaults focus to Cancel on destructive confirmations and OK on n
 
 test('Saved views and the search shortcut restore keyboard focus', () => {
   const app = readWeb('app.js');
-  const slice = sliceApp(app, '  function setViewsOpen(', '  // ---------- export ----------');
+  const savedViewsSrc = readWeb('saved-views.js');
+  const slice = sliceApp(app, '  // ---------- global search ----------', '  // ---------- export ----------');
 
   const btnViews = makeFakeElement('btn-views', { isConnected: true });
   const viewInput = makeFakeElement('view-name', { tagName: 'INPUT' });
@@ -257,10 +260,18 @@ test('Saved views and the search shortcut restore keyboard focus', () => {
     document: doc,
     window: {},
     sessionEnded: false,
-    renderViews() {},
     renderAll() { renders++; },
     eventFreshness: { suppressNext() { suppressed++; } },
   });
+  vm.runInContext(savedViewsSrc, ctx);
+  const viewsCtrl = ctx.createSavedViews({
+    getRouteKey: () => 'overview',
+    getFilters: () => ({ flags: {}, events: {} }),
+    showToast() {},
+    storage: null,
+  });
+  viewsCtrl.bind();
+  ctx.setViewsOpen = viewsCtrl.setOpen;
   vm.runInContext(slice, ctx);
 
   // Saved views toggle & Escape focus restoration

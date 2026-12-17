@@ -104,3 +104,17 @@ test('a transport that ignores cancellation cannot publish after its deadline', 
   waiting.resolve(new Response('{}'));
   await assert.rejects(request, { name: 'AbortError' });
 });
+
+test('aborted transports normalize WebKit Fetch is aborted messages on credential replacement', async () => {
+  const f = fixture((_, init) => new Promise((_, reject) => {
+    init.signal.addEventListener('abort', () => reject(new DOMException('Fetch is aborted', 'AbortError')));
+  }));
+  const req = f.auth.fetch('/incidents?id=inc-1');
+  f.auth.replaceToken('second');
+  await assert.rejects(req, err => err.name === 'AbortError' && err.message === 'Console access paused');
+
+  await assert.rejects(
+    f.auth.fetch('/incidents?id=inc-1', { timeoutMs: 5 }),
+    err => err.name === 'AbortError' && /Request timed out/.test(err.message)
+  );
+});
