@@ -27,7 +27,9 @@ def _find_chrome() -> str:
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
         shutil.which("google-chrome"),
+        shutil.which("google-chrome-stable"),
         shutil.which("chromium"),
+        shutil.which("chromium-browser"),
     ):
         if candidate and os.path.exists(candidate):
             return candidate
@@ -190,21 +192,24 @@ def _set_viewport(cdp: CDPClient, width: int, height: int) -> None:
     )
 
 
-def run_checks(console_url: str) -> list[str]:
+def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> list[str]:
     chrome = _find_chrome()
     user_data = tempfile.TemporaryDirectory(prefix="sa-live-chrome-")
+    chrome_args = [
+        chrome,
+        "--headless=new",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--remote-debugging-port=0",
+        "--remote-allow-origins=*",
+        f"--user-data-dir={user_data.name}",
+    ]
+    if sys.platform.startswith("linux"):
+        chrome_args.extend(["--no-sandbox", "--disable-dev-shm-usage"])
+    chrome_args.append("about:blank")
     proc = subprocess.Popen(
-        [
-            chrome,
-            "--headless=new",
-            "--disable-gpu",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--remote-debugging-port=0",
-            "--remote-allow-origins=*",
-            f"--user-data-dir={user_data.name}",
-            "about:blank",
-        ],
+        chrome_args,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -427,7 +432,60 @@ def run_checks(console_url: str) -> list[str]:
         assert not triple, "Clutter row repeated kind/branch/path three times"
         results.append("PASS  Clutter rows deduplicate kind and path labels")
 
-        # 6. Zero uncaught JS exceptions and zero HTTP >= 400 responses
+        # 7. Live agent row metrics, proxy badge, Terminate isolation & row height
+        cdp.eval("document.querySelector('.tab-btn[data-tab=\"home\"]').click()")
+        _wait_for(cdp, "document.querySelectorAll('#session-daily .session-daily-row').length >= 4", 8.0, "Live agent rows rendered")
+        _wait_for(cdp, "!!document.querySelector('#session-daily .session-daily-row .session-daily-metrics')", 8.0, "Live agent RSS metric rendered")
+        agent_state = cdp.eval("""(() => {
+          const rows = [...document.querySelectorAll('#session-daily .session-daily-row')];
+          const first = rows[0];
+          const status = first?.querySelector('.session-daily-status')?.dataset.status || '';
+          const metricsEl = first?.querySelector('.session-daily-metrics');
+          const proxyEl = first?.querySelector('.session-daily-proxy');
+          const idEl = first?.querySelector('.session-daily-identity');
+          const timeEl = first?.querySelector('time');
+          const killEl = first?.querySelector('.session-daily-kill[data-action="kill"]');
+          const resEl = first?.querySelector('.session-daily-results');
+          const metrics = metricsEl?.textContent?.trim() || '';
+          const proxy = proxyEl?.dataset.proxy || '';
+          const firstHasKill = !!killEl;
+          const endedHasKill = rows.some(r => r.querySelector('.session-daily-status')?.dataset.status === 'ended' && r.querySelector('.session-daily-kill'));
+          const maxCardHeight = Math.max(...rows.map(r => r.querySelector('.session-daily-card').getBoundingClientRect().height));
+          const rowR = first.getBoundingClientRect();
+          const idR = idEl.getBoundingClientRect();
+          const mR = metricsEl?.getBoundingClientRect();
+          const pR = proxyEl?.getBoundingClientRect();
+          const tR = timeEl.getBoundingClientRect();
+          const kR = killEl?.getBoundingClientRect();
+          const resR = resEl.getBoundingClientRect();
+          const metricsUnclipped = !!mR && mR.width > 0 && mR.right <= idR.right + 1;
+          const proxyUnclipped = !!pR && pR.width >= 36 && pR.right <= idR.right + 1 && pR.right <= tR.left + 1;
+          const actionsOk = !!kR && kR.right <= rowR.right + 1 && resR.right <= rowR.right + 1 && (kR.bottom <= resR.top + 1 || kR.right <= resR.left + 1);
+          return { status, metrics, proxy, firstHasKill, endedHasKill, maxCardHeight, metricsUnclipped, proxyUnclipped, actionsOk, idW: idR.width, mR, pR, tLeft: tR.left };
+        })()""")
+        assert agent_state["status"] == "active", f"First Live agent row should be active: {agent_state}"
+        assert any(u in agent_state["metrics"] for u in ("KB", "MB", "GB")), f"Live agent row missing RSS metric: {agent_state}"
+        assert agent_state["proxy"] == "routed", f"Live agent row missing Routed proxy badge: {agent_state}"
+        assert agent_state["firstHasKill"] and not agent_state["endedHasKill"], f"Terminate button isolation failed: {agent_state}"
+        assert agent_state["maxCardHeight"] <= 74, f"Live agent card exceeded 74px height: {agent_state}"
+        assert agent_state["metricsUnclipped"], f"Live agent RAM metric clipped: {agent_state}"
+        assert agent_state["proxyUnclipped"], f"Live agent Routed pill clipped or overlaps time: {agent_state}"
+        assert agent_state["actionsOk"], f"Live agent Terminate/Results clipped or overlapping: {agent_state}"
+        results.append("PASS  Live agent row shows unclipped RSS, Routed badge, stacked live-only Terminate, and <= 74px height")
+
+        # 8. Live Terminate round-trip actually kills the isolated dummy process
+        if dummy_proc is not None:
+            kill_pid = dummy_proc.pid
+            cdp.eval(f"document.querySelector('#session-daily .session-daily-kill[data-pid=\"{kill_pid}\"]').click()")
+            _wait_for(cdp, "!document.getElementById('confirm-layer').hidden", 5.0, "terminate confirm modal")
+            cdp.eval("document.getElementById('confirm-ok').click()")
+            deadline = time.time() + 8.0
+            while time.time() < deadline and dummy_proc.poll() is None:
+                time.sleep(0.1)
+            assert dummy_proc.poll() is not None, f"Dummy process PID {kill_pid} still alive after Terminate"
+            results.append(f"PASS  Live Terminate button stopped isolated process PID {kill_pid} via POST /kill")
+
+        # 9. Zero uncaught JS exceptions and zero HTTP >= 400 responses
         bad_http = []
         js_errors = []
         for ev in cdp.events:
@@ -463,7 +521,7 @@ def run_checks(console_url: str) -> list[str]:
 def main() -> int:
     with LiveAppHarness() as harness:
         url = f"http://127.0.0.1:{harness.port}/dashboard/#ct={harness.console_token}"
-        results = run_checks(url)
+        results = run_checks(url, dummy_proc=harness._dummy_proc)
     for line in results:
         print(line)
     print(f"live-app gate: {len(results)} checks passed")

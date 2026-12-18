@@ -73,6 +73,8 @@ class LiveAppHarness:
         self.bin_path = binary or (self.root / "secure-agentd")
         self._built_bin = binary is None
         self.proc: subprocess.Popen[bytes] | None = None
+        self._dummy_proc: subprocess.Popen[bytes] | None = None
+        self.dummy_pid: int = 0
         self.port: int = 0
         self.console_token: str = ""
 
@@ -141,12 +143,14 @@ class LiveAppHarness:
 
         self.config_path.write_text(
             f"""agents:
-  - name: audit-dummy
-    match: ["sa-live-audit-dummy"]
+  - name: claude
+    match: ["sa-live-dummy"]
 net_sample_interval_ms: 5000
 socket_path: "{self.sock_path}"
 db_path: "{self.db_path}"
 jsonl_path: "{self.root / 'events.jsonl'}"
+openclaw_home: "{self.home_dir / 'empty-openclaw'}"
+hermes_home: "{self.home_dir / 'empty-hermes'}"
 proxy_enabled: true
 proxy_port: 0
 file_telemetry_enabled: false
@@ -165,9 +169,11 @@ worktrees:
     def _daemon_env(self) -> dict[str, str]:
         env = os.environ.copy()
         env["HOME"] = str(self.home_dir)
+        for key in ("HERMES_HOME", "HERMES_STATE_DIR", "OPENCLAW_HOME", "OPENCLAW_STATE_DIR"):
+            env.pop(key, None)
         return env
 
-    def init_schema(self) -> None:
+    def init_schema(self) -> str:
         log_file = open(self.root / "init.log", "wb")
         proc = subprocess.Popen(
             [str(self.bin_path), "-config", str(self.config_path)],
@@ -175,11 +181,23 @@ worktrees:
             stdout=log_file,
             stderr=subprocess.STDOUT,
         )
+        dummy_started = ""
         try:
             deadline = time.time() + 15.0
             while time.time() < deadline:
                 if self.sock_path.exists() and (self.root / "console-token").exists() and self.db_path.exists():
-                    break
+                    if self.dummy_pid <= 0:
+                        break
+                    try:
+                        conn = _UnixHTTPConnection(str(self.sock_path))
+                        conn.request("GET", "/status")
+                        status = json.loads(conn.getresponse().read().decode("utf-8"))
+                        match = next((a for a in (status.get("agents") or []) if int(a.get("pid") or 0) == self.dummy_pid), None)
+                        if match and match.get("started_at"):
+                            dummy_started = str(match["started_at"])
+                            break
+                    except OSError:
+                        pass
                 if proc.poll() is not None:
                     raise RuntimeError("secure-agentd exited early during schema init:\n" + (self.root / "init.log").read_text())
                 time.sleep(0.1)
@@ -194,8 +212,9 @@ worktrees:
                     proc.kill()
                     proc.wait()
             log_file.close()
+        return dummy_started
 
-    def seed_db(self) -> None:
+    def seed_db(self, dummy_started_at: str = "") -> None:
         now = datetime.now(timezone.utc)
         conn = sqlite3.connect(self.db_path)
         for tbl in (
@@ -205,8 +224,10 @@ worktrees:
         ):
             conn.execute(f"DELETE FROM {tbl}")
 
+        live_pid = self.dummy_pid if self.dummy_pid > 0 else 91001
+        live_started = dummy_started_at or _iso(now - timedelta(minutes=35))
         sessions = [
-            ("sess-claude-01", "claude", str(self.repos_dir / "repo-alpha"), "repo-alpha", "feat/open-branch", 91001, _iso(now - timedelta(minutes=35)), "", _iso(now - timedelta(minutes=35)), "", _iso(now - timedelta(minutes=1)), "active", "pid+transcript", "hook"),
+            ("sess-claude-01", "claude", str(self.repos_dir / "repo-alpha"), "repo-alpha", "feat/open-branch", live_pid, live_started, "", live_started, "", _iso(now - timedelta(minutes=1)), "active", "pid+transcript", "hook"),
             ("sess-codex-02", "codex", "/tmp/demo-api-service", "demo-api-service", "fix/auth-token", 91002, _iso(now - timedelta(hours=2)), "", _iso(now - timedelta(hours=2)), "", _iso(now - timedelta(minutes=4)), "active", "pid+transcript", "hook"),
             ("sess-cursor-03", "cursor", "/tmp/demo-frontend", "demo-frontend", "main", 91003, _iso(now - timedelta(hours=4)), "", _iso(now - timedelta(hours=4)), "", _iso(now - timedelta(minutes=18)), "idle", "transcript", "transcript"),
             ("sess-opencode-04", "opencode", "/tmp/demo-scripts", "demo-scripts", "chore/cleanup", 91004, _iso(now - timedelta(days=1)), "", _iso(now - timedelta(days=1)), _iso(now - timedelta(hours=20)), _iso(now - timedelta(hours=20)), "ended", "transcript", "transcript"),
@@ -271,10 +292,12 @@ worktrees:
              "proxy-secret-leak", "sess-codex-02", "api.openai.com:443", 2, _iso(now - timedelta(minutes=2)), json.dumps(["flag-proxy-blocked", "flag-legacy-unknown"])),
         )
 
-        ev_rows = []
+        ev_rows = [
+            (9, _iso(now - timedelta(minutes=1)), live_pid, "/usr/local/bin/claude", "sess-claude-01", str(self.repos_dir / "repo-alpha"), "api.anthropic.com", 443, "proxy-hit", "Proxy", "ok", 18, "", 0, 0, 0.0, "proxy-hit-0", "anthropic", 1),
+        ]
         for j in range(12):
             ts = _iso(now - timedelta(minutes=j * 5))
-            ev_rows.append((14, ts, 91001, "/usr/local/bin/claude", "sess-claude-01", str(self.repos_dir / "repo-alpha"), "api.anthropic.com", 443, "claude-opus-4-6", "ModelCall", "ok", 310, "claude-opus-4-6", 8000, 1200, 0.95, f"call-{j}", "anthropic", 1))
+            ev_rows.append((14, ts, live_pid, "/usr/local/bin/claude", "sess-claude-01", str(self.repos_dir / "repo-alpha"), "api.anthropic.com", 443, "claude-opus-4-6", "ModelCall", "ok", 310, "claude-opus-4-6", 8000, 1200, 0.95, f"call-{j}", "anthropic", 1))
         conn.executemany(
             """INSERT INTO events (kind, ts, pid, exe_path, session_id, path, remote_host, remote_port, detail, tool, tool_status, duration_ms, model, tokens_in, tokens_out, cost_usd, call_id, provider, record)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -290,8 +313,21 @@ worktrees:
     def start(self) -> str:
         self.build_daemon()
         self.prepare_fixtures()
-        self.init_schema()
-        self.seed_db()
+        dummy_src = self.root / "sa_live_dummy.go"
+        dummy_bin = self.root / "sa-live-dummy"
+        dummy_src.write_text('package main\n\nimport "time"\n\nfunc main() { time.Sleep(time.Hour) }\n', encoding="utf-8")
+        res = subprocess.run(["go", "build", "-o", str(dummy_bin), str(dummy_src)], capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"go build sa-live-dummy failed:\n{res.stderr}")
+        self._dummy_proc = subprocess.Popen(
+            [str(dummy_bin)],
+            cwd=str(self.repos_dir / "repo-alpha"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.dummy_pid = self._dummy_proc.pid
+        dummy_started_at = self.init_schema()
+        self.seed_db(dummy_started_at=dummy_started_at)
 
         log_file = open(self.root / "daemon.log", "wb")
         self.proc = subprocess.Popen(
@@ -321,6 +357,21 @@ worktrees:
         if self.port <= 0:
             raise TimeoutError("Timed out waiting for secure-agentd proxy_port")
 
+        # Give the process scanner a moment to observe the live dummy process + RSS.
+        scan_deadline = time.time() + 5.0
+        while time.time() < scan_deadline and self.dummy_pid > 0:
+            try:
+                conn = _UnixHTTPConnection(str(self.sock_path))
+                conn.request("GET", "/status")
+                resp = conn.getresponse()
+                status = json.loads(resp.read().decode("utf-8"))
+                agents = status.get("agents") or []
+                if any(int(a.get("pid") or 0) == self.dummy_pid for a in agents):
+                    break
+            except OSError:
+                pass
+            time.sleep(0.2)
+
         self.console_token = (self.root / "console-token").read_text().strip()
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/dashboard/", method="GET")
         with urllib.request.urlopen(req, timeout=10) as r:
@@ -329,6 +380,13 @@ worktrees:
         return f"http://127.0.0.1:{self.port}/dashboard/#ct={self.console_token}"
 
     def stop(self) -> None:
+        if self._dummy_proc is not None and self._dummy_proc.poll() is None:
+            self._dummy_proc.terminate()
+            try:
+                self._dummy_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self._dummy_proc.kill()
+                self._dummy_proc.wait()
         if self.proc is not None and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGTERM)
             try:
