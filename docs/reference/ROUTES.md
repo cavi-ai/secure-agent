@@ -96,6 +96,7 @@ Generated from `apiroutes.Table`, the same registry used by the daemon and conso
 | `/firewall/fingerprints/ingest` | GET, HEAD, POST | POST | — | — |
 | `/firewall/sources` | GET, HEAD, POST | POST | — | — |
 | `/guard/decision` | — | — | guard decision | — |
+| `/mcp/inspect` | — | — | guard decision | — |
 | `/guard/pending` | GET, HEAD | — | — | `[]guard.Pending` |
 | `/guard/resolve` | GET, HEAD, POST | POST | — | `api.GuardResolveResponse` |
 | `/guard/rules` | GET, HEAD, POST | POST | — | `[]store.GuardRule` |
