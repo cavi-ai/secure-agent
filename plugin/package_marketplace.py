@@ -45,7 +45,7 @@ def build(host, output):
             "Disable the previous hook integration before enabling this package. "
             "Keep Secure Agent's manual setup hooks disabled while this package is enabled. "
             "Use one Secure Agent hook installation per host. Restart the host after setup.\n\n"
-            "[Installation instructions](https://git.cavi-ai.xyz/cavi-ai/secure-agent/src/branch/main/"
+            "[Installation instructions](https://github.com/cavi-ai/secure-agent/blob/main/"
             "plugin/README.md#local-plugin-packages)\n"
         )
         if host == "codex":

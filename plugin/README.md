@@ -1,6 +1,6 @@
 # Secure Agent hooks
 
-The Secure Agent app installs and manages hooks for Claude Code, Cursor, Codex, OpenClaw, Antigravity, Hermes, and OpenCode v2. See [Getting started](https://git.cavi-ai.xyz/cavi-ai/secure-agent/src/branch/main/docs/GETTING_STARTED.md) for setup and coverage. Python hooks require Python 3.12 or later on your PATH.
+The Secure Agent app installs and manages hooks for Claude Code, Cursor, Codex, OpenClaw, Antigravity, Hermes, and OpenCode v2. See [Getting started](https://github.com/cavi-ai/secure-agent/blob/main/docs/GETTING_STARTED.md) for setup and coverage. Python hooks require Python 3.12 or later on your PATH.
 
 ## Claude Code marketplace
 

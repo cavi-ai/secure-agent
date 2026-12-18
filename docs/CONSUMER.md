@@ -48,7 +48,7 @@ docs/                    # curated guides and generated reference pages
 assets/                  # images referenced by the pages
 ```
 
-Navigation includes `title: Secure Agent`, the manifest's `version`, and `sections[]` with a `title` and `pages[]`, each containing `title` and `path`. Paths are relative to the documentation root. Exported file paths use lowercase ASCII with underscores replaced by hyphens, so `docs/GETTING_STARTED.md` becomes `docs/getting-started.md`. Repository paths remain unchanged. Navigation and local page/image links follow the exported paths; repository-source links become `git.cavi-ai.xyz` links pinned to the source commit. Every published Markdown page appears exactly once.
+Navigation includes `title: Secure Agent`, the manifest's `version`, and `sections[]` with a `title` and `pages[]`, each containing `title` and `path`. Paths are relative to the documentation root. Exported file paths use lowercase ASCII with underscores replaced by hyphens, so `docs/GETTING_STARTED.md` becomes `docs/getting-started.md`. Repository paths remain unchanged. Navigation and local page/image links follow the exported paths; repository-source links become GitHub links pinned to the source commit. Every published Markdown page appears exactly once.
 
 The manifest has `schemaVersion: 1`, `package` and `product` equal to `secure-agent`, `version`, `source.commit`, `source.dirty`, `release`, `generatedAt` and `contentSha256`. Release manifests have `release: {tag, commit}`, `publicBasePath: /docs/secure-agent/v<version>` and `stableAlias: /docs/secure-agent`. Development manifests use `release: null` and null public paths. These fields define the ingestion contract; they do not claim that a hosted site or release upload already exists.
 
@@ -85,7 +85,7 @@ Before enabling notifications, register Secure Agent in the host's release packa
   "slug": "secure-agent",
   "kind": "product-docs",
   "displayName": "Secure Agent",
-  "repository": "https://git.cavi-ai.xyz/cavi-ai/secure-agent",
+  "repository": "https://github.com/cavi-ai/secure-agent",
   "githubRepository": "cavi-ai/secure-agent",
   "documentationTier": "released-docs",
   "tagPrefix": "v",

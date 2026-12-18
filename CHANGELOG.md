@@ -13,8 +13,8 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Tests: `plugin/hooks/test_injection_eval.py` checks the prompt-injection detector offline against direct, disguised and harmless samples.
 
 ### Changed
-- Updates: the stable channel, download links and release documentation use `git.cavi-ai.xyz`. Version 1.8.0 and earlier check GitHub and need one manual install.
-- Documentation: links in the guides, the console and the hook packages open `git.cavi-ai.xyz`. `packaging/docs/publish.py` uploads release documentation through the Forgejo API with `FORGEJO_TOKEN`; `--server` selects the host.
+- Updates: the stable channel and release documentation use `git.cavi-ai.xyz`. Version 1.8.0 and earlier check GitHub and need one manual install.
+- Documentation: `packaging/docs/publish.py` uploads release documentation through the Forgejo API with `FORGEJO_TOKEN`; `--server` selects the host.
 - Findings log: at start, an `events.jsonl` that has no hash chain or fails its check is kept as `events.jsonl.unverified-*` and a new log begins.
 - Fleet collector: startup fails on a malformed secrets file, an empty node id or an empty secret, and the error names the line instead of printing it.
 - Hooks: the guard's shell parsing moved to its own file, `guard_rules.py`, installed and removed with the other hook files. Upgrades replace the guard's entry files last, so installed hooks keep working while files are copied.

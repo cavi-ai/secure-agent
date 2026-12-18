@@ -18,7 +18,7 @@ An update error saying the download is "not signed like this app" or has a "diff
 
 To switch to stable:
 
-1. Download the DMG from the [latest release](https://git.cavi-ai.xyz/cavi-ai/secure-agent/releases/latest).
+1. Download the DMG from the [latest release](https://github.com/cavi-ai/secure-agent/releases/latest).
 2. Quit Secure Agent, open the DMG, and replace `/Applications/Secure Agent.app` with its copy.
 3. Launch the installed app. Run Doctor under **Settings → Telemetry** and follow any Login Items & Extensions or Full Disk Access guidance; changing signing identities can require new approval.
 
