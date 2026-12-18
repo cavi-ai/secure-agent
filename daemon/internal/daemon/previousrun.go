@@ -126,8 +126,8 @@ func storePreviousRunFinding(st *store.Store, pending pendingRun, now func() tim
 	return nil
 }
 
-// previousRunFlag is the severity-3 finding for prev, detected at at. Its text
-// names how the run ended and its start and end times from the record.
+// previousRunFlag builds the informational diagnostic finding for prev, detected
+// at at. Its text names how the run ended and its start and end times from the record.
 func previousRunFlag(id string, prev PreviousRun, at time.Time) model.Flag {
 	rec := prev.Record
 	sub, how := runEndingPhrase(prev.Ending)
@@ -146,7 +146,7 @@ func previousRunFlag(id string, prev PreviousRun, at time.Time) model.Flag {
 	return model.Flag{
 		ID:       id,
 		Rule:     monitorStoppedRule,
-		Severity: 3,
+		Severity: 1,
 		TS:       at,
 		Agent:    monitorAgent,
 		Evidence: []model.EvidenceItem{{

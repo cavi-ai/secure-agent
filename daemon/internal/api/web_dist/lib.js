@@ -1169,8 +1169,9 @@ function explainLines(flag, nowMs) {
   const meta = [eg && ex.subject ? fmtGap(eg.gap_seconds) + ' gap' : '', age ? age + ' ago' : '']
     .filter(Boolean).join(' · ');
   const d = assessmentDisplay(ex.assessment, ex.disposition);
+  const knownAssessment = ex.assessment && ex.assessment.risk && ex.assessment.risk !== 'unknown';
   return {
-    who, meta, what: ex.assessment ? ex.assessment.reason || '' : ex.what || '',
+    who, meta, what: ex.assessment ? (knownAssessment && ex.what ? ex.what : (ex.assessment.reason || ex.what || '')) : ex.what || '',
     verdict: (d.text || '') + (!ex.assessment && d.why ? ': ' + d.why : ''),
     state: d.text || '', why: ex.assessment ? '' : d.why || '',
     cls: DISPOSITION_CLASS[d.state] || 'disp-warning',
@@ -1202,7 +1203,11 @@ function assessmentHTML(a) {
   const controls = { unknown: 'Control outcome unknown', blocked: payload ? 'Blocked before forwarding' : 'Blocked', allowed: 'Allowed', 'observed-only': payload ? 'Observed only; delivery unknown' : 'Observed only' };
   const residual = { unknown: 'Exposure unknown', 'possible-exposure': 'Possible exposure', 'model-exposure': 'Model exposure',
     'none-established': 'No exposure established', 'transmission-attempt': 'Transmission attempt', 'external-remediation-required': 'External remediation required' };
-  const bases = { 'os-read': 'OS file read', 'model-visible-read': 'Model-visible tool read', 'same-tree-connect': 'Reader or descendant connection',
+  const bases = { 'os-read': 'OS file read', 'os-exec': 'OS command execution', 'os-write': 'OS file write',
+    'malware-alert': 'XProtect malware detection', 'proxy-response': 'Inbound proxy response inspection',
+    'proxy-policy': 'Proxy egress policy enforcement', 'proxy-coverage': 'Proxy inspection coverage limit',
+    'monitor-run': 'Daemon run lifecycle record',
+    'model-visible-read': 'Model-visible tool read', 'same-tree-connect': 'Reader or descendant connection',
     'sibling-connect': 'Sibling connection timing', 'legacy-text': 'Legacy text evidence',
     'fingerprint-payload': 'Registered secret fingerprint', 'pattern-payload': 'Typed secret pattern' };
   const facts = [reviews[a.review_state] || 'Review state unknown', residual[a.residual_risk] || 'Exposure unknown', controls[a.control] || 'Control outcome unknown'];
