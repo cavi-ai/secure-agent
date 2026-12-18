@@ -131,6 +131,10 @@ test-console:
 	python3 -m unittest discover -s packaging/test/console_dom -p 'test_*.py'
 	python3 packaging/test/console_dom/run_dom_tests.py
 
+test-live-app:
+	@echo "==> Isolated live-daemon + browser audit gate..."
+	python3 packaging/test/live_app/run_live_audit.py
+
 test-macos:
 	@echo "==> Swift, app bundle, packaging and E2E smoke..."
 	bash packaging/swift_macos.sh test --package-path menubar

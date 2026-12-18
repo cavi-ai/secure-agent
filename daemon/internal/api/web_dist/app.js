@@ -1094,7 +1094,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   for (const name of ['removeWorktree', 'removeAllWorktrees', 'removeAllRemovable', 'revealWorktree', 'reconnectWorktree',
     'trashOrphanWorktree', 'trashReviewedWorktree', 'discussWorktree', 'discussWorktreeGroup', 'adviseWorktree', 'adviseWorktreeGroup',
-    'trashClutter', 'removeClutter', 'adviseClutterProject', 'cleanClutter', 'askWorktreeAgent', 'pruneWorktrees', 'hideWorktreeRepo']) {
+    'trashClutter', 'removeClutter', 'adviseClutterProject', 'cleanClutter', 'askWorktreeAgent',
+    'pruneWorktrees', 'pruneAllWorktrees', 'trashRepoOrphans', 'trashAllOrphans', 'hideWorktreeRepo']) {
     window[name] = (...args) => worktreeController[name](...args);
   }
 
@@ -3097,10 +3098,65 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnFlagsSessionClear = document.getElementById('flags-session-clear');
   if (btnFlagsSessionClear) btnFlagsSessionClear.addEventListener('click', () => window.clearTimelineSession());
 
-  // A More menu closes on a choice, a click outside it, or Escape.
-  const closeMenus = keep => {
-    for (const m of document.querySelectorAll('details.act-more[open]')) if (m !== keep) m.open = false;
+  // A More menu promotes into the top layer via Popover API when supported so
+  // bounded scroll containers (like Home Needs you) never clip it, and closes
+  // on a choice, a click outside it, scroll, resize, or Escape.
+  const positionActionMenu = (details, menu) => {
+    const summary = details.querySelector('summary');
+    if (!summary || !menu) return;
+    const sr = summary.getBoundingClientRect();
+    const mr = menu.getBoundingClientRect();
+    const mw = mr.width || 240;
+    const mh = mr.height || 160;
+    const margin = 8;
+    let left = sr.left;
+    if (left + mw > window.innerWidth - margin) left = sr.right - mw;
+    left = Math.max(margin, Math.min(left, window.innerWidth - mw - margin));
+    let top = sr.bottom + 6;
+    if (top + mh > window.innerHeight - margin && sr.top - mh - 6 >= margin) {
+      top = sr.top - mh - 6;
+    }
+    top = Math.max(margin, Math.min(top, window.innerHeight - mh - margin));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
   };
+  const closeMenus = keep => {
+    for (const m of document.querySelectorAll('details.act-more[open]')) {
+      if (m === keep) continue;
+      const pop = m.querySelector('.act-menu');
+      if (pop && typeof pop.hidePopover === 'function' && pop.matches(':popover-open')) {
+        try { pop.hidePopover(); } catch { /* ok */ }
+      }
+      m.open = false;
+    }
+  };
+  document.addEventListener('toggle', event => {
+    const target = event.target;
+    if (target?.matches?.('details.act-more')) {
+      const menu = target.querySelector('.act-menu');
+      if (!menu) return;
+      if (target.open) {
+        closeMenus(target);
+        if (typeof menu.showPopover === 'function') {
+          try {
+            menu.setAttribute('popover', 'auto');
+            if (!menu.matches(':popover-open')) menu.showPopover();
+            positionActionMenu(target, menu);
+            requestAnimationFrame(() => {
+              if (target.open && menu.matches(':popover-open')) positionActionMenu(target, menu);
+            });
+          } catch { /* fallback to CSS positioning */ }
+        }
+      } else if (typeof menu.hidePopover === 'function' && menu.matches(':popover-open')) {
+        try { menu.hidePopover(); } catch { /* ok */ }
+      }
+    } else if (target?.matches?.('.act-menu[popover]') && event.newState === 'closed') {
+      const details = target.closest('details.act-more');
+      if (details && details.open) details.open = false;
+    }
+  }, true);
+  window.addEventListener('resize', () => closeMenus(null), { passive: true });
+  document.addEventListener('scroll', () => closeMenus(null), { capture: true, passive: true });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(null); });
 
   // Event delegation: every actionable element carries data-action + data-*
@@ -3193,12 +3249,15 @@ document.addEventListener('DOMContentLoaded', () => {
       document.querySelector('[data-action="worktrees-select-visible"]')?.focus({ preventScroll: true });
     },
     'worktrees-remove-selected': ({ e }) => { e.preventDefault(); worktreeController.removeSelectedWorktrees(); },
-    'worktree-prune': ({ e, d }) => { e.preventDefault(); window.pruneWorktrees(d.repo); },
+    'worktree-prune': ({ e, d }) => { e.preventDefault(); e.stopPropagation(); window.pruneWorktrees(d.repo); },
+    'worktrees-prune-all': ({ e }) => { e.preventDefault(); window.pruneAllWorktrees(); },
+    'worktrees-trash-repo-orphans': ({ e, d }) => { e.preventDefault(); window.trashRepoOrphans(d.repo); },
+    'worktrees-trash-all-orphans': ({ e }) => { e.preventDefault(); window.trashAllOrphans(); },
     'worktree-hide': ({ e, d }) => { e.preventDefault(); window.hideWorktreeRepo(d.repo); },
     'worktree-remove-all': ({ e, d }) => { e.preventDefault(); window.removeAllWorktrees(d.repo); },
     'worktree-reveal': ({ e, d }) => { e.preventDefault(); window.revealWorktree(d.path); },
     'worktree-reconnect': ({ e, d }) => { e.preventDefault(); window.reconnectWorktree(d.path, d.repo); },
-    'worktree-trash-orphan': ({ e, d }) => { e.preventDefault(); window.trashOrphanWorktree(d.path); },
+    'worktree-trash-orphan': ({ e, d }) => { e.preventDefault(); e.stopPropagation(); window.trashOrphanWorktree(d.path); },
     'worktree-discuss': ({ e, d }) => { e.preventDefault(); window.discussWorktree(d.path); },
     'worktree-review-trash': ({ e, d }) => { e.preventDefault(); window.trashReviewedWorktree(d.path); },
     'worktree-advise': ({ e, d }) => { e.preventDefault(); window.adviseWorktree(d.path); },
