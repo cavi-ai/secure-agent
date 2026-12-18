@@ -68,36 +68,15 @@
             </button>
           </div>
         </div>
-        <div class="page-heading"><h1 id="page-title">Home</h1><p id="page-description">Monitor local AI activity and respond to security findings.</p></div>
+        <div class="page-heading"><h1 id="page-title">Live</h1><p id="page-description">Active agents and security decisions waiting on you.</p></div>
       </div>
       <div class="masthead-right">
-        <div class="spark" title="Agent events per second, last 60s">
-          <svg id="spark-svg" viewBox="0 0 120 28" preserveAspectRatio="none" aria-hidden="true">
-            <polyline id="spark-line" points="" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-          </svg>
-          <span class="spark-v" id="spark-rate">0/s</span>
-        </div>
-
         <!-- Uptime + proxy are kept as hidden readouts: the status chip's
              tooltip carries them, the JS keeps writing them, and the header
              stays one line instead of a row of stat blocks. -->
         <span class="sr-only"><span id="uptime-val">--</span><span id="proxy-status">disabled</span></span>
         <div class="search-wrap">
           <input type="search" id="global-search" class="input input-sm" placeholder="Search…" autocomplete="off" spellcheck="false" aria-label="Search telemetry" aria-keyshortcuts="Control+K Meta+K" title="Search telemetry (Ctrl+K or ⌘K)">
-        </div>
-        <div class="views-wrap">
-          <button class="btn btn-ghost btn-icon" id="btn-views" title="Saved views" aria-expanded="false" aria-controls="views-pop">
-            <svg class="icon"><use href="#i-doc"/></svg>
-          </button>
-          <div class="views-pop" id="views-pop" hidden>
-            <div class="notify-pop-head">Saved views</div>
-            <div class="notify-pop-sub">A view captures the active tab and filters (flags/events). Save the current state, or load one back.</div>
-            <div id="views-list"></div>
-            <div class="views-save">
-              <input class="input input-sm" id="view-name" placeholder="View name" autocomplete="off" spellcheck="false">
-              <button class="btn btn-ghost btn-sm" data-action="save-view"><svg class="icon"><use href="#i-arrow"/></svg><span>Save current</span></button>
-            </div>
-          </div>
         </div>
         <div class="notify-wrap">
           <button class="btn btn-ghost btn-icon" id="btn-notify" data-action="goto-protection" data-protection-view="rules" title="Notification preferences (Protection)">
@@ -123,25 +102,14 @@
     <div class="tabs-row">
     <nav class="tabs" role="tablist" aria-label="Console sections" aria-orientation="vertical">
       <button class="tab-btn active" data-tab="home" role="tab" aria-selected="true" aria-controls="tab-home">
-        <svg class="icon"><use href="#i-home"/></svg><span>Home</span>
+        <svg class="icon"><use href="#i-home"/></svg><span>Live</span>
         <span class="tab-badge tab-badge-warn" id="tab-badge-home" hidden></span>
       </button>
-      <button class="tab-btn" data-tab="sessions" role="tab" aria-selected="false" aria-controls="tab-sessions">
-        <svg class="icon"><use href="#i-agent"/></svg><span>Sessions</span>
-        <span class="tab-badge" id="tab-badge-sessions" hidden></span>
-      </button>
-      <button class="tab-btn" data-tab="monitoring" role="tab" aria-selected="false" aria-controls="tab-monitoring">
-        <svg class="icon"><use href="#i-activity"/></svg><span>Monitoring</span>
-      </button>
       <button class="tab-btn" data-tab="protection" role="tab" aria-selected="false" aria-controls="tab-egress tab-policy">
-        <svg class="icon"><use href="#i-shield"/></svg><span>Protection</span>
+        <svg class="icon"><use href="#i-shield"/></svg><span>Rules &amp; Secrets</span>
       </button>
       <button class="tab-btn" data-tab="system" role="tab" aria-selected="false" aria-controls="tab-system">
-        <svg class="icon"><use href="#i-server"/></svg><span>System</span>
-      </button>
-
-      <button class="tab-btn" data-tab="agent" role="tab" aria-selected="false" aria-controls="tab-agent">
-        <svg class="icon"><use href="#i-chat"/></svg><span>Agent</span>
+        <svg class="icon"><use href="#i-server"/></svg><span>Clean</span>
       </button>
     </nav>
       <button type="button" class="tabs-posture" id="tabs-posture" data-action="goto-top" title="Back to top" data-state="unknown" hidden><span class="dot" aria-hidden="true"></span><span id="tabs-posture-text">Waiting for telemetry</span></button>
@@ -149,37 +117,6 @@
     </div>
       <details class="sidebar-footer" id="console-options" open>
         <summary>Console options</summary>
-        <details class="sidebar-summary"><summary>Activity summary</summary>
-    <section class="statstrip" aria-label="At a glance">
-      <div class="ss-item">
-        <span class="ss-num" id="count-agents">0</span>
-        <span class="ss-label">agents</span>
-        <span class="ss-hint" id="hint-agents"></span>
-      </div>
-      <div class="ss-item">
-        <span class="ss-num" id="count-flags">0</span>
-        <span class="ss-label">flags · 24h</span>
-      </div>
-      <div class="ss-item">
-        <span class="ss-num" id="count-incidents">0</span>
-        <span class="ss-label">incidents · 24h</span>
-      </div>
-      <div class="ss-item">
-        <span class="ss-num" id="count-proxy">0</span>
-        <span class="ss-label">proxy hits</span>
-      </div>
-      <div class="ss-item">
-        <span class="ss-num" id="count-spend">—</span>
-        <span class="ss-label">spend · 24h</span>
-        <span class="ss-hint" id="hint-spend"></span>
-      </div>
-      <span class="ss-spacer"></span>
-      <div class="ss-meta">
-        <span class="ss-chip" id="coverage-chip" hidden></span>
-        <span id="uptime-meta">--</span>
-      </div>
-    </section>
-        </details>
         <div class="status-chip active" id="system-status">
           <span class="status-dot"></span>
           <span id="status-text">Daemon Active</span>
@@ -274,15 +211,10 @@
           </div>
         </section>
       </div>
-      <!-- Home: stable work list beside a bounded review queue. -->
+      <!-- Live: decisions waiting on you beside active & recent agents. -->
       <div class="tabpanel" id="tab-home" role="tabpanel">
         <div class="home-support">
           <div class="home-workbench">
-          <section class="panel session-daily-panel" aria-labelledby="session-daily-title">
-            <div class="panel-head"><h2 id="session-daily-title" tabindex="-1">Recent work</h2><div class="recent-work-tools"><button type="button" class="btn btn-ghost btn-icon" data-action="recent-work-refresh" aria-label="Reorder by latest activity" title="Reorder by latest activity"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button><button type="button" class="btn btn-ghost btn-sm" data-action="recent-work-all">View all sessions</button></div></div>
-            <p class="report-health" data-reports="sessions" role="status" hidden></p>
-            <div class="panel-body" id="session-daily"><p>Loading sessions…</p></div>
-          </section>
           <aside class="panel home-review" aria-labelledby="home-review-title">
             <div class="panel-head"><h2 id="home-review-title">Needs you</h2><span class="badge" id="badge-attention-count">0</span></div>
             <div class="home-review-body" role="region" aria-label="Review queue" tabindex="0">
@@ -299,14 +231,15 @@
                 <p class="report-health" data-reports="snapshot" role="status" hidden></p>
                 <div class="panel-body" id="coverage-list"></div>
               </section>
-              <details class="attention-overview" aria-labelledby="attention-summary-title">
-                <summary id="attention-summary-title" tabindex="-1">Attention breakdown</summary>
-                <div class="panel-body" id="attention-summary"></div>
-              </details>
             </div>
           </aside>
+          <section class="panel session-daily-panel" aria-labelledby="session-daily-title">
+            <div class="panel-head"><h2 id="session-daily-title" tabindex="-1">Active &amp; recent agents</h2><div class="recent-work-tools"><button type="button" class="btn btn-ghost btn-icon" data-action="recent-work-refresh" aria-label="Reorder by latest activity" title="Reorder by latest activity"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button><button type="button" class="btn btn-ghost btn-sm" data-action="recent-work-all">View all sessions</button></div></div>
+            <p class="report-health" data-reports="sessions" role="status" hidden></p>
+            <div class="panel-body" id="session-daily"><p>Loading sessions…</p></div>
+          </section>
           </div>
-          <details class="home-group" id="home-spend" data-group="spend" open>
+          <details class="home-group" id="home-spend" data-group="spend">
             <summary><svg class="icon"><use href="#i-activity"/></svg>Usage<span class="home-group-fact" id="home-spend-fact"></span></summary>
             <section class="panel chart-panel">
               <div class="panel-head">
@@ -392,46 +325,9 @@
             </div>
           </div>
         </details>
-
-        <details class="home-group" id="home-trends" data-group="trends">
-          <summary><svg class="icon"><use href="#i-activity"/></svg>Trends<span class="home-group-fact" id="home-trends-fact"></span></summary>
-          <section class="panel chart-panel">
-            <div class="panel-head">
-              <h2><svg class="icon"><use href="#i-activity"/></svg>Activity over time</h2>
-              <select id="activity-window" aria-label="Activity chart time range" class="select">
-                <option value="24">Last 24h</option>
-                <option value="168">Last 7 days</option>
-              </select>
-            </div>
-            <div class="panel-body act-body">
-              <p class="report-health" data-reports="snapshot|activity rollup" role="status" hidden></p>
-              <svg id="activity-chart" viewBox="0 0 1200 120" preserveAspectRatio="none" role="img" aria-label="Hourly agent activity"></svg>
-              <div class="act-legend">
-                <span class="act-key"><span class="act-swatch act-sw-events"></span>events</span>
-                <span class="act-key"><span class="act-swatch act-sw-flags"></span>flags</span>
-                <span class="act-metrics" id="activity-metrics"></span>
-              </div>
-            </div>
-          </section>
-          <div class="chart-grid chart-grid-single">
-            <section class="panel chart-panel">
-              <div class="panel-head">
-                <h2><svg class="icon"><use href="#i-alert"/></svg>Findings by rule</h2>
-                <span class="badge" id="chart-flags-total">0</span>
-              </div>
-              <div class="panel-body">
-                <p class="report-health" data-reports="snapshot" role="status" hidden></p>
-                <div id="chart-flags" class="hbars">
-                  <div class="empty"><svg class="icon"><use href="#i-alert"/></svg><span>No findings in the window</span></div>
-                </div>
-              </div>
-            </section>
-          </div>
-        </details>
       </div>
 
-      <!-- Sessions: one sub-view at a time — the session board, the live
-           processes and the raw event timeline. -->
+      <!-- Sessions: drill-down reached from Live -> View all sessions. -->
       <div class="tabpanel" id="tab-sessions" role="tabpanel" hidden>
         <div class="subtabs" role="tablist" aria-label="Sessions views">
           <button type="button" class="subtab-btn active" data-subtab="board" role="tab" aria-selected="true" aria-controls="sub-board">Sessions<span class="tab-badge" id="subtab-badge-board" hidden></span></button>
@@ -449,7 +345,7 @@
             <div class="session-count-strip" id="session-count-strip" role="status"></div>
             <details class="session-filter-options"><summary>Filters</summary><div class="harness-pills" id="session-harness-pills"></div></details>
             <input type="search" id="session-cwd-filter" class="input harness-filter-text" placeholder="Filter by repo, branch, or folder…" aria-label="Filter sessions by repo, branch, or folder" autocomplete="off" spellcheck="false">
-            <label class="switch"><input type="checkbox" id="session-live-only" checked><span>Live only</span></label>
+            <label class="switch"><input type="checkbox" id="session-live-only"><span>Live only</span></label>
           </div>
           <div class="session-split">
             <div class="session-rail" id="session-rail" role="region" aria-label="Sessions" tabindex="-1"></div>
@@ -592,10 +488,9 @@
         </div>
       </div>
 
-      <!-- System: resources, agent worktrees and cleanup. -->
+      <!-- Clean: agent worktrees and local clutter. -->
       <div class="tabpanel" id="tab-system" role="tabpanel" hidden>
-        <nav class="subtabs" role="tablist" aria-label="System views">
-          <button type="button" class="subtab-btn" id="system-tab-resources" data-system-subtab="resources" role="tab" aria-selected="false" aria-controls="sub-resources">Resources</button>
+        <nav class="subtabs" role="tablist" aria-label="Clean views">
           <button type="button" class="subtab-btn active" id="system-tab-worktrees" data-system-subtab="worktrees" role="tab" aria-selected="true" aria-controls="system-worktrees">Worktrees</button>
           <button type="button" class="subtab-btn" id="system-tab-clutter" data-system-subtab="clutter" role="tab" aria-selected="false" aria-controls="system-clutter">Clutter</button>
         </nav>

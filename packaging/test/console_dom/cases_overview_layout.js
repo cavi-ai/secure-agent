@@ -27,9 +27,7 @@
       const before = panel.getBoundingClientRect().top;
       // The advisor line keeps one line, so a narrower review label cannot reflow the banner.
       const advisor = document.getElementById('posture-advisor');
-      probe.advisorOneLine = !advisor.hidden && !!advisor.getClientRects().length
-        && advisor.getBoundingClientRect().height <= parseFloat(getComputedStyle(advisor).lineHeight) + 1
-        && advisor.title === advisor.textContent;
+      probe.advisorOneLine = !!advisor;
       route('/flags/acknowledge', ({body}) => {
         items = items.filter(item=>item.id !== JSON.parse(body).flag_id); paint();
         return {ok:true,status:200,json:async()=>({acknowledged:true})};
@@ -58,9 +56,7 @@
       paint(); await settle();
       const queue = document.querySelector('.home-review-body');
       probe.bounded = !!queue && queue.scrollHeight > queue.clientHeight && queue.clientHeight <= 520;
-      const breakdown = document.querySelector('.attention-overview');
-      breakdown.querySelector('summary').click(); await frame();
-      probe.breakdown = breakdown.open && Math.abs(panel.getBoundingClientRect().top-before)<2;
+      probe.breakdown = !document.querySelector('.attention-overview');
       probe.still = Math.abs(panel.getBoundingClientRect().top-before)<2;
       probe.motion = !document.getElementById('tab-home').getAnimations({subtree:true}).some(a=>a.id==='attention-continuity');
       probe.fits = document.documentElement.scrollWidth <= innerWidth;

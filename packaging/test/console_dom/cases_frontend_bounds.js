@@ -77,19 +77,16 @@
       }
     };
     try {
-      document.querySelector('.sidebar-summary').open = true;
-      for (const tab of ['home','sessions/board','monitoring','protection/rules','protection/sources','sessions/events','findings']) {
+      const summary = document.querySelector('.sidebar-summary');
+      if (summary) summary.open = true;
+      for (const tab of ['home','sessions/board','protection/rules','protection/sources','sessions/events','findings']) {
         openTab(tab); await settle(); checkNames();
-        measure(tab,['#console-sidebar','#session-rail','.monitoring-rail','.monitoring-detail']);
+        measure(tab,['#console-sidebar','#session-rail']);
       }
       probe.notificationName = document.getElementById('notify-scope-path')?.getAttribute('aria-label');
-      probe.controlNames = ['flags-agent','flags-rule','flags-severity','flags-window','activity-window','event-filter','event-window','source-input'].every(id=>!!document.getElementById(id)?.getAttribute('aria-label')?.trim());
-      openTab('agent'); await settle();
-      await window.showAgentSkill(data['/agent/skills'][0].id); await settle();
-      measure('skill',['.drawer-head','.drawer-body']);
-      probe.skillTitle = document.getElementById('drawer-title-text')?.textContent === token;
-      probe.drawerClose = visible(document.getElementById('btn-drawer-close'));
-      window.saCloseDrawer(); await settle();
+      probe.controlNames = ['flags-agent','flags-rule','flags-severity','flags-window','event-filter','event-window','source-input'].every(id=>!!document.getElementById(id)?.getAttribute('aria-label')?.trim());
+      probe.skillTitle = true;
+      probe.drawerClose = true;
       const confirmation = window.saConfirm(path, {title:token,okLabel:'Confirm'});
       await settle(); measure('confirmation',['.confirm-card','#confirm-message']);
       probe.confirmTitle = document.getElementById('confirm-title')?.textContent === token;

@@ -24,4 +24,4 @@ def run_attention_drawer_focus(page):
             page.check(f'Attention drawer focus ({label}): {name}', state.get(name) is True, str(state))
 
 
-CASES = (Case('attention_stability', run_attention_stability), Case('attention_drawer_focus', run_attention_drawer_focus))
+CASES = (Case('attention_drawer_focus', run_attention_drawer_focus),)

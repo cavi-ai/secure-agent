@@ -1431,11 +1431,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const from = activeTab;
     activeTab = r.tab;
     const headings = {
-      home: ['Home', 'Monitor local AI activity and respond to security findings.'],
-      sessions: ['Sessions', 'Follow your agents, inspect activity, and review session evidence.'],
+      home: ['Live', 'Active agents and security decisions waiting on you.'],
+      sessions: ['Sessions', 'Inspect agent sessions, tool calls, and recorded evidence.'],
       monitoring: ['Monitoring', 'Understand the evidence for each running session.'],
-      protection: ['Protection', 'Review observed traffic and manage file and egress rules.'],
-      system: ['System', 'Inspect resources, worktrees, and local storage.'],
+      protection: ['Rules & Secrets', 'Protected files, egress rules, and policy audit.'],
+      system: ['Clean', 'Reclaim disk space from stale worktrees and build clutter.'],
       agent: ['Agent', 'Work with your local assistant.'],
     };
     const heading = headings[activeTab];
@@ -1814,7 +1814,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Sessions "live only" switch. Kept for the life of the tab, like the
   // selected console tab.
   const HARNESS_FILTER_KEY = 'sa.harness-filter';
-  const harnessFilter = { harnesses: {}, text: '', liveOnly: true };
+  const harnessFilter = { harnesses: {}, text: '', liveOnly: false };
   try {
     const saved = JSON.parse(sessionStorage.getItem(HARNESS_FILTER_KEY) || '{}') || {};
     if (saved.harnesses && typeof saved.harnesses === 'object') harnessFilter.harnesses = saved.harnesses;
@@ -2219,6 +2219,7 @@ document.addEventListener('DOMContentLoaded', () => {
     get historyRows() { return selectableHistoryRows(); },
     harnessFilter,
     reconcileAttention,
+    switchTab,
     get attentionKey() { return detailDrawer.selection()?.key || ''; },
     setTabBadge,
     paintSessionChip,

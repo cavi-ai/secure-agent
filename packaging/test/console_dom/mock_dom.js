@@ -144,6 +144,10 @@
   if (scenarios.has('spenddaydemo') || scenarios.has('usagefocus')) {
     try { sessionStorage.setItem('sa.spend-view', JSON.stringify({ by: 'day', since: '7d' })); } catch { /* ignored */ }
   }
+  if (scenarios.has('remodelusage') || scenarios.has('usagefocus') || scenarios.has('spendshape') || scenarios.has('nocosts')) {
+    const spendGroup = document.getElementById('home-spend');
+    if (spendGroup) spendGroup.open = true;
+  }
 
   let agentSeq = 100;
   const agentPost = (p, opts, full, body) => {
@@ -1012,7 +1016,7 @@
     setTimeout(() => document.getElementById('btn-refresh').click(), 3000);
     if (scenarios.has('recover')) {
       setTimeout(() => {
-        stamp('malformed-before-recovery', document.getElementById('count-agents').textContent + ' ' +
+        stamp('malformed-before-recovery', document.querySelectorAll('#session-daily-list .session-daily-card').length + ' ' +
           document.getElementById('posture-health').textContent + ' ' +
           Array.from(document.querySelectorAll('.report-health:not([hidden])')).map(el => el.textContent).join(' '));
         malformedRecovered = true;
@@ -1060,12 +1064,14 @@
   // history and Trends.
   const openTab = (id) => {
     const r = resolveConsoleRoute(id);
-    document.querySelector(`.tab-btn[data-tab="${r.tab}"]`).click();
+    const navBtn = document.querySelector(`.tab-btn[data-tab="${r.tab}"]`);
+    if (navBtn) navBtn.click();
+    else if (typeof window.SA?.switchTab === 'function') window.SA.switchTab(id);
     if (r.sub) document.querySelector(r.tab === 'protection'
       ? `[data-action="goto-protection"][data-protection-view="${r.sub}"]`
       : r.tab === 'system' ? `#tab-system [data-system-subtab="${r.sub}"]`
-      : `#tab-sessions .subtab-btn[data-subtab="${r.sub}"]`).click();
-    const group = document.getElementById({ findings: 'home-findings', overview: 'home-trends' }[id] || '');
+      : `#tab-sessions .subtab-btn[data-subtab="${r.sub}"]`)?.click();
+    const group = document.getElementById({ findings: 'home-findings' }[id] || '');
     if (group && !group.open) group.open = true;
     return r;
   };
@@ -1357,7 +1363,7 @@
   if (scenarios.has('networkrecover')) {
     setTimeout(() => { networkRecoveryUnreachable = true; document.getElementById('btn-refresh').click(); }, 2000);
     setTimeout(() => {
-      stamp('network-retained', String(document.getElementById('count-agents').textContent === '3'
+      stamp('network-retained', String((window.SA?.t?.sessions || []).length >= 3
         && document.getElementById('offline-banner').textContent.includes('Last connected at')));
       networkRecoveryUnreachable = false;
       document.getElementById('btn-retry-connection').click();
@@ -1621,7 +1627,7 @@
           window.__overviewFail = false; await refresh();
           receipt[mode + 'Recovery'] = heading() !== stale && document.activeElement === heading() && heading().isConnected
             && !window.SA.sessionOverviewState.error && body.scrollTop === top && scrollX === x && scrollY === y;
-          const outside = document.querySelector('.tab-btn[data-tab="sessions"]');
+          const outside = document.querySelector('.tab-btn[data-tab="protection"]');
           outside.focus({preventScroll: true}); window.__overviewFail = true; await refresh();
           receipt[mode + 'Outside'] = document.activeElement === outside;
           window.__overviewFail = false; await refresh();
@@ -1669,7 +1675,7 @@
           receipt[mode + 'Announcement'] = announcements.length === before + 1 && announcements.at(-1) === 'Moved to latest session content.'
             && document.getElementById('a11y-live').textContent === 'Moved to latest session content.';
           body.scrollTop = 0; body.dispatchEvent(new Event('scroll')); await checkpoint();
-          const outside = document.querySelector('.tab-btn[data-tab="sessions"]');
+          const outside = document.querySelector('.tab-btn[data-tab="protection"]');
           outside.focus({preventScroll: true});
           const silent = announcements.length;
           latest.click(); await checkpoint();
@@ -1995,7 +2001,7 @@
     setTimeout(() => openTab('findings'), 4000);
     setTimeout(() => document.querySelector('[data-action="filter-session"]').click(), 4500);
     setTimeout(() => {
-      const onSessions = `tab=${document.querySelector('.tab-btn.active').dataset.tab} bar=${barState()}`;
+      const onSessions = `tab=${!document.getElementById('tab-sessions').hidden ? 'sessions' : (document.querySelector('.tab-btn.active')?.dataset?.tab || '')} bar=${barState()}`;
       openTab('events');
       setTimeout(() => {
         const scoped = rows();
@@ -2841,15 +2847,18 @@
   // the saved-view + search paths through the real UI.
   if (scenarios.has('viewdemo')) {
     setTimeout(() => {
-      document.getElementById('btn-views').click();
-      document.getElementById('view-name').value = 'Prod leaks';
-      document.querySelector('[data-action="save-view"]').click();
+      document.getElementById('btn-views')?.click();
+      const viewName = document.getElementById('view-name');
+      if (viewName) viewName.value = 'Prod leaks';
+      document.querySelector('[data-action="save-view"]')?.click();
       setTimeout(() => {
         const s = document.getElementById('global-search');
-        s.value = 'npm';
-        s.dispatchEvent(new Event('input', { bubbles: true }));
-        // Reopen the popover so the saved view is visible in the dump.
-        document.getElementById('views-pop').hidden = false;
+        if (s) {
+          s.value = 'npm';
+          s.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        const pop = document.getElementById('views-pop');
+        if (pop) pop.hidden = false;
       }, 300);
     }, 4000);
   }
@@ -3155,8 +3164,9 @@
       burst(() => window.__sse.emit('session', { ...data['/sessions'].find(x => x.id === 'sess-claude-1') }));
       setTimeout(() => {
         const closed = renderCounts();
-        const open = document.getElementById('home-trends').open;
-        document.querySelector('#home-trends > summary').click();
+        const trendsEl = document.getElementById('home-trends');
+        const open = !!trendsEl?.open;
+        trendsEl?.querySelector(':scope > summary')?.click();
         setTimeout(() => stamp('trends-probe', `closed(open=${open}):${trendDelta(before, closed)} | opened:${trendDelta(closed, renderCounts())}`), 800);
       }, 2600);
     }, 4500);
@@ -3183,7 +3193,7 @@
           // The <details> "toggle" event queues as its own task, so it must
           // settle (and render Trends while Home is still the active tab)
           // before switching to System for the resources sub-view.
-          document.querySelector('#home-trends > summary').click();
+          document.querySelector('#home-trends > summary')?.click();
           setTimeout(() => {
             openTab('system/resources');
             setTimeout(() => {

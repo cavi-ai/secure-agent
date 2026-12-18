@@ -51,7 +51,7 @@
       const q = document.getElementById('session-cwd-filter');
       q.value = 'api'; q.dispatchEvent(new Event('input', {bubbles:true})); await settle();
       all().click(); await settle();
-      receipt.harnessAll = all().getAttribute('aria-pressed') === 'true' && q.value === 'api' && document.getElementById('session-live-only').checked;
+      receipt.harnessAll = all().getAttribute('aria-pressed') === 'true' && q.value === 'api' && !document.getElementById('session-live-only').checked;
       openTab('sessions/processes'); await settle();
       receipt.shared = document.querySelector('#agent-harness-pills [data-action="all-harnesses"]').getAttribute('aria-pressed') === 'true';
     } catch (error) { receipt.error = error.message; }
