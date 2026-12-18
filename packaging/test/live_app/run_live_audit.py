@@ -254,23 +254,57 @@ def run_checks(console_url: str) -> list[str]:
         assert signal_state["keychainOk"] and signal_state["tccOk"], f"Structured rule cards lacked concrete risk or factual copy: {signal_state}"
         results.append(f"PASS  Signal clarity verified across {signal_state['cardCount']} Home alerts (zero monitor-stopped banner, zero boilerplate)")
 
-        # 1. Home masthead integrity & zero horizontal overflow at 1280x800 and 960x800
+        # 1. 3-tab navigation & Live hierarchy check at 1280x800 and 960x800
+        nav_info = cdp.eval("""(() => {
+          const tabs = [...document.querySelectorAll('.sidebar .tab-btn')].map(b => ({
+            tab: b.dataset.tab, label: (b.querySelector('span')?.textContent || '').trim()
+          }));
+          return {
+            tabs,
+            hasMonitoringNav: !!document.querySelector('.sidebar .tab-btn[data-tab="monitoring"]'),
+            hasAgentNav: !!document.querySelector('.sidebar .tab-btn[data-tab="agent"]'),
+            hasSessionsNav: !!document.querySelector('.sidebar .tab-btn[data-tab="sessions"]'),
+            hasAttentionSummary: !!document.querySelector('#attention-summary, .attention-overview'),
+            hasTrends: !!document.getElementById('home-trends'),
+            postureBannerHiddenOnLive: getComputedStyle(document.getElementById('posture-banner')).display === 'none',
+            spendOpen: !!document.getElementById('home-spend')?.open
+          };
+        })()""")
+        assert [t["tab"] for t in nav_info["tabs"]] == ["home", "protection", "system"], f"Expected 3 primary tabs, got: {nav_info}"
+        assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Rules & Secrets", "Clean"], f"Unexpected tab labels: {nav_info}"
+        assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"] or nav_info["hasSessionsNav"]), f"Legacy nav buttons remained: {nav_info}"
+        assert not (nav_info["hasAttentionSummary"] or nav_info["hasTrends"]), f"Cut Home widgets remained: {nav_info}"
+        assert nav_info["postureBannerHiddenOnLive"], f"Redundant posture banner was visible on Live: {nav_info}"
+        assert not nav_info["spendOpen"], f"Usage group should start collapsed: {nav_info}"
+        results.append("PASS  3-tab nav (Live, Rules & Secrets, Clean) and decluttered Live layout verified")
+
         for w in (1280, 960):
             _set_viewport(cdp, w, 800)
-            head_info = cdp.eval("""(async () => {
+            head_info = cdp.eval(f"""(async () => {{
               window.scrollTo(0, 0);
               await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+              const mast = document.querySelector('.masthead').getBoundingClientRect();
               const btn = document.getElementById('btn-sidebar-toggle').getBoundingClientRect();
               const title = document.getElementById('page-title').getBoundingClientRect();
+              const review = document.querySelector('.home-review').getBoundingClientRect();
+              const agents = document.querySelector('.session-daily-panel').getBoundingClientRect();
+              const tabW = document.getElementById('tab-home').clientWidth;
+              const heroFirst = tabW >= 820 ? review.left < agents.left : review.top < agents.top;
+              window.scrollTo(0, 320);
+              await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+              const mastScrolled = document.querySelector('.masthead').getBoundingClientRect();
+              const btnScrolled = document.getElementById('btn-sidebar-toggle').getBoundingClientRect();
+              window.scrollTo(0, 0);
               const overlap = !(btn.right <= title.left || btn.left >= title.right || btn.bottom <= title.top || btn.top >= title.bottom);
-              return {
-                ok: !overlap && document.documentElement.scrollWidth <= window.innerWidth,
-                overlap, scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth
-              };
-            })()""")
-            assert head_info["ok"], f"Masthead overlap/overflow at {w}x800: {head_info}"
+              return {{
+                ok: !overlap && heroFirst && mastScrolled.top <= 1 && btnScrolled.top >= mastScrolled.top - 1 && btnScrolled.bottom <= mastScrolled.bottom + 1 && document.documentElement.scrollWidth <= window.innerWidth,
+                overlap, heroFirst, mastTop: mast.top, mastScrolledBottom: mastScrolled.bottom, btnScrolledBottom: btnScrolled.bottom,
+                scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth
+              }};
+            }})()""")
+            assert head_info["ok"], f"Sticky masthead/hero layout check failed at {w}x800: {head_info}"
         _set_viewport(cdp, 1280, 800)
-        results.append("PASS  Home masthead toggle clear of title and zero horizontal overflow at 1280x800 and 960x800")
+        results.append("PASS  Sticky masthead non-overlapping and Needs-you hero first at 1280x800 and 960x800")
 
         # 2. First AND last More menus inside Needs you must stay 0px clipped vs viewport AND scroll box
         for which, label in ((0, "first"), (-1, "last")):
@@ -299,8 +333,52 @@ def run_checks(console_url: str) -> list[str]:
             results.append(f"PASS  {label} Needs-you More menu unclipped in top-layer popover")
         cdp.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
 
-        # 3. System -> Worktrees: actionable missing repos, visible row Prune, orphan trash
-        cdp.eval("document.querySelector('[data-tab=\"system\"]').click()")
+        # 3. View all sessions drill-down: liveOnly off by default and >= 4 sessions rendered
+        cdp.eval("document.querySelector('[data-action=\"recent-work-all\"]').click()")
+        _wait_for(cdp, "!document.getElementById('tab-sessions').hidden && document.querySelectorAll('#session-rail [data-action=\"select-session\"]').length >= 4", 8.0, "Sessions drill-down populated")
+        sess_state = cdp.eval("""(() => ({
+          liveOnlyChecked: !!document.getElementById('session-live-only')?.checked,
+          renderedCount: document.querySelectorAll('#session-rail [data-action="select-session"]').length
+        }))()""")
+        assert not sess_state["liveOnlyChecked"] and sess_state["renderedCount"] >= 4, f"Sessions drill-down still hid ended/idle sessions: {sess_state}"
+        results.append(f"PASS  View all sessions opened with liveOnly=false and {sess_state['renderedCount']} sessions visible")
+
+        # 4. Rules & Secrets tab: verify all subviews render cleanly
+        cdp.eval("document.querySelector('[data-tab=\"protection\"]').click()")
+        _wait_for(cdp, "!document.getElementById('protection-nav').hidden", 5.0, "Rules & Secrets nav visible")
+        for view in ("rules", "sources", "audit", "traffic"):
+            cdp.eval(f"document.querySelector('[data-protection-view=\"{view}\"]').click()")
+            _wait_for(cdp, f"!document.getElementById('protection-{view}').hidden", 5.0, f"Rules & Secrets subview {view}")
+        results.append("PASS  Rules & Secrets tab renders Traffic, Rules & permissions, Secret sources, and Audit cleanly")
+
+        cdp.eval("document.querySelector('[data-protection-view=\"rules\"]').click()")
+        for width in (1280, 640):
+            _set_viewport(cdp, width, 800)
+            policy_position = cdp.eval("""(async () => {
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              window.scrollTo(0, 0);
+              document.querySelector('[data-action="permission-broader"]').click();
+              await new Promise(resolve => requestAnimationFrame(resolve));
+              const heading = document.getElementById('broader-policies-title');
+              const masthead = document.querySelector('.masthead').getBoundingClientRect();
+              return {
+                focused: document.activeElement === heading,
+                clearance: heading.getBoundingClientRect().top - masthead.bottom
+              };
+            })()""")
+            assert policy_position["focused"] and policy_position["clearance"] >= -1, f"Policy heading obscured at {width}px: {policy_position}"
+        _set_viewport(cdp, 1280, 800)
+        results.append("PASS  Broader policies receives focus below the masthead at desktop and narrow widths")
+
+        cdp.eval("document.querySelector('#protection-rules a[href=\"#system/resources\"]').click()")
+        _wait_for(cdp, "!document.getElementById('sub-resources').hidden && !!document.querySelector('[data-action=\"edit-resource-policy\"]')", 8.0, "Resource history and policy entry")
+        cdp.eval("document.querySelector('[data-action=\"edit-resource-policy\"]').click()")
+        _wait_for(cdp, "!!document.querySelector('#drawer [data-action=\"policy-cancel\"]')", 5.0, "Resource policy editor")
+        cdp.eval("document.querySelector('#drawer [data-action=\"policy-cancel\"]').click()")
+        results.append("PASS  Rules & Secrets opens resource history and the resource policy editor")
+
+        # 5. Clean tab -> Worktrees: ONLY Worktrees & Clutter subtabs, actionable missing repos, visible row Prune, orphan trash
+        cdp.eval("document.querySelector('[data-system-subtab=\"worktrees\"]').click()")
         cdp.eval("document.getElementById('worktrees-container') && document.querySelector('[data-action=\"worktrees-reload\"]')?.click()")
         _wait_for(cdp, "document.querySelectorAll('#worktrees-errors [data-action=\"worktrees-trash-all-orphans\"]').length > 0 && document.querySelectorAll('#worktrees-container details.wt-row.wt-prune').length > 0", 12.0, "Worktrees scan & missing-repo actions")
 
@@ -308,7 +386,9 @@ def run_checks(console_url: str) -> list[str]:
           const errors = document.getElementById('worktrees-errors');
           const pruneDetails = document.querySelector('#worktrees-container details.wt-row.wt-prune');
           const summaryPrune = pruneDetails.querySelector(':scope > summary [data-action="worktree-prune"]');
+          const subtabs = [...document.querySelectorAll('#tab-system [data-system-subtab]')].map(b => b.dataset.systemSubtab);
           return {
+            cleanSubtabsOk: JSON.stringify(subtabs) === JSON.stringify(['worktrees', 'clutter']),
             hasTrashAll: !!errors.querySelector('[data-action="worktrees-trash-all-orphans"]'),
             hasTrashRepo: errors.querySelectorAll('[data-action="worktrees-trash-repo-orphans"]').length >= 2,
             hasHideRepo: errors.querySelectorAll('[data-action="worktree-hide"]').length >= 2,
@@ -316,8 +396,8 @@ def run_checks(console_url: str) -> list[str]:
             summaryPruneVisible: !!summaryPrune && summaryPrune.getBoundingClientRect().width > 0
           };
         })()""")
-        assert all(wt_state.values()), f"Worktrees actionable controls failed: {wt_state}"
-        results.append("PASS  Worktrees shows actionable orphan cleanup and visible summary Prune")
+        assert all(wt_state.values()), f"Clean -> Worktrees actionable controls/subtabs failed: {wt_state}"
+        results.append("PASS  Clean shows ONLY Worktrees & Clutter subtabs, orphan cleanup, and visible summary Prune")
 
         # Click summary Prune and confirm real POST /worktrees/remove without opening details
         cdp.eval("document.querySelector('#worktrees-container details.wt-row.wt-prune > summary [data-action=\"worktree-prune\"]').click()")
@@ -333,7 +413,7 @@ def run_checks(console_url: str) -> list[str]:
         _wait_for(cdp, "document.getElementById('worktrees-errors').hidden === true", 10.0, "missing-repo errors cleared after trashing orphans")
         results.append("PASS  Move all orphan folders to Trash cleared deleted-repo warnings via live daemon")
 
-        # 4. System -> Clutter: no triple-repeated .tmp / .quarantine names
+        # 6. Clean -> Clutter: no triple-repeated .tmp / .quarantine names
         cdp.eval("document.getElementById('system-tab-clutter').click()")
         _wait_for(cdp, "document.querySelectorAll('#clutter-container .cl-row').length >= 2", 8.0, "Clutter rows loaded")
         triple = cdp.eval("""(() => {
@@ -346,42 +426,6 @@ def run_checks(console_url: str) -> list[str]:
         })()""")
         assert not triple, "Clutter row repeated kind/branch/path three times"
         results.append("PASS  Clutter rows deduplicate kind and path labels")
-
-        # 5. Agent tab: setup/empty block must not clip above .agent-thread top at 1280x800 and 960x800
-        cdp.eval("document.querySelector('[data-tab=\"agent\"]').click()")
-        _wait_for(cdp, "!document.getElementById('tab-agent').hidden", 5.0, "Agent tab visible")
-        _wait_for(cdp, "!!document.querySelector('#agent-thread .agent-off, #agent-thread .empty')", 8.0, "Agent thread off/empty state rendered")
-        for w in (1280, 960):
-            _set_viewport(cdp, w, 800)
-            clip_info = cdp.eval("""(async () => {
-              await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-              const thread = document.querySelector('.agent-thread');
-              const empty = thread?.querySelector('.agent-off, .empty');
-              if (!thread || !empty) return { ok: false, reason: 'missing agent-thread setup/empty state' };
-              thread.scrollTop = 0;
-              await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-              const tr = thread.getBoundingClientRect();
-              const er = empty.getBoundingClientRect();
-              const h3 = empty.querySelector('h3');
-              const h3Top = h3 ? h3.getBoundingClientRect().top : er.top;
-              const copyBtn = empty.querySelector('[data-action="agent-copy"]');
-              let copyReachable = true;
-              if (copyBtn) {
-                thread.scrollTop = thread.scrollHeight;
-                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-                const cr = copyBtn.getBoundingClientRect();
-                const trAfter = thread.getBoundingClientRect();
-                copyReachable = cr.height > 0 && cr.top >= trAfter.top - 1 && cr.bottom <= trAfter.bottom + 1;
-                thread.scrollTop = 0;
-              }
-              return {
-                ok: er.top >= tr.top - 1 && h3Top >= tr.top - 1 && copyReachable && document.documentElement.scrollWidth <= window.innerWidth,
-                emptyTop: er.top, h3Top, threadTop: tr.top, copyReachable,
-                scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth
-              };
-            })()""")
-            assert clip_info["ok"], f"Agent clipped/overflowed at {w}x800: {clip_info}"
-        results.append("PASS  Agent tab has zero top clipping or horizontal overflow at 1280x800 and 960x800")
 
         # 6. Zero uncaught JS exceptions and zero HTTP >= 400 responses
         bad_http = []

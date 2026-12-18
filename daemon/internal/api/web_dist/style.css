@@ -22,12 +22,12 @@
   --brand-2: #c0beff;
   --action: #6558dd;
   --action-hover: #7567ed;
-  --sidebar-width: 256px;
+  --sidebar-width: 224px;
   --navigation-offset: var(--sidebar-width);
   --page-gutter: clamp(24px, 3.2vw, 56px);
-  --page-top: 40px;
+  --page-top: 24px;
   --sidebar-control-size: 36px;
-  --title-size: clamp(30px, 3vw, 42px);
+  --title-size: clamp(20px, 1.8vw, 24px);
   --brand-bg: hsl(241 100% 79% / 0.13);
   --brand-line: hsl(241 100% 79% / 0.35);
   --ok: hsl(152 62% 50%);
@@ -159,27 +159,31 @@ body {
 .sidebar-summary .statstrip { flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 0; border: 0; }
 .sidebar-summary .ss-spacer { display: none; }
 .sidebar-summary .ss-meta { flex-wrap: wrap; }
-.sidebar-control-slot { flex: 0 0 var(--sidebar-control-size); min-height: var(--sidebar-control-size); }
-.sidebar-control-slot:has(#btn-session-sidebar-toggle:not([hidden])) { min-height: calc(2 * var(--sidebar-control-size) + 4px); }
-/* The toggle centers on the title's first line box (1.15 × --title-size). */
-.sidebar-controls { position: fixed; top: calc(var(--page-top) + (1.15 * var(--title-size) - var(--sidebar-control-size)) / 2); left: calc(var(--navigation-offset) + var(--page-gutter)); z-index: 70; display: flex; flex-direction: column; gap: 4px; }
+.sidebar-control-slot { flex: 0 0 auto; min-height: var(--sidebar-control-size); }
+.sidebar-controls { position: static; z-index: 2; display: flex; flex-direction: row; align-items: center; gap: 6px; }
 .sidebar-controls .btn { width: var(--sidebar-control-size); min-width: var(--sidebar-control-size); height: var(--sidebar-control-size); padding: 0; justify-content: center; background: var(--bg-1); border-color: var(--line); box-shadow: var(--sh-1); }
 .sidebar-controls .btn:hover { background: var(--bg-3); }
 .sidebar-controls [hidden] { display: none; }
 .sidebar-controls .icon { width: 16px; height: 16px; }
 body.sidebar-collapsed { --navigation-offset: 0px; }
 body.sidebar-collapsed .sidebar { display: none; }
-/* One header on every tab: controls, title and tools on the first row; the
-   description spans the width below them instead of wrapping beside the tools. */
+/* Sticky non-overlapping toolbar: controls, title and tools stay anchored above
+   scrolling panels without colliding with underlying rows or headings. */
 .masthead {
+  position: sticky; top: 0; z-index: 45;
+  margin: calc(var(--page-top) * -1) calc(var(--page-gutter) * -1) 0;
+  padding: 14px var(--page-gutter);
+  background: color-mix(in srgb, var(--bg-0) 90%, transparent);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "controls title tools" ". description description";
-  align-items: start; column-gap: 12px; row-gap: 8px;
+  align-items: center; column-gap: 12px; row-gap: 2px;
 }
 .masthead-leading, .page-heading { display: contents; }
-.sidebar-control-slot { grid-area: controls; width: var(--sidebar-control-size); }
-.page-heading h1 { grid-area: title; min-width: 0; font-size: var(--title-size); font-weight: 650; line-height: 1.15; letter-spacing: -0.045em; }
-.page-heading p { grid-area: description; color: var(--tx-2); font-size: 15px; max-width: 65ch; }
+.sidebar-control-slot { grid-area: controls; width: auto; }
+.page-heading h1 { grid-area: title; min-width: 0; font-size: var(--title-size); font-weight: 650; line-height: 1.15; letter-spacing: -0.04em; }
+.page-heading p { grid-area: description; color: var(--tx-3); font-size: 13px; max-width: 65ch; }
 .masthead-right { grid-area: tools; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; min-width: 0; padding-left: 8px; }
 
 .status-chip {
@@ -476,7 +480,8 @@ html.recent-work-navigation { overflow-anchor: none; }
 .session-daily-card time { color: var(--tx-2); font: 11px var(--mono); white-space: nowrap; }
 @container recent-work (max-width: 680px) {
   .session-daily-labels { display: none; }
-  .session-daily-card { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 12px; }
+  .session-daily-card { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 8px 12px; min-height: 54px; }
+  .session-daily-card small { margin-top: 1px; font-size: 11px; line-height: 1.25; }
   .session-daily-workspace { grid-column: 1; grid-row: 1; }
   .session-daily-identity { grid-column: 1; grid-row: 2; }
   .session-daily-status { grid-column: 2; grid-row: 1; text-align: right; }
@@ -1470,7 +1475,8 @@ main { min-width: 0; }
 .home-workbench > * { min-width: 0; }
 .sidebar .tab-badge { width: 3ch; min-width: 3ch; font-variant-numeric: tabular-nums; }
 .sidebar .tab-badge[hidden] { display: inline-flex; visibility: hidden; }
-.home-review { display: flex; flex-direction: column; height: 440px; margin: 0; }
+body.home-page #posture-banner:not([data-state="unknown"]):not(:has(#posture-retry:not([hidden]))) { display: none; }
+.home-review { display: flex; flex-direction: column; height: min(66vh, 510px); min-height: 220px; margin: 0; }
 .home-review > .panel-head { flex: 0 0 auto; padding: 14px 16px; }
 .home-review > .panel-head h2 { font-size: 18px; }
 .home-review-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
@@ -1488,8 +1494,8 @@ main { min-width: 0; }
 .home-review .need-assessment, .home-review .need-consequence { padding-left: 0; }
 .home-review .attention-overview { padding: 8px 16px; border: 0; border-top: 1px solid var(--line); }
 .attention-overview > summary { font-size: 12px; color: var(--tx-2); min-height: 36px; align-content: center; cursor: pointer; }
-@container (min-width: 1000px) {
-  .home-workbench { grid-template-columns: minmax(0,1fr) 340px; gap: 24px; }
+@container (min-width: 820px) {
+  .home-workbench { grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr); gap: 24px; }
 }
 .protection-nav { margin-bottom: 18px; }
 .protection-nav[hidden], .protection-view[hidden] { display: none; }
@@ -3059,7 +3065,7 @@ button.rc-col:hover .rc-seg-freed { background: var(--brand-2); }
 @media (max-width: 719px) {
   :root { --navigation-offset: 0px; --page-top: 18px; --page-gutter: 16px; --sidebar-control-size: 44px; }
   .app { padding: var(--page-top) var(--page-gutter) 32px; gap: 20px; }
-  .sidebar { position: sticky; top: 0; width: auto; padding: 0 0 16px; border-right: 0; border-bottom: 1px solid var(--line); background: var(--bg-0); gap: 20px; overflow: visible; }
+  .sidebar { position: static; width: auto; padding: 0 0 16px; border-right: 0; border-bottom: 1px solid var(--line); background: var(--bg-0); gap: 20px; overflow: visible; }
   .sidebar-footer { margin: 0; padding: 0; border: 0; display: block; }
   .sidebar-footer > summary { display: list-item; padding: 10px 0; color: var(--tx-2); font-size: 13px; cursor: pointer; }
   .sidebar-footer[open] > :not(summary) { margin-top: 12px; }
@@ -3069,12 +3075,12 @@ button.rc-col:hover .rc-seg-freed { background: var(--brand-2); }
   .brand-mark { width: 40px; height: 40px; }
   .brand-name { font-size: 17px; }
   .brand-tag { font-size: 12px; }
-  .masthead { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "controls title" "description description" "tools tools"; row-gap: 12px; }
+  .masthead { position: sticky; top: 0; z-index: 45; margin: calc(var(--page-top) * -1) calc(var(--page-gutter) * -1) 0; padding: 12px var(--page-gutter); background: color-mix(in srgb, var(--bg-0) 94%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "controls title" "description description" "tools tools"; row-gap: 10px; }
   .masthead-right { flex-wrap: wrap; justify-content: flex-start; width: 100%; gap: 8px; padding-left: 0; }
   .masthead .spark { display: none; }
   .search-wrap { flex: 1; min-width: 120px; }
   .search-wrap .input-sm { width: 100%; min-height: 44px; }
-  :root { --title-size: 32px; }
+  :root { --title-size: 22px; }
   .page-heading p { font-size: 14px; }
   .theme-toggle button { min-height: 40px; min-width: 36px; }
   .masthead .btn { min-height: 44px; min-width: 44px; }

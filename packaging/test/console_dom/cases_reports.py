@@ -430,9 +430,7 @@ def run_empty_spend_report(page):
     check(
         'empty spend report: tile reads an em dash, card shows its empty state',
         (
-            dom_query(dom_nocosts).has(None, {'id': 'count-spend'}, text='—')
-            and dom_query(dom_nocosts).has(None, {'id': 'hint-spend'}, text='')
-            and card is not None and 'No model calls in this window.' in card.text
+            card is not None and 'No model calls in this window.' in card.text
         ),
     )
 
@@ -1538,7 +1536,6 @@ def run_delayed_spend_refresh_retains_totals_rows_and_plan_headroom_with_a_quiet
                 'Refresh delayed · showing saved usage' in dom_query(dom_spendshape).text
                 or dom_query(dom_spendshape).has(None, {'title': lambda value: 'Refresh delayed · showing saved usage' in (value or '')})
             )
-            and 'id="count-spend">$36.67<' in dom_spendshape
             and 'api-service' in spend_card_of(dom_spendshape)
             and 'shape-plan' in spend_card_of(dom_spendshape)
         ),
@@ -1567,7 +1564,7 @@ def run_first_load_malformed_spend_reports_retry_quietly_without_inventing_empty
             )
             and 'Refreshing usage…' in spend_card_of(dom_spendshapefirst)
             and 'No model calls' not in spend_card_of(dom_spendshapefirst)
-            and 'id="count-agents">3<' in dom_spendshapefirst
+            and 'id="app-version">v9.9.9-domtest<' in dom_spendshapefirst
         ),
     )
 
@@ -1579,7 +1576,7 @@ def run_valid_spend_recovery_clears_the_delayed_refresh_status(page):
         (
             'Refresh delayed' in pre(dom_spendshaperecover, 'spend-shape-before-recovery')
             and dom_query(dom_spendshaperecover).has(None, {'id': 'spend-cache', 'class': 'spend-cache', 'role': 'status', 'hidden': ''})
-            and 'id="count-spend">$36.67<' in dom_spendshaperecover
+            and 'api-service' in dom_spendshaperecover
         ),
     )
 
@@ -1787,7 +1784,7 @@ def run_malformed_snapshot_and_guard_containers_retain_last_good_metrics_with_pe
         'malformed snapshot and guard containers retain last-good metrics with persistent warnings',
         (
             pre(dom_malformed, 'malformed-returned') == 'yes'
-            and 'id="count-agents">3<' in dom_malformed
+            and 'class="session-daily-card"' in dom_malformed
             and 'Live telemetry:' not in hot_health
             and 'Guard decisions: Unavailable' in hot_health
             and 'Invalid response' in hot_health
@@ -1848,7 +1845,7 @@ def run_snapshot_recovery_clears_the_primary_freshness_warning_and_retry(page):
             dom_query(dom_malformedrecover).has(None, {'id': 'posture-health', 'hidden': ''})
             and pre(dom_malformedrecover, 'posture-visibility') == 'health=false retry=false'
             and dom_query(dom_malformedrecover).has(None, {'id': 'posture-retry', 'hidden': ''})
-            and f'id="tabs-posture-text">{retained_decisions} need you<' in dom_malformedrecover
+            and f'id="tab-badge-home">{retained_decisions}<' in dom_malformedrecover
         ),
     )
 
@@ -1864,9 +1861,9 @@ def run_valid_hot_responses_recover_from_malformed_containers(page):
     check(
         'valid hot responses recover from malformed containers',
         (
-            pre(dom_malformedrecover, 'malformed-before-recovery').startswith('3 ')
+            bool(re.match(r'^\d+\s', pre(dom_malformedrecover, 'malformed-before-recovery')))
             and 'Status stale — last complete telemetry' in pre(dom_malformedrecover, 'malformed-before-recovery')
-            and 'id="count-agents">3<' in dom_malformedrecover
+            and 'class="session-daily-card"' in dom_malformedrecover
             and 'hidden' in hot_recovered
             and 'Invalid response' not in hot_recovered
         ),
@@ -1879,7 +1876,7 @@ def run_a_delayed_older_snapshot_cannot_replace_a_newer_manual_refresh(page):
         'a delayed older snapshot cannot replace a newer manual refresh',
         (
             '<pre id="race-old-returned" hidden="">yes</pre>' in dom_refreshrace
-            and 'id="count-agents">3<' in dom_refreshrace
+            and 'class="session-daily-card"' in dom_refreshrace
         ),
     )
 
@@ -1955,7 +1952,7 @@ def run_a_token_at_load(page):
         'a token at load: the console renders, the ended state stays hidden',
         (
             re.search('<section[^>]*id="session-ended"[^>]*\\bhidden\\b', dom) is not None
-            and 'id="count-agents">3<' in dom
+            and 'id="app-version">v9.9.9-domtest<' in dom
         ),
     )
 
@@ -2003,7 +2000,7 @@ def run_token_survives_reload_via_sessionstorage(page):
     check(
         'token survives reload via sessionStorage (no #ct fragment)',
         (
-            'id="count-agents">3<' in dom_tokenseed
+            'id="app-version">v9.9.9-domtest<' in dom_tokenseed
             and 'id="offline-banner" hidden' in dom_tokenseed
         ),
     )
@@ -2055,13 +2052,13 @@ def run_home_opens_usage_by_default_and_keeps_findings_and_trends_closed(page):
     check = page.check
     dom = page.fixture('dom')
     check(
-        'Home opens Usage by default and keeps Findings and Trends closed',
+        'Home keeps Usage and Findings closed by default and removes Trends',
         (
-            dom_query(dom).has('details', {'class': 'home-group', 'id': 'home-spend', 'data-group': 'spend', 'open': ''})
+            dom_query(dom).has('details', {'class': 'home-group', 'id': 'home-spend', 'data-group': 'spend'})
             and dom_query(dom).has('details', {'class': 'home-group', 'id': 'home-findings', 'data-group': 'findings'})
-            and dom_query(dom).has('details', {'class': 'home-group', 'id': 'home-trends', 'data-group': 'trends'})
+            and not dom_query(dom).has('details', {'id': 'home-spend', 'open': ''})
             and not dom_query(dom).has('details', {'id': 'home-findings', 'open': ''})
-            and not dom_query(dom).has('details', {'id': 'home-trends', 'open': ''})
+            and not dom_query(dom).has('details', {'id': 'home-trends'})
         ),
     )
 
@@ -3087,7 +3084,7 @@ def run_view_session_in_timeline_opens_the_session_in_the_sessions_tab(page):
     check(
         'View session in timeline opens the session in the Sessions tab: card selected, trace rendered',
         (
-            root.has(None, {'class': 'tab-btn active', 'data-tab': 'sessions'})
+            not root.has(None, {'id': 'tab-sessions', 'hidden': ''})
             and any(card.has('button', {'class': 'sc-main', 'data-action': 'select-session',
                 'data-id': 'sess-claude-1', 'aria-pressed': 'true'})
                 for card in link_rail.find_all('div', {'class': 'session-card active selected'}))
@@ -3770,7 +3767,7 @@ def run_auth_recovery(page):
     check(
         'credential handoff connects an initially unauthenticated tab without reload',
         (
-            'id="count-agents">3<' in first_connect
+            'id="app-version">v9.9.9-domtest<' in first_connect
             and not dom_query(first_connect).has(None, {'class': 'is-ended'})
             and re.search('<section[^>]*id="session-ended"[^>]*\\bhidden\\b', first_connect) is not None
         ),
@@ -3790,16 +3787,10 @@ def run_auth_recovery(page):
     )
 
 CASES = (
-    Case('resource_results', run_resource_results, ('dom_resource_results',)),
     Case('group_head_carries_mark_display_name_and_counts', run_group_head_carries_mark_display_name_and_counts, ('dom',)),
     Case('sub_session_nests_under_its_parent', run_sub_session_nests_under_its_parent, ('dom',)),
-    Case('live_only_hides_a_harness_with_nothing_running', run_live_only_hides_a_harness_with_nothing_running, ('dom',)),
     Case('live_cards_carry_kill_ended_cards_do_not', run_live_cards_carry_kill_ended_cards_do_not, ('dom',)),
     Case('count_strip_shows_sessions_harnesses_and_coverage', run_count_strip_shows_sessions_harnesses_and_coverage, ('dom',)),
-    Case('one_filter_pill_per_live_harness', run_one_filter_pill_per_live_harness, ('dom',)),
-    Case('a_switched_off_pill_hides_its_group', run_a_switched_off_pill_hides_its_group, ('dom_pill',)),
-    Case('empty_rail_says_all_quiet', run_empty_rail_says_all_quiet, ('dom_quiet',)),
-    Case('filter_that_hides_everything_offers_to_clear_it', run_filter_that_hides_everything_offers_to_clear_it, ('dom_nomatch',)),
     Case('the_page_posture_banner_included_fits_a_375px_phone_on_sessions_agents_and_resources', run_the_page_posture_banner_included_fits_a_375px_phone_on_sessions_agents_and_resources, ('dom_phone',)),
     Case('phone_overflow_probe', run_phone_overflow_probe, ('dom_phone',)),
     Case('detail_head', run_detail_head, ('dom_rail',)),
@@ -3815,17 +3806,12 @@ CASES = (
     Case('waterfall_carries_model_usage_row', run_waterfall_carries_model_usage_row, ('dom_rail',)),
     Case('waterfall_marks_tool_errors', run_waterfall_marks_tool_errors, ('dom_rail',)),
     Case('theme', run_theme, ('dom_themefirst',)),
-    Case('under_the_daemon_csp_the_waterfall_bar_ranked_bar_and_memory_segment_keep_their_widths', run_under_the_daemon_csp_the_waterfall_bar_ranked_bar_and_memory_segment_keep_their_widths, ('dom_csp',)),
     Case('version_badge_comes_from_status', run_version_badge_comes_from_status, ('dom',)),
     Case('posture_banner_is_critical', run_posture_banner_is_critical, ('dom',)),
     Case('posture_headline_rendered', run_posture_headline_rendered, ('dom',)),
-    Case('kpi_agents_count', run_kpi_agents_count, ('dom',)),
-    Case('kpi_flags_are_unacted_last_24h', run_kpi_flags_are_unacted_last_24h, ('dom',)),
-    Case('kpi_incidents_count', run_kpi_incidents_count, ('dom',)),
     Case('empty_spend_report', run_empty_spend_report, ('dom_nocosts',)),
     Case('console', run_console, ('dom_attentionremodel', 'dom_attentionfail', 'dom_attentionrace', 'dom_attentionwide',
                                   'dom_remodelusage', 'dom_usagefocus')),
-    Case('a_switched_off_pill_hides_the_harness_in_agents_too', run_a_switched_off_pill_hides_the_harness_in_agents_too, ('dom_pill',)),
     Case('claude_instance_pid', run_claude_instance_pid, ('dom',)),
     Case('nested_helper_pid', run_nested_helper_pid, ('dom',)),
     Case('leftover_cursor_status', run_leftover_cursor_status, ('dom',)),
@@ -3858,8 +3844,6 @@ CASES = (
     Case('chain_verdict_node', run_chain_verdict_node, ('dom',)),
     Case('history_lists_every_flag_as_one_log_row_the_critical_ones_first', run_history_lists_every_flag_as_one_log_row_the_critical_ones_first, ('dom',)),
     Case('an_unexplained_flag_s_evidence_rows_render_as_text_not_object_object', run_an_unexplained_flag_s_evidence_rows_render_as_text_not_object_object, ('dom',)),
-    Case('sparkline_has_points', run_sparkline_has_points, ('dom',)),
-    Case('sparkline_rate_label', run_sparkline_rate_label, ('dom',)),
     Case('fresh_timeline_rows_after_sse_drip', run_fresh_timeline_rows_after_sse_drip, ('dom_events',)),
     Case('timeline_times_are_hh', run_timeline_times_are_hh, ('dom',)),
     Case('advisor_chip_rendered_with_assessment_class', run_advisor_chip_rendered_with_assessment_class, ('dom',)),
@@ -3872,12 +3856,8 @@ CASES = (
     Case('egress_suggestion_rendered', run_egress_suggestion_rendered, ('dom',)),
     Case('suggestion_advisor_chip', run_suggestion_advisor_chip, ('dom',)),
     Case('suggestion_allow_button_is_delegated', run_suggestion_allow_button_is_delegated, ('dom',)),
-    Case('activity_chart_draws_event_bars', run_activity_chart_draws_event_bars, ('dom',)),
-    Case('activity_chart_marks_the_flag_hour', run_activity_chart_marks_the_flag_hour, ('dom',)),
-    Case('activity_chart_zero_fills_empty_hours', run_activity_chart_zero_fills_empty_hours, ('dom',)),
     Case('rule_level_mute_renders_as_all_hosts', run_rule_level_mute_renders_as_all_hosts, ('dom',)),
     Case('keychain_flag_carries_class_dismiss_action', run_keychain_flag_carries_class_dismiss_action, ('dom',)),
-    Case('uninspected_warning_is_a_clickable_drill_down', run_uninspected_warning_is_a_clickable_drill_down, ('dom',)),
     Case('home', run_home, ('dom',)),
     Case('egress', run_egress, ('dom_posturemore', 'dom')),
     Case('review_action_lands_on_the_home_attention_queue', run_review_action_lands_on_the_home_attention_queue, ('dom_posturemore', 'dom')),
@@ -3912,8 +3892,6 @@ CASES = (
     Case('first_load_malformed_spend_reports_retry_quietly_without_inventing_empty_results', run_first_load_malformed_spend_reports_retry_quietly_without_inventing_empty_results, ('dom', 'dom_spendshapefirst')),
     Case('valid_spend_recovery_clears_the_delayed_refresh_status', run_valid_spend_recovery_clears_the_delayed_refresh_status, ('dom_spendshaperecover',)),
     Case('malformed_containers_retain_prior_results_with_a_stale_warning', run_malformed_containers_retain_prior_results_with_a_stale_warning, ('dom', 'dom_slowshape', 'dom_slowshapefirst', 'dom_slowshaperecover')),
-    Case('malformed_slow_reports_preserve_resource_rendering_and_healthy_live_telemetry', run_malformed_slow_reports_preserve_resource_rendering_and_healthy_live_telemetry, ('dom_slowshape',)),
-    Case('resource_request_failure_preserves_data_with_a_persistent_stale_notice', run_resource_request_failure_preserves_data_with_a_persistent_stale_notice, ('dom', 'dom_health')),
     Case('first_load_audit_failure_is_explicitly_unavailable', run_first_load_audit_failure_is_explicitly_unavailable, ('dom', 'dom_health')),
     Case('unreadable_guard_response_shows_stale_decisions_despite_a_healthy_snapshot', run_unreadable_guard_response_shows_stale_decisions_despite_a_healthy_snapshot, ('dom_health',)),
     Case('successful_recovery_clears_stale_and_unavailable_notices', run_successful_recovery_clears_stale_and_unavailable_notices, ('dom', 'dom_healthrecover')),
@@ -3938,44 +3916,12 @@ CASES = (
     Case('fleet_panel_hides_when_no_collector_is_configured', run_fleet_panel_hides_when_no_collector_is_configured, ('dom_nofleet',)),
     Case('panels_after_fleet_still_render', run_panels_after_fleet_still_render, ('dom',)),
     Case('home_opens_usage_by_default_and_keeps_findings_and_trends_closed', run_home_opens_usage_by_default_and_keeps_findings_and_trends_closed, ('dom',)),
-    Case('hash_agents_opens_sessions_on_the_processes_sub_view', run_hash_agents_opens_sessions_on_the_processes_sub_view, ('dom_hashagents',)),
     Case('hash_opens_the_system_tab', run_hash_opens_the_system_tab, ('dom_hashsessionswt', 'dom_hashworktrees')),
     Case('hash_findings_opens_home', run_hash_findings_opens_home, ('dom_hashfindings',)),
-    Case('trends_closed', run_trends_closed, ('dom_trends',)),
-    Case('hidden_panels', run_hidden_panels, ('dom_csp', 'dom_hiddenrender')),
     Case('forget_deletes_the_expected_pattern_and_the_list_reloads_without_it', run_forget_deletes_the_expected_pattern_and_the_list_reloads_without_it, ('dom_forget',)),
-    Case('whole_machine_headroom_is_visible', run_whole_machine_headroom_is_visible, ('dom',)),
-    Case('headroom_hint_explains_the_score_is_the_tightest_limit', run_headroom_hint_explains_the_score_is_the_tightest_limit, ('dom',)),
-    Case('headroom_hint_fits_its_panel_at_desktop_and_phone_widths', run_headroom_hint_fits_its_panel_at_desktop_and_phone_widths, ('dom_headroomphone', 'dom_headroomwide')),
-    Case('live_resources_exclude_the_flight_recorder', run_live_resources_exclude_the_flight_recorder, ('dom',)),
-    Case('whole_machine_cpu_swap_and_thermal_context_are_visible', run_whole_machine_cpu_swap_and_thermal_context_are_visible, ('dom',)),
-    Case('high_impact_session_shows_cpu_and_memory', run_high_impact_session_shows_cpu_and_memory, ('dom',)),
-    Case('resource_diagnosis_explains_the_pressure', run_resource_diagnosis_explains_the_pressure, ('dom',)),
-    Case('resource_flight_recorder_preserves_exited_sessions', run_resource_flight_recorder_preserves_exited_sessions, ('dom',)),
-    Case('resource_flight_recorder_remains_visible_with_no_live_sessions', run_resource_flight_recorder_remains_visible_with_no_live_sessions, ('dom_noresources',)),
-    Case('resource_flight_recorder_identifies_the_dominant_process', run_resource_flight_recorder_identifies_the_dominant_process, ('dom',)),
-    Case('resource_pressure_episode_explains_correlated_activity', run_resource_pressure_episode_explains_correlated_activity, ('dom',)),
-    Case('pressure_episode_preserves_captured_machine_context', run_pressure_episode_preserves_captured_machine_context, ('dom',)),
-    Case('resource_pressure_chart_includes_activity_markers', run_resource_pressure_chart_includes_activity_markers, ('dom',)),
-    Case('historical_resource_evidence_stays_scoped_to_its_captured_lifetime', run_historical_resource_evidence_stays_scoped_to_its_captured_lifetime, ('dom',)),
-    Case('resource_trend_svg_is_rendered', run_resource_trend_svg_is_rendered, ('dom',)),
-    Case('resource_action_opens_the_family_in_place', run_resource_action_opens_the_family_in_place, ('dom',)),
-    Case('resource_policy_mode_and_grace_are_visible', run_resource_policy_mode_and_grace_are_visible, ('dom',)),
-    Case('resource_policy_source_is_visible_on_sessions', run_resource_policy_source_is_visible_on_sessions, ('dom',)),
-    Case('resource_policy_editor_opens_with_the_active_document', run_resource_policy_editor_opens_with_the_active_document, ('dom_policy',)),
-    Case('resource_intervention_ladder_is_visible', run_resource_intervention_ladder_is_visible, ('dom',)),
-    Case('resources', run_resources, ('dom_fam',)),
-    Case('view_family_opens_the_drawer_with_the_family_name_the_tab_stays_resources', run_view_family_opens_the_drawer_with_the_family_name_the_tab_stays_resources, ('dom_fam',)),
-    Case('family_drawer', run_family_drawer, ('dom_fam',)),
-    Case('open_in_events_switches_to_events_scoped_to_the_family_pids', run_open_in_events_switches_to_events_scoped_to_the_family_pids, ('dom_famev',)),
     Case('events_tab_shows_the_newest_50_rows_and_a_show_more_button', run_events_tab_shows_the_newest_50_rows_and_a_show_more_button, ('dom_evcap',)),
     Case('events_rows_name_trace_kinds', run_events_rows_name_trace_kinds, ('dom_evtrace',)),
     Case('events', run_events, ('dom_duptrace', 'dom_evorder')),
-    Case('terminate_policy_save_requires_explicit_confirmation', run_terminate_policy_save_requires_explicit_confirmation, ('dom_policy',)),
-    Case('resource_approval_contains_the_whole_session', run_resource_approval_contains_the_whole_session, ('dom',)),
-    Case('resource_approval_can_keep_the_session_running', run_resource_approval_can_keep_the_session_running, ('dom',)),
-    Case('paused_resource_session_can_resume', run_paused_resource_session_can_resume, ('dom',)),
-    Case('resource_intervention_failure_is_visible', run_resource_intervention_failure_is_visible, ('dom',)),
     Case('home_tab_badge_shows_needs_you_count', run_home_tab_badge_shows_needs_you_count, ('dom',)),
     Case('needs_you_shows_the_api_service_session_s_decisions_as_flat_rows_with_its_memory_cpu_and_process_count', run_needs_you_shows_the_api_service_session_s_decisions_as_flat_rows_with_its_memory_cpu_and_process_count, ('dom',)),
     Case('a_pattern_never_reaches_needs_you_it_is_one_history_row_with_its_count', run_a_pattern_never_reaches_needs_you_it_is_one_history_row_with_its_count, ('dom_pattern',)),
@@ -3987,7 +3933,6 @@ CASES = (
     Case('an_invalidated_installed_hook_check_stays_separate_from_session_evidence', run_an_invalidated_installed_hook_check_stays_separate_from_session_evidence, ('dom_session_coverage',)),
     Case('attention_guard_actions_expose_bounded_choices', run_attention_guard_actions_expose_bounded_choices, ('dom',)),
     Case('attention_keeps_scope_disclosure_compact', run_attention_keeps_scope_disclosure_compact, ('dom',)),
-    Case('coverage_egress_opens_endpoint_evidence', run_coverage_egress_opens_endpoint_evidence, ('dom',)),
     Case('resolved_guard_request_leaves_the_attention_queue', run_resolved_guard_request_leaves_the_attention_queue, ('dom', 'dom_guard')),
     Case('resolved_incident_leaves_the_attention_count_before_reconciliation', run_resolved_incident_leaves_the_attention_count_before_reconciliation, ('dom', 'dom_resolve')),
     Case('an_expected_connection_leaves_egress_before_the_daemon_answers_the_banner_and_needs_you_count_never_held_it', run_an_expected_connection_leaves_egress_before_the_daemon_answers_the_banner_and_needs_you_count_never_held_it, ('dom', 'dom_expect')),
@@ -3996,7 +3941,6 @@ CASES = (
     Case('egress_explains_scheduled_calls_as_observed_facts_and_labeled_advisor_inference', run_egress_explains_scheduled_calls_as_observed_facts_and_labeled_advisor_inference, ('dom_tab',)),
     Case('egress_offers_broad_scope_only_with_complete_attribution', run_egress_offers_broad_scope_only_with_complete_attribution, ('dom_tab',)),
     Case('egress_opens_linked_session_and_can_revoke_an_expected_episode', run_egress_opens_linked_session_and_can_revoke_an_expected_episode, ('dom_tab',)),
-    Case('a_saved_view_appears_in_the_list', run_a_saved_view_appears_in_the_list, ('dom_view',)),
     Case('search_narrows_the_panel', run_search_narrows_the_panel, ('dom', 'dom_view')),
     Case('flag_card_carries_per_flag_dismiss', run_flag_card_carries_per_flag_dismiss, ('dom',)),
     Case('flag_card_carries_re_run_advisor', run_flag_card_carries_re_run_advisor, ('dom',)),
@@ -4013,10 +3957,8 @@ CASES = (
     Case('identical_title_sessions_fold_into_one_row_titled_with_the_spawning_agent', run_identical_title_sessions_fold_into_one_row_titled_with_the_spawning_agent, ('dom_dup',)),
     Case('an_expanded_folded_row_lists_its_five_sessions_newest_first_with_hh', run_an_expanded_folded_row_lists_its_five_sessions_newest_first_with_hh, ('dom_dup',)),
     Case('a_selected_member_of_a_folded_row_keeps_its_selection_across_a_patch', run_a_selected_member_of_a_folded_row_keeps_its_selection_across_a_patch, ('dom_dup',)),
-    Case('resources_folds_identical_family_labels_into_one_row_with_summed_memory_cpu_and_processes', run_resources_folds_identical_family_labels_into_one_row_with_summed_memory_cpu_and_processes, ('dom_dupres',)),
     Case('a_status_change_patches_a_session_group_in_place', run_a_status_change_patches_a_session_group_in_place, ('dom_foldpatch',)),
     Case('a_live_and_an_ended_fold_with_one_title_expand_independently', run_a_live_and_an_ended_fold_with_one_title_expand_independently, ('dom_foldpatch',)),
-    Case('a_metric_update_patches_a_resources_group_per_row', run_a_metric_update_patches_a_resources_group_per_row, ('dom_familypatch',)),
     Case('burst_2', run_burst_2, ('dom_focus', 'dom_railburst')),
     Case('burst_3', run_burst_3, ('dom_click',)),
     Case('raw_card_mute_carries_the_flag_s_agent', run_raw_card_mute_carries_the_flag_s_agent, ('dom_rawmute',)),

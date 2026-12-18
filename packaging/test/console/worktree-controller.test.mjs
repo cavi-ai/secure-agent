@@ -626,6 +626,20 @@ test('activate loads only what is stale for the view it was given; a loaded work
   assert.equal(log.ledger, 2);
 });
 
+test('enabling Stale checks lane compatibility against the header search', async () => {
+  const report = selectionReport();
+  report.repos[0].worktrees[0].stale = true;
+  report.repos[0].worktrees[1].stale = true;
+  const { controller } = build({ respond: () => reply(report) });
+  await controller.loadWorktrees(false);
+  controller.setWorktreeFilter('safe');
+  controller.toggleStaleFilter('feat/a');
+  assert.deepEqual(plain(controller.worktreesState.filter), { state: 'safe', stale: true, q: '' });
+  controller.toggleStaleFilter('feat/review');
+  controller.toggleStaleFilter('feat/review');
+  assert.deepEqual(plain(controller.worktreesState.filter), { state: '', stale: true, q: '' });
+});
+
 test('worktree filters toggle state and All clears stale while preserving search', () => {
   const { controller } = build();
   controller.setWorktreeFilter('review');

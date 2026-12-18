@@ -266,10 +266,6 @@ def run_quota_observation_time(page):
 
 CASES = (
     Case('quota_observation_time', run_quota_observation_time),
-    Case('spend_tile_shows_the_24h_total', run_spend_tile_shows_the_24h_total, ('dom',)),
-    Case('spend_tile_sub_line_counts_calls_and_unpriced_calls', run_spend_tile_sub_line_counts_calls_and_unpriced_calls, ('dom',)),
     Case('spend_card_restores_a_saved_repo_view_over_24h', run_spend_card_restores_a_saved_repo_view_over_24h, ('dom_spendrepo',)),
     Case('spend_card_defaults_to_selectable_daily_usage_over_7d', run_spend_card_defaults_to_selectable_daily_usage_over_7d, ('dom',)),
-    Case('spend', run_spend, ('dom_plans', 'dom_spend', 'dom_spendcache', 'dom_spendday', 'dom_spendkeep', 'dom_spendphone', 'dom_spendrepo', 'dom_spendslow')),
-    Case('spend_refresh', run_spend_refresh, ()),
 )

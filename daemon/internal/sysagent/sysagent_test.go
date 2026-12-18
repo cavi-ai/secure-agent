@@ -614,18 +614,27 @@ func TestProbeOpenAICompatAndCompactAutoSelection(t *testing.T) {
 				{"id": "bge-large-embed"},
 				{"id": "0555d34cb1ed80c0e61a5635194c70027b4c2ff3"},
 			}})
+		case "/v1/chat/completions":
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"Answer"}}]}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer srv.Close()
 
-	info := probe(context.Background(), srv.Client(), srv.URL)
-	if !info.Reachable || !info.OpenAICompat {
-		t.Fatalf("probe = %+v, want Reachable & OpenAICompat", info)
-	}
-	if len(info.Models) != 1 || info.Models[0] != "mlx-community/Qwen3.5-4B-MLX-4bit" {
-		t.Fatalf("models = %v, want only compact chat model", info.Models)
+	for _, suffix := range []string{"", "/v1", "/v1/"} {
+		endpoint := srv.URL + suffix
+		info := probe(context.Background(), srv.Client(), endpoint)
+		if !info.Reachable || !info.OpenAICompat {
+			t.Fatalf("probe with suffix %q = %+v, want Reachable & OpenAICompat", suffix, info)
+		}
+		if len(info.Models) != 1 || info.Models[0] != "mlx-community/Qwen3.5-4B-MLX-4bit" {
+			t.Fatalf("models = %v, want only compact chat model", info.Models)
+		}
+		answer, _, err := chat(context.Background(), srv.Client(), endpoint, info.Models[0], []chatMessage{{Role: "user", Content: "Hi"}}, false)
+		if err != nil || answer != "Answer" {
+			t.Fatalf("chat with suffix %q = %q, %v", suffix, answer, err)
+		}
 	}
 
 	ollamaInfoCompact := ollamaInfo{

@@ -48,7 +48,7 @@ func harnessByID(id string) (Harness, bool) {
 
 // launchSpec is what one dispatch is built from.
 type launchSpec struct {
-	Endpoint string // Ollama base URL, no /v1
+	Endpoint string // Local model server URL
 	Model    string
 	Workdir  string
 	Task     string
@@ -126,7 +126,7 @@ func buildLaunch(id, mode string, sp launchSpec) (launch, error) {
 		}
 		return l, nil
 	case "codex":
-		l := launch{Env: []string{"CODEX_OSS_BASE_URL=" + base + "/v1", noProxy}}
+		l := launch{Env: []string{"CODEX_OSS_BASE_URL=" + openAIBaseURL(base), noProxy}}
 		common := []string{"--oss", "--local-provider", "ollama", "-m", sp.Model, "--sandbox", "workspace-write"}
 		if headless {
 			l.AnswerFile = filepath.Join(sp.StateDir, "codex-answer-"+sp.Tag+".txt")
@@ -163,7 +163,7 @@ func buildLaunch(id, mode string, sp launchSpec) (launch, error) {
 		return l, nil
 	case "hermes":
 		l := launch{
-			Env:   []string{"CUSTOM_BASE_URL=" + base + "/v1", "HERMES_WRITE_SAFE_ROOT=" + sp.Workdir, noProxy},
+			Env:   []string{"CUSTOM_BASE_URL=" + openAIBaseURL(base), "HERMES_WRITE_SAFE_ROOT=" + sp.Workdir, noProxy},
 			Unset: []string{"HERMES_YOLO_MODE", "HERMES_INFERENCE_MODEL"},
 		}
 		if headless {
@@ -178,7 +178,7 @@ func buildLaunch(id, mode string, sp launchSpec) (launch, error) {
 		}
 		piDir := filepath.Join(sp.StateDir, "pi-"+sp.Tag)
 		cfg, _ := json.Marshal(map[string]any{"providers": map[string]any{"ollama": map[string]any{
-			"baseUrl": base + "/v1", "api": "openai-completions", "apiKey": "ollama",
+			"baseUrl": openAIBaseURL(base), "api": "openai-completions", "apiKey": "ollama",
 			"compat": map[string]bool{"supportsDeveloperRole": false, "supportsReasoningEffort": false},
 			"models": []map[string]string{{"id": sp.Model}},
 		}}})
