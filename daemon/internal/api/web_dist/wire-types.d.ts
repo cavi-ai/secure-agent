@@ -1963,6 +1963,7 @@ export interface SysAgentMessage {
   origin?: string;
   flag_ids?: string[];
   review_state?: string;
+  classifier_triaged?: boolean;
   harness?: string;
   workdir?: string;
   skills?: string[];

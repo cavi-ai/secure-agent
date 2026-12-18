@@ -9,7 +9,7 @@ This guide is for building and testing the repository. To run the packaged app, 
 Prerequisites: macOS 14+, Go 1.27.4 or newer (as declared in `go.mod`), Python 3.12+, Node.js for console tests, and Xcode with a macOS 27 SDK and a Swift 6 toolchain. App packaging and local Swift builds/tests compile and link against the selected Xcode's macOS SDK through `packaging/swift_macos.sh`; an SDK other than macOS 27 fails the build. Packaging also checks that both executable architectures record a macOS 27 SDK and minimum macOS 14.0.
 
 ```bash
-git clone https://github.com/cavi-ai/secure-agent.git
+git clone https://git.cavi-ai.xyz/cavi-ai/secure-agent.git
 cd secure-agent
 make build      # Go binaries in bin/; Swift executable in menubar/.build/release/
 make app        # build the app bundle required by the bundle layout check
@@ -98,7 +98,7 @@ the scan reports standard-library issues.
 
 For documentation, run `make docs-check docs-test docs-archive`. After changing CLI help, embedded defaults or API route metadata, run `make docs-reference` first and include the generated reference diff. CI retains a downloadable docs preview; the release workflow attaches verified docs assets to published stable product releases. See [Documentation artifacts](CONSUMER.md) for previews, release delivery and the host contract.
 
-`make lint` runs Go vet and formatting checks. `make test` runs every suite: `make test-go`, `test-linux`, `test-hooks` and `test-console` are exactly what the CI jobs run, followed by the documentation checks and `make test-macos` (Swift, app bundle layout, packaging and E2E smoke; build the bundle with `make app` first). The commands below let you run each component directly; PR and main CI run Go races, CGO-disabled Linux builds, a darwin `go vet`, Python hooks, console tests, documentation checks, dependency checks and secret scanning on Ubuntu. A pull request that touches `menubar/`, `packaging/` or a `_darwin.go` file also runs [macOS](../.github/workflows/macos.yml): macOS Go races, Swift SDK tests, an ad-hoc app build and the bundle identity and layout check. The full macOS set, with packaging and acceptance checks, runs in [Release validation](../.github/workflows/release-validation.yml), triggered by a published release or an explicit manual dispatch. See [CI](../.github/workflows/ci.yml) for the ordinary checks.
+`make lint` runs Go vet and formatting checks. `make test` runs every suite: `make test-go`, `test-linux`, `test-hooks` and `test-console` are exactly what the CI jobs run, followed by the documentation checks and `make test-macos` (Swift, app bundle layout, packaging and E2E smoke; build the bundle with `make app` first). The commands below let you run each component directly; PR and main CI run Go races, CGO-disabled Linux builds, a darwin `go vet`, Python hooks, console tests, documentation checks, dependency checks and secret scanning on Ubuntu. The full macOS set, with packaging and acceptance checks, runs in [Release validation](../.github/workflows/release-validation.yml), triggered by a published release or an explicit manual dispatch. See [CI](../.github/workflows/ci.yml) for the ordinary checks.
 
 `make release` refuses a version whose tag is not at `HEAD`. For CI-built releases, follow the draft-release process above. A pre-release with already attached signed artifacts can instead be validated through the published-release trigger. The in-app updater ignores drafts and pre-releases; Release validation promotes the release and publishes its documentation only after every check passes.
 
@@ -157,6 +157,32 @@ python3 packaging/test/setup_session_live.py --with-claude
 ```
 
 The runner uses the existing `CLAUDE_CONFIG_DIR` or `~/.claude` for authentication; `--claude-config-dir` can select another existing profile. It checks authentication before launching a model. Personal user settings are excluded from the test session, which explicitly loads production hooks installed in a disposable HOME. Only the current session's transcript is exposed to the collector. The extended check requires real allowed and denied Read results, distinct concurrent session identities, rendered console evidence, and CLI exports in JSON and Markdown. The runner does not rewrite authentication, user settings or installed hooks. Claude can retain its normal authentication metadata and the synthetic session record. Native permissions remain in effect, and Codex remains observation-only.
+
+### Local model backend testing (`mlx-agent`, `mlx-lm`, and custom builds)
+
+`mlx-agent` supports multiple underlying local backends such as `mlx-lm`, alongside standalone `mlx_lm.server`, Ollama, LM Studio, llama.cpp, and custom local OpenAI-compatible builds. Auto-discovery probes loopback addresses on standard ports (`11434`, `8080`, `8000`, `8799`, `8081`, `1234`), active known loopback listeners, and configured `advisor.endpoint`, `system_agent.endpoint`, and `local_inference.endpoints` values, preferring compact (`<= 8 GB`) chat models over heavy `27B+` checkpoints by default.
+
+To test against a live `mlx-agent` (including `mlx-lm` or custom local builds):
+
+```sh
+# 1. Existing OpenAI-compatible loopback endpoint (mlx-agent, mlx_lm.server, or custom build)
+SECURE_AGENT_TEST_ADVISOR_ENDPOINT=http://127.0.0.1:8000 \
+SECURE_AGENT_TEST_ADVISOR_MODEL=mlx-community/Qwen3.5-4B-MLX-4bit \
+SECURE_AGENT_TEST_CLASSIFIER_ENDPOINT=http://127.0.0.1:8000 \
+go test ./daemon/internal/advisor -run '^TestLocalAdvisorToolIntegration$' -count=1 -v
+
+# 2. Managed private worker (inherited Unix socket) with mlx-agent / custom binary
+SECURE_AGENT_TEST_MANAGED_MODEL=/absolute/path/to/local/model \
+SECURE_AGENT_TEST_MLX_AGENT_BIN=/absolute/path/to/bin/mlx-agent \
+go test ./daemon/internal/advisor -run '^TestManagedPrivateLocalModel$' -count=1 -v
+
+# 3. Protected service remediation on launchd (mlx-lm + custom mlx-agent build)
+SECURE_AGENT_TEST_MODEL_REMEDIATION=1 \
+SECURE_AGENT_TEST_MANAGED_MODEL=/absolute/path/to/local/model \
+SECURE_AGENT_TEST_MLX_SERVER=/absolute/path/to/bin/mlx_lm.server \
+SECURE_AGENT_TEST_MLX_AGENT_BIN=/absolute/path/to/bin/mlx-agent \
+go test ./daemon/internal/modelservice -run '^TestNativeMLXRemediation$' -count=1 -v -timeout 4m
+```
 
 ### Native local-model browser acceptance
 

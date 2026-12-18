@@ -42,8 +42,8 @@ struct OnboardingView: View {
                     Text("Set Up Agent").font(.title2.weight(.semibold))
                 }
                 HStack(spacing: 18) {
-                    step("Choose", active: stage == .choose)
-                    step("Enable", active: stage == .enable)
+                    step("Choose", active: stage == .choose, completed: stage != .choose)
+                    step("Enable", active: stage == .enable, completed: stage == .result)
                     step("Result", active: stage == .result)
                 }
             }
@@ -82,11 +82,18 @@ struct OnboardingView: View {
         }
     }
 
-    private func step(_ title: String, active: Bool) -> some View {
-        Label(title, systemImage: active ? "circle.inset.filled" : "circle")
-            .font(.callout.weight(active ? .semibold : .regular))
-            .foregroundStyle(active ? .primary : .secondary)
-            .accessibilityLabel("\(title)\(active ? ", current step" : "")")
+    private func step(_ title: String, active: Bool, completed: Bool = false) -> some View {
+        let icon = completed ? "checkmark.circle.fill" : (active ? "circle.inset.filled" : "circle")
+        let stateHint = completed ? ", completed" : (active ? ", current step" : "")
+        return Label {
+            Text(title)
+        } icon: {
+            Image(systemName: icon)
+                .foregroundStyle(completed ? Color.ok : (active ? Color.brand : .secondary))
+        }
+        .font(.callout.weight(active ? .semibold : .regular))
+        .foregroundStyle(active || completed ? .primary : .secondary)
+        .accessibilityLabel("\(title)\(stateHint)")
     }
 
     private var choosePath: some View {

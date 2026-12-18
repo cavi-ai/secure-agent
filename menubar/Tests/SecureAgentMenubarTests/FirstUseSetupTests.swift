@@ -25,6 +25,16 @@ final class FirstUseSetupTests: XCTestCase {
         try write(["hooks": ["PreToolUse": [group], "PostToolUse": [group]]], cache.appendingPathComponent("hooks/hooks.json"))
         for name in ["secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"] { try write("asset", cache.appendingPathComponent("hooks/" + name)) }
         XCTAssertTrue(HookRegistry.selectedHooksInstalled(harness: "claude", home: home.path))
+        let splitHeader = "#!/usr/bin/env python3\n# secure-agent-hook: secret_guard\n# secure-agent-hook-dependency: guard_rules.py\n"
+        try Data(splitHeader.utf8).write(to: cache.appendingPathComponent("hooks/secret_guard.py"))
+        XCTAssertFalse(HookRegistry.selectedHooksInstalled(harness: "claude", home: home.path))
+        try write("asset", cache.appendingPathComponent("hooks/guard_rules.py"))
+        XCTAssertTrue(HookRegistry.selectedHooksInstalled(harness: "claude", home: home.path))
+        let multiHeader = splitHeader + "# secure-agent-hook-dependency: daemon_client.py\n"
+        try Data(multiHeader.utf8).write(to: cache.appendingPathComponent("hooks/secret_guard.py"))
+        XCTAssertFalse(HookRegistry.selectedHooksInstalled(harness: "claude", home: home.path))
+        try write("asset", cache.appendingPathComponent("hooks/daemon_client.py"))
+        XCTAssertTrue(HookRegistry.selectedHooksInstalled(harness: "claude", home: home.path))
         func match(_ matcher: String) -> [String: Any] { ["matcher": matcher, "hooks": group["hooks"]!] }
         try write(["hooks": ["PreToolUse": [match("Bash"), match("Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit")], "PostToolUse": [match(".*")]]], cache.appendingPathComponent("hooks/hooks.json"))
         XCTAssertTrue(HookRegistry.selectedHooksInstalled(harness: "claude", home: home.path))
@@ -82,7 +92,7 @@ final class FirstUseSetupTests: XCTestCase {
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
         try "inert fixture".write(to: source.appendingPathComponent("secret_guard.py"), atomically: true, encoding: .utf8)
-        for name in ["activity_log.py", "injection_scan.py", "guard-rules.json"] {
+        for name in ["guard_rules.py", "daemon_client.py", "activity_log.py", "injection_scan.py", "guard-rules.json"] {
             try "inert fixture".write(to: source.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
         try #"{"env":{"KEEP":"fixture"},"hooks":{"PreToolUse":[{"hooks":[{"command":"user-hook"}]}]}}"#
@@ -112,7 +122,7 @@ final class FirstUseSetupTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let dir = root.appendingPathComponent(".claude/hooks")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for name in ["secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"] {
+        for name in ["secret_guard.py", "guard_rules.py", "daemon_client.py", "activity_log.py", "injection_scan.py", "guard-rules.json"] {
             try "inert fixture".write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
         let settings = root.appendingPathComponent(".claude/settings.json")

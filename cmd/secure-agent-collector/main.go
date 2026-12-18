@@ -1,5 +1,5 @@
 // Package collector receives secure-agent fleet webhooks, verifies their HMAC
-// signatures, stores envelopes as JSONL, and serves a merged multi-node
+// signatures, stores envelopes, and serves a merged multi-node
 // rollup. It is a reference implementation of the fleet contract documented
 // in docs/API.md — small enough to read in one sitting, complete enough to
 // prove the node → collector path end to end.
@@ -49,46 +49,84 @@ var knownKinds = map[string]bool{
 // Config is the collector's runtime configuration.
 type Config struct {
 	Addr      string            // listen address (default 127.0.0.1:9445)
-	StoreDir  string            // JSONL store directory (default ~/.local/state/secure-agent-collector)
+	StoreDir  string            // store directory (default ~/.local/state/secure-agent-collector)
+	Storage   string            // envelope storage backend: jsonl (default) or sqlite
 	Secrets   map[string]string // node_id -> webhook secret
 	ReadToken string            // bearer token for read endpoints; empty = loopback-only trust
 }
 
-func loadConfig() Config {
-	cfg := Config{Addr: "127.0.0.1:9445"}
+func validateStorage(storage string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(storage))
+	switch s {
+	case "", "jsonl":
+		return "jsonl", nil
+	case "sqlite":
+		return "sqlite", nil
+	default:
+		return "", fmt.Errorf("unknown storage backend %q (want jsonl or sqlite)", storage)
+	}
+}
+
+func loadConfig() (Config, error) {
+	cfg := Config{Addr: "127.0.0.1:9445", Storage: "jsonl"}
 	home, _ := os.UserHomeDir()
 	cfg.StoreDir = strings.TrimSuffix(home, "/") + "/.local/state/secure-agent-collector"
 
 	var cfgPath string
 	flag.StringVar(&cfgPath, "config", "", "path to a node secrets file: node_id=secret lines, # comments allowed (-secrets adds to it)")
 	flag.StringVar(&cfg.Addr, "addr", cfg.Addr, "listen address")
-	flag.StringVar(&cfg.StoreDir, "store", cfg.StoreDir, "JSONL store directory")
+	flag.StringVar(&cfg.StoreDir, "store", cfg.StoreDir, "store directory")
+	flag.StringVar(&cfg.Storage, "storage", cfg.Storage, "envelope storage backend: jsonl or sqlite")
 	var secretsRaw string
 	flag.StringVar(&secretsRaw, "secrets", "", "node_id=secret pairs, comma-separated (e.g. n1=s3cret,n2=s3cret2)")
 	flag.StringVar(&cfg.ReadToken, "read-token", os.Getenv("SECURE_AGENT_COLLECTOR_READ_TOKEN"),
 		"bearer token for read endpoints (/fleet, /nodes/*, /); required for non-loopback binds")
 	flag.Parse()
 
+	storage, err := validateStorage(cfg.Storage)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Storage = storage
+
 	// Node secrets come from a flat file of "node_id=secret" lines, the
 	// comma list, or both (the list wins on a repeated node id).
+	secrets, err := loadSecrets(cfgPath, secretsRaw)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Secrets = secrets
+	return cfg, nil
+}
+
+// loadSecrets loads node webhook secrets from cfgPath (-config) and merges any
+// comma-separated node_id=secret pairs from secretsRaw (-secrets), which win
+// on repeated node IDs.
+func loadSecrets(cfgPath, secretsRaw string) (map[string]string, error) {
+	var secrets map[string]string
 	if cfgPath != "" {
-		if pairs, err := parseSecretsFile(cfgPath); err == nil {
-			cfg.Secrets = pairs
-		} else {
-			log.Printf("collector: secrets file: %v", err)
+		pairs, err := parseSecretsFile(cfgPath)
+		if err != nil {
+			return nil, fmt.Errorf("secrets file: %w", err)
 		}
+		secrets = pairs
 	}
 	if secretsRaw != "" {
-		if cfg.Secrets == nil {
-			cfg.Secrets = map[string]string{}
+		if secrets == nil {
+			secrets = map[string]string{}
 		}
-		for _, kv := range strings.Split(secretsRaw, ",") {
-			if k, v, ok := strings.Cut(strings.TrimSpace(kv), "="); ok {
-				cfg.Secrets[k] = v
+		for i, kv := range strings.Split(secretsRaw, ",") {
+			kv = strings.TrimSpace(kv)
+			k, v, ok := strings.Cut(kv, "=")
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			if !ok || k == "" || v == "" {
+				return nil, fmt.Errorf("malformed -secrets entry %d (want non-empty node_id=secret)", i+1)
 			}
+			secrets[k] = v
 		}
 	}
-	return cfg
+	return secrets, nil
 }
 
 // parseSecretsFile reads "node_id=secret" lines (# comments allowed).
@@ -98,16 +136,18 @@ func parseSecretsFile(path string) (map[string]string, error) {
 		return nil, err
 	}
 	pairs := map[string]string{}
-	for _, line := range strings.Split(string(b), "\n") {
+	for i, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			return nil, fmt.Errorf("malformed line %q (want node_id=secret)", line)
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return nil, fmt.Errorf("malformed line %d (want non-empty node_id=secret)", i+1)
 		}
-		pairs[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		pairs[k] = v
 	}
 	if len(pairs) == 0 {
 		return nil, errors.New("no node secrets configured")
@@ -122,7 +162,10 @@ type Collector struct {
 }
 
 func main() {
-	cfg := loadConfig()
+	cfg, err := loadConfig()
+	if err != nil {
+		log.Fatalf("collector: %v", err)
+	}
 	if err := cfg.validateReadAccess(); err != nil {
 		log.Fatalf("collector: %v", err)
 	}
@@ -133,15 +176,21 @@ func main() {
 		log.Fatal("collector: no node secrets configured — use -secrets n1=secret,n2=secret or a secrets file")
 	}
 
-	store, err := NewStore(cfg.StoreDir)
+	store, err := NewStoreWithStorage(cfg.StoreDir, cfg.Storage)
 	if err != nil {
 		log.Fatalf("collector: open store: %v", err)
 	}
 	c := &Collector{cfg: cfg, store: store}
 
-	log.Printf("secure-agent-collector listening on http://%s (nodes: %d)", cfg.Addr, len(cfg.Secrets))
+	log.Printf("secure-agent-collector listening on http://%s (storage: %s, nodes: %d)", cfg.Addr, cfg.Storage, len(cfg.Secrets))
 	srv := newServer(cfg.Addr, c, defaultServerTimeouts)
-	log.Fatal(srv.ListenAndServe())
+	err = srv.ListenAndServe()
+	if closeErr := store.Close(); closeErr != nil {
+		log.Printf("collector: close store: %v", closeErr)
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
 }
 
 // newMux registers every collector route.
@@ -245,6 +294,9 @@ func (c *Collector) requireReadAuth(next http.HandlerFunc) http.HandlerFunc {
 // verifySignature does a constant-time compare of the X-SecureAgent-Signature
 // header against HMAC-SHA256(secret, body).
 func verifySignature(header string, body []byte, secret string) error {
+	if strings.TrimSpace(secret) == "" {
+		return errors.New("empty node secret")
+	}
 	if header == "" {
 		return errors.New("missing X-SecureAgent-Signature")
 	}

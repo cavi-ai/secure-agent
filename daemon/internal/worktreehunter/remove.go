@@ -116,6 +116,9 @@ func (h *Hunter) remove(ctx context.Context, path string, p removalProgress, opt
 	p.phase(PhaseChecking)
 	rs, l, row, err := h.checkRemoval(ctx, path, opts)
 	if err != nil {
+		if errors.Is(err, ErrNotWorktree) {
+			h.dropStaleLinkedRowLocked(path)
+		}
 		return row, err
 	}
 	// Measured now, not from the cache: this is the space the ledger books.
@@ -209,6 +212,32 @@ func verifyRemovalIdentity(ctx context.Context, repo repoRef, path, expected str
 // dropRow takes a removed worktree out of the cached scan; the scan keeps
 // its time, so the next report answers from it without the row.
 func (h *Hunter) dropRow(path string) { h.dropFromCache(map[string]bool{path: true}, nil) }
+
+// dropStaleLinkedRowLocked removes path from the cached scan when it is a
+// linked worktree row whose git registration has disappeared, without ever
+// dropping a main repository row. Callers hold the scan lock.
+func (h *Hunter) dropStaleLinkedRowLocked(path string) {
+	want := canonical(path)
+	var matched string
+	h.mu.Lock()
+	if h.cached != nil {
+		for _, r := range h.cached.Repos {
+			for _, w := range r.Worktrees {
+				if w.State != StateMain && (w.Path == path || canonical(w.Path) == want) {
+					matched = w.Path
+					break
+				}
+			}
+			if matched != "" {
+				break
+			}
+		}
+	}
+	h.mu.Unlock()
+	if matched != "" {
+		h.dropFromCache(map[string]bool{matched: true}, nil)
+	}
+}
 
 // Prune runs `git worktree prune` in the repository containing repo when it
 // lists at least one unlocked worktree whose directory is gone, and returns

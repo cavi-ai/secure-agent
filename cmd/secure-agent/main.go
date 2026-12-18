@@ -99,6 +99,14 @@ func main() {
 		handleStop(sockPath, os.Args[2:])
 	case "telemetry":
 		handleTelemetry(client, os.Args[2:])
+	case "verify-mirror":
+		handleVerifyMirror(os.Args[2:])
+	case "policy":
+		handlePolicy(os.Args[2:])
+	case "run":
+		handleRun(os.Args[2:])
+	case "mcp-proxy":
+		handleMCPProxy(os.Args[2:])
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -158,6 +166,11 @@ func printUsage() {
 	fmt.Println("  secure-agent service status              Show the headless service state")
 	fmt.Println("  secure-agent stop [--run-record path]    Record an owner stop intent, then SIGTERM the run record's daemon once the socket's kernel peer is that pid (macOS; refused while the app runs it)")
 	fmt.Println("  secure-agent telemetry repair            Ask the menu bar app to re-register its file-telemetry helper; exit 1 unless it runs within 60 s")
+	fmt.Println("  secure-agent verify-mirror [--path <file>] [--json] [--expected-head <sha256>]  Verify a forensic flag mirror chain and optionally compare its head with a recorded checkpoint")
+	fmt.Println("  secure-agent policy export [--output <path>] [--name <name>] [--state-dir <dir>] [--config <path>]  Export allowlist, expected egress, and firewall pattern modes as checksummed YAML")
+	fmt.Println("  secure-agent policy import --dry-run [--json] [--state-dir <dir>] [--config <path>] <file>  Validate a YAML policy pack and preview rule changes without modifying disk")
+	fmt.Println("  secure-agent run [--sandbox] [--workspace DIR] [--proxy-port N] -- CMD [ARGS...]  Run a command routed through the local proxy inside an OS sandbox isolating writes and network egress")
+	fmt.Println("  secure-agent mcp-proxy [--server NAME] [--block-injections] -- CMD [ARGS...]  Inspect stdio JSON-RPC MCP tools/call arguments and responses through the daemon firewall")
 }
 
 // queryFlag parses a "--name value" pair from args; returns def when absent.

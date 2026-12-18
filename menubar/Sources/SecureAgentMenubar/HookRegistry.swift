@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Harness hook installation and per-harness settings registration.
@@ -24,8 +25,46 @@ enum HookRegistry {
     /// Hook scripts shipped in a bundled hooks directory (tests excluded), and
     /// guard-rules.json, which secret_guard.py loads from its own directory.
     static func hookFileNames(in dir: String) throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: dir)
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir)
             .filter { ($0.hasSuffix(".py") && !$0.hasPrefix("test_")) || $0 == "guard-rules.json" }
+        return hookInstallOrder(names)
+    }
+
+    static func hookInstallOrder(_ names: [String]) -> [String] {
+        // Keep the old adapter working until the new guard and its imports are in place.
+        let entrypoints = ["secret_guard.py", "harness_guard.py"]
+        return names.filter { !entrypoints.contains($0) }.sorted() + entrypoints.filter { names.contains($0) }
+    }
+
+    private static func guardAssets(in dir: String, followSymlink: Bool = false) -> [String]? {
+        let flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | (followSymlink ? 0 : O_NOFOLLOW)
+        let fd = Darwin.open(dir + "/secret_guard.py", flags)
+        guard fd >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        let prefix = "#!/usr/bin/env python3\n# secure-agent-hook: secret_guard\n"
+        let depPrefix = "# secure-agent-hook-dependency: "
+        let assets = ["secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"]
+        do {
+            guard let data = try file.read(upToCount: 4096) else { return assets }
+            let text = String(decoding: data, as: UTF8.self)
+            guard text.hasPrefix(prefix) else { return assets }
+            var deps: [String] = []
+            for rawLine in text.dropFirst(prefix.count).split(separator: "\n", omittingEmptySubsequences: false) {
+                let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : String(rawLine)
+                guard line.hasPrefix(depPrefix) else { break }
+                let name = line.dropFirst(depPrefix.count).trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"), !deps.contains(name) else {
+                    continue
+                }
+                deps.append(name)
+            }
+            return assets + deps
+        } catch {
+            return nil
+        }
     }
 
     /// A selected path must never install into unrelated harnesses. Validate
@@ -66,7 +105,8 @@ enum HookRegistry {
                 files[file] = try Data(contentsOf: URL(fileURLWithPath: bundledDir + "/openclaw/" + file))
             }
             try fm.createDirectory(atPath: target, withIntermediateDirectories: true)
-            for (name, data) in files where fm.contents(atPath: target + "/" + name) != data {
+            for name in hookInstallOrder(Array(files.keys)) {
+                guard let data = files[name], fm.contents(atPath: target + "/" + name) != data else { continue }
                 try data.write(to: URL(fileURLWithPath: target + "/" + name), options: .atomic)
             }
             return
@@ -125,7 +165,8 @@ enum HookRegistry {
         let fm = FileManager.default
         if harness == "claude", Claude.marketplaceEnabled(home: home) { return Claude.marketplacePath(home: home) != nil }
         let dir = hookDirectory(harness: harness, home: home)
-        guard ["secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"].allSatisfy({ fm.fileExists(atPath: "\(dir)/\($0)") }) else { return false }
+        guard let assets = guardAssets(in: dir, followSymlink: true),
+              assets.allSatisfy({ fm.fileExists(atPath: "\(dir)/\($0)") }) else { return false }
         if ["antigravity", "hermes", "opencode"].contains(harness) {
             guard fm.fileExists(atPath: dir + "/harness_guard.py") else { return false }
             switch harness {
@@ -240,7 +281,7 @@ enum HookRegistry {
     @discardableResult
     static func refreshInstalledHooks(bundledDir: String, installedDir: String) throws -> [String] {
         var refreshed: [String] = []
-        for hook in try hookFileNames(in: bundledDir).sorted() {
+        for hook in try hookFileNames(in: bundledDir) {
             let src = "\(bundledDir)/\(hook)"
             let dst = "\(installedDir)/\(hook)"
             let data = try Data(contentsOf: URL(fileURLWithPath: src))
@@ -320,7 +361,7 @@ enum HookRegistry {
                 }
                 let valid = (matches("PreToolUse", ["*"]) && matches("PostToolUse", ["*"])) ||
                     (matches("PreToolUse", ["Bash", "Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit"]) && matches("PostToolUse", [".*"]))
-                guard valid, ["secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"].allSatisfy({ name in
+                guard valid, let assets = HookRegistry.guardAssets(in: real + "/hooks"), assets.allSatisfy({ name in
                     let file = real + "/hooks/" + name
                     guard URL(fileURLWithPath: file).resolvingSymlinksInPath().standardizedFileURL.path == file,
                           let attrs = try? fm.attributesOfItem(atPath: file) else { return false }

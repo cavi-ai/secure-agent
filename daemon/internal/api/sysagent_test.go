@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/advisor"
 	"github.com/cavi-ai/secure-agent/daemon/internal/apiroutes"
 	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
@@ -542,5 +544,154 @@ func TestAgentWorktreeRefusesAnAgentPeer(t *testing.T) {
 	agentPeer = false
 	if c := post(); c != http.StatusBadRequest {
 		t.Fatalf("browser peer: %d, want 400 from the handler", c)
+	}
+}
+
+func TestAgentDiscussAndAnalyzeClassifierFirstRouting(t *testing.T) {
+	st := testStore(t)
+	t.Cleanup(func() { st.Close() })
+	llmCalls := 0
+	var lastPrompt string
+	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			_, _ = fmt.Fprint(w, `{"models":[{"name":"qwen3:latest"}]}`)
+		case "/api/version":
+			_, _ = fmt.Fprint(w, `{"version":"0.15.0"}`)
+		case "/v1/chat/completions":
+			llmCalls++
+			var body struct {
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for _, m := range body.Messages {
+				if m.Role == "user" {
+					lastPrompt = m.Content
+				}
+			}
+			_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"Escalated LLM response."}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ollama.Close()
+
+	agent := sysagent.New(st, t.TempDir(), func(s string) (string, bool) { return s, true })
+	agent.SetConfig(config.SystemAgentConfig{Enabled: true, Endpoint: ollama.URL, TimeoutMinutes: 1})
+
+	home, _, repo, clean, dirty, _ := worktreeFixture(t)
+
+	routeDecision := advisor.RoutingDecision{Available: true, Choice: "likely_removable", Confidence: 0.88, Model: "kev-latest"}
+	classifierCalls := 0
+	a := New(Deps{
+		Store: st,
+		Workspace: WorkspaceDeps{
+			SysAgent:  agent,
+			Worktrees: testHunter(t, st, home),
+			ClassifyDiscussion: func(_ context.Context, kind, _ string) advisor.RoutingDecision {
+				classifierCalls++
+				return routeDecision
+			},
+		},
+	})
+	mux := a.buildMux()
+
+	doReq := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w
+	}
+	if w := doReq(http.MethodPost, "/worktrees/repos", fmt.Sprintf(`{"path":%q}`, repo)); w.Code != http.StatusOK {
+		t.Fatalf("add repo: %d %s", w.Code, w.Body.String())
+	}
+	if w := doReq(http.MethodGet, "/worktrees?refresh=1", ""); w.Code != http.StatusOK {
+		t.Fatalf("scan: %d %s", w.Code, w.Body.String())
+	}
+
+	post := func(path, body string) (int, map[string]any) {
+		w := doReq(http.MethodPost, path, body)
+		var decoded map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &decoded)
+		return w.Code, decoded
+	}
+
+	// 1. High-confidence likely_removable worktree is answered directly without invoking the LLM.
+	code, resp := post("/agent/worktree", fmt.Sprintf(`{"path":%q}`, clean))
+	if code != http.StatusAccepted || resp["escalated"] != false || resp["reply"] == nil {
+		t.Fatalf("worktree routed = %d %+v", code, resp)
+	}
+	if llmCalls != 0 {
+		t.Fatalf("llmCalls = %d, want 0 when classifier handles worktree", llmCalls)
+	}
+
+	// 2. High-confidence routine_activity analysis is answered directly without invoking the LLM.
+	routeDecision = advisor.RoutingDecision{Available: true, Choice: "routine_activity", Confidence: 0.84, Model: "kev-latest"}
+	st.PutFlag(model.Flag{ID: "triaged-flag", Rule: "example-rule", TS: time.Now()})
+	st.PutFlag(model.Flag{ID: "other-flag", Rule: "another-rule", TS: time.Now()})
+	code, resp = post("/agent/analyze", `{"flag_ids":["triaged-flag"]}`)
+	if code != http.StatusAccepted || resp["escalated"] != false || resp["reply"] == nil {
+		t.Fatalf("analysis routed = %d %+v", code, resp)
+	}
+	if llmCalls != 0 {
+		t.Fatalf("llmCalls = %d, want 0 when classifier handles routine analysis", llmCalls)
+	}
+	queued := agent.Recommendations(10)
+	if len(queued) != 1 || !queued[0].ClassifierTriaged || len(queued[0].FlagIDs) != 1 || queued[0].FlagIDs[0] != "triaged-flag" {
+		t.Fatalf("queue did not preserve triage and its selected finding: %+v", queued)
+	}
+
+	routeDecision = advisor.RoutingDecision{Available: true, Choice: "likely_removable", Confidence: 0.88, Model: "kev-latest"}
+	for _, body := range []string{fmt.Sprintf(`{"path":%q}`, dirty), fmt.Sprintf(`{"repo":%q}`, repo)} {
+		before := llmCalls
+		code, resp = post("/agent/worktree", body)
+		if code != http.StatusAccepted || resp["escalated"] != true || resp["routing"] != nil {
+			t.Fatalf("worktree request %s: status=%d response=%+v", body, code, resp)
+		}
+		agent.Wait()
+		if llmCalls != before+1 || strings.Contains(lastPrompt, "Classifier routing:") {
+			t.Fatalf("worktree request %s passed the classifier conclusion through: calls=%d prompt=%q", body, llmCalls-before, lastPrompt)
+		}
+	}
+
+	// 3. Explicit escalate=true, deep_discussion, low confidence, or unavailable classifier escalates to LLM.
+	for _, tc := range []struct {
+		name     string
+		decision advisor.RoutingDecision
+		body     string
+		wantHint bool
+	}{
+		{name: "forced escalate", decision: advisor.RoutingDecision{Available: true, Choice: "routine_activity", Confidence: 0.90, Model: "kev-latest"}, body: `{"escalate":true,"flag_ids":["triaged-flag"]}`, wantHint: true},
+		{name: "low confidence", decision: advisor.RoutingDecision{Available: true, Choice: "routine_activity", Confidence: 0.45, Model: "kev-latest"}, body: `{}`, wantHint: true},
+		{name: "deep_discussion", decision: advisor.RoutingDecision{Available: true, Choice: "deep_discussion", Confidence: 0.91, Model: "kev-latest"}, body: `{}`, wantHint: true},
+		{name: "offline", decision: advisor.RoutingDecision{Available: false, Reason: "offline"}, body: `{}`, wantHint: false},
+	} {
+		before := llmCalls
+		lastPrompt = ""
+		routeDecision = tc.decision
+		code, resp = post("/agent/analyze", tc.body)
+		if code != http.StatusAccepted || resp["escalated"] != true {
+			t.Fatalf("%s: status=%d resp=%+v", tc.name, code, resp)
+		}
+		agent.Wait()
+		if llmCalls != before+1 {
+			t.Fatalf("%s: llmCalls=%d, want %d", tc.name, llmCalls, before+1)
+		}
+		hasHint := strings.Contains(lastPrompt, "[Classifier routing:")
+		if hasHint != tc.wantHint {
+			t.Fatalf("%s: prompt hint=%v want %v", tc.name, hasHint, tc.wantHint)
+		}
+		if tc.name == "forced escalate" && (!strings.Contains(lastPrompt, "id=triaged-flag") || strings.Contains(lastPrompt, "id=other-flag")) {
+			t.Fatalf("escalation did not keep the selected finding: %s", lastPrompt)
+		}
+	}
+
+	agent.SetConfig(config.SystemAgentConfig{Endpoint: ollama.URL})
+	before := classifierCalls
+	code, resp = post("/agent/analyze", `{}`)
+	if code != http.StatusConflict || classifierCalls != before {
+		t.Fatalf("disabled agent: status=%d classifier calls=%d response=%+v", code, classifierCalls-before, resp)
 	}
 }

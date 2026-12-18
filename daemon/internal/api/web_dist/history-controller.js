@@ -97,8 +97,7 @@ function createHistoryController({ state, actions }) {
     if (actions.setGlobalSearch) actions.setGlobalSearch(view.search || '');
     else if (search) search.value = view.search || '';
     actions.syncFilterControls();
-    const pop = actions.document.getElementById('views-pop');
-    if (pop) pop.hidden = true;
+    actions.closeViews();
     if (view.tab && actions.isConsoleRoute(view.tab)) actions.switchTab(view.tab);
     actions.suppressFresh();
     actions.fetchTelemetry({ slow: false });

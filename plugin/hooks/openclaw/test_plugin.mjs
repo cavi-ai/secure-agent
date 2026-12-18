@@ -17,7 +17,7 @@ test('OpenClaw callback contract checks the shared guard', async () => {
     process.env.SECURE_AGENT_ACTIVITY_LOG = join(root, 'activity.jsonl');
     process.env.SECURE_AGENT_GUARD_MODES = join(root, 'modes.json');
     await writeFile(join(root, 'modes.json'), JSON.stringify({ 'ssh-keys': 'deny' }));
-    for (const name of ['harness_guard.py', 'secret_guard.py', 'activity_log.py', 'injection_scan.py', 'guard-rules.json']) {
+    for (const name of ['harness_guard.py', 'secret_guard.py', 'guard_rules.py', 'daemon_client.py', 'activity_log.py', 'injection_scan.py', 'guard-rules.json']) {
       await copyFile(new URL('../' + name, import.meta.url), join(root, name));
     }
     await copyFile(new URL('./index.mjs', import.meta.url), join(root, 'index.mjs'));

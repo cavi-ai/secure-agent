@@ -287,7 +287,7 @@ struct GuardPromptView: View {
                     .font(.system(size: 22))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.white, sends ? Color.warn : Color.brandAction)
-                    .background(Circle().fill(Color(nsColor: .windowBackgroundColor)).padding(-2))
+                    .background(Circle().fill(Color.appSurface).padding(-2))
                     .offset(x: 7, y: 7)
             }
             .accessibilityHidden(true)
@@ -420,18 +420,34 @@ struct GuardPromptView: View {
 private struct PromptButtonStyle: ButtonStyle {
     let fill: Color
     let text: Color
-    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(text)
-            .padding(.horizontal, 18)
-            .frame(minWidth: 84, minHeight: 30)
-            .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.08)))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
-            .contentShape(Rectangle())
+        PromptButtonBody(configuration: configuration, fill: fill, text: text)
+    }
+
+    private struct PromptButtonBody: View {
+        let configuration: Configuration
+        let fill: Color
+        let text: Color
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var isHovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(text)
+                .padding(.horizontal, 18)
+                .frame(minWidth: 84, minHeight: 30)
+                .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.white.opacity(isHovering && isEnabled && !configuration.isPressed ? 0.08 : 0))
+                )
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.08)))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+                .contentShape(Rectangle())
+                .onHover { isHovering = $0 }
+        }
     }
 }
 

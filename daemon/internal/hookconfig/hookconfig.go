@@ -4,10 +4,86 @@ package hookconfig
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
+
+const SplitGuardHeader = "#!/usr/bin/env python3\n# secure-agent-hook: secret_guard\n# secure-agent-hook-dependency: guard_rules.py\n"
+
+const (
+	guardHeaderPrefix = "#!/usr/bin/env python3\n# secure-agent-hook: secret_guard\n"
+	guardDepPrefix    = "# secure-agent-hook-dependency: "
+)
+
+func isSafeHookDependencyName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
+}
+
+// GuardDependencies parses consecutive leading `# secure-agent-hook-dependency:`
+// headers after the secret_guard header prefix, rejecting path traversal or
+// directory separators and deduplicating in declaration order.
+func GuardDependencies(data []byte) []string {
+	text := string(data)
+	if !strings.HasPrefix(text, guardHeaderPrefix) {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var deps []string
+	for _, line := range strings.Split(text[len(guardHeaderPrefix):], "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if !strings.HasPrefix(line, guardDepPrefix) {
+			break
+		}
+		name := strings.TrimSpace(strings.TrimPrefix(line, guardDepPrefix))
+		if !isSafeHookDependencyName(name) || seen[name] {
+			continue
+		}
+		seen[name] = true
+		deps = append(deps, name)
+	}
+	return deps
+}
+
+func validMarketplaceHookFiles(dir string) bool {
+	names := []string{"secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"}
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || real != path {
+			return false
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	fd, err := unix.Open(filepath.Join(dir, names[0]), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	f := os.NewFile(uintptr(fd), names[0])
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	header := make([]byte, 4096)
+	n, err := io.ReadFull(f, header)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return false
+	}
+	for _, dep := range GuardDependencies(header[:n]) {
+		info, err = os.Lstat(filepath.Join(dir, dep))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
+}
 
 // ClaudeSettingsPath is the user-level Claude Code settings file the guard
 // hook registers in.
@@ -195,19 +271,7 @@ func ClaudeMarketplacePath(settings string) string {
 			return true
 		}
 		valid = (matches("PreToolUse", []string{"*"}) && matches("PostToolUse", []string{"*"})) || (matches("PreToolUse", []string{"Bash", "Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit"}) && matches("PostToolUse", []string{".*"}))
-		for _, name := range []string{"secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
-			path := filepath.Join(resolved, "hooks", name)
-			real, err := filepath.EvalSymlinks(path)
-			if err != nil || real != path {
-				valid = false
-				continue
-			}
-			info, err := os.Stat(path)
-			if err != nil || !info.Mode().IsRegular() {
-				valid = false
-			}
-		}
-		if valid {
+		if valid && validMarketplaceHookFiles(filepath.Join(resolved, "hooks")) {
 			return resolved
 		}
 	}

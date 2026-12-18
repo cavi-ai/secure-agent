@@ -16,6 +16,7 @@ func TestServingRetryAdmitsNewConnections(t *testing.T) {
 	b := bus.New(4)
 	defer b.Close()
 	ps := NewProxyServer(0, b, nil, nil)
+	ps.allowLoopbackForTest = true
 	accepted := make(chan context.Context, 1)
 	ps.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { accepted <- r.Context(); ps.tunnel(w, r) })
 	ctx, cancel := context.WithCancel(context.Background())

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 const maxNormalizedBytes = 1 << 20 // 1 MiB per view
@@ -37,40 +38,59 @@ func Normalize(data []byte) []string {
 	raw := string(data)
 	views := []string{raw}
 
-	if dec, err := url.QueryUnescape(raw); err == nil && dec != raw {
-		views = append(views, capView(dec))
-	}
-	if unq, err := strconv.Unquote(`"` + strings.ReplaceAll(raw, `"`, `\"`) + `"`); err == nil && unq != raw {
-		views = append(views, capView(unq))
-	}
-	if gz, err := gzip.NewReader(bytes.NewReader(data)); err == nil {
-		if out, err := io.ReadAll(io.LimitReader(gz, maxNormalizedBytes)); err == nil && len(out) > 0 {
-			views = append(views, string(out))
-		}
-	}
-	for _, chunk := range base64Chunk.FindAllString(raw, -1) {
-		for _, enc := range base64Encodings {
-			if dec, err := enc.DecodeString(chunk); err == nil && len(dec) > 0 {
-				views = append(views, capView(string(dec)))
-				break
-			}
-		}
-	}
-	for _, list := range byteList.FindAllString(raw, -1) {
-		if dec, ok := decodeByteList(list); ok {
+	if strings.ContainsAny(raw, "%+") {
+		if dec, err := url.QueryUnescape(raw); err == nil && dec != raw {
 			views = append(views, capView(dec))
 		}
 	}
-	for _, run := range hexRun.FindAllString(raw, -1) {
-		// An odd run may carry one stray hex character on either end.
-		offsets := []int{0}
-		if len(run)%2 == 1 {
-			offsets = append(offsets, 1)
+	if strings.ContainsRune(raw, '\\') {
+		unq, ok := unescapeJSON(raw)
+		if ok && unq != raw {
+			views = append(views, capView(unq))
 		}
-		for _, off := range offsets {
-			r := run[off:]
-			if dec, err := hex.DecodeString(r[:len(r)&^1]); err == nil {
-				views = append(views, capView(string(dec)))
+		// Keep the preexisting Go string-literal view for input copied from source code.
+		if legacy, err := strconv.Unquote(`"` + strings.ReplaceAll(raw, `"`, `\"`) + `"`); err == nil && legacy != raw && legacy != unq {
+			views = append(views, capView(legacy))
+		}
+	}
+	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
+		if gz, err := gzip.NewReader(bytes.NewReader(data)); err == nil {
+			out, err := io.ReadAll(io.LimitReader(gz, maxNormalizedBytes))
+			_ = gz.Close()
+			if err == nil && len(out) > 0 {
+				views = append(views, string(out))
+			}
+		}
+	}
+	if len(raw) >= 16 {
+		for _, chunk := range base64Chunk.FindAllString(raw, -1) {
+			for _, enc := range base64Encodings {
+				if dec, err := enc.DecodeString(chunk); err == nil && len(dec) > 0 {
+					views = append(views, capView(string(dec)))
+					break
+				}
+			}
+		}
+	}
+	if len(raw) >= 15 && strings.Count(raw, ",") >= 7 {
+		for _, list := range byteList.FindAllString(raw, -1) {
+			if dec, ok := decodeByteList(list); ok {
+				views = append(views, capView(dec))
+			}
+		}
+	}
+	if len(raw) >= 32 {
+		for _, run := range hexRun.FindAllString(raw, -1) {
+			// An odd run may carry one stray hex character on either end.
+			offsets := []int{0}
+			if len(run)%2 == 1 {
+				offsets = append(offsets, 1)
+			}
+			for _, off := range offsets {
+				r := run[off:]
+				if dec, err := hex.DecodeString(r[:len(r)&^1]); err == nil {
+					views = append(views, capView(string(dec)))
+				}
 			}
 		}
 	}
@@ -102,4 +122,112 @@ func capView(s string) string {
 		return s[:maxNormalizedBytes]
 	}
 	return s
+}
+
+// unescapeJSON decodes standard JSON escape sequences (\uXXXX including UTF-16
+// surrogate pairs, \", \\, \/, \b, \f, \n, \r, \t) and \xHH byte escapes
+// without rejecting literal newlines or unrecognized escapes.
+func unescapeJSON(raw string) (string, bool) {
+	if !strings.ContainsRune(raw, '\\') {
+		return "", false
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	changed := false
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' || i+1 >= len(raw) {
+			b.WriteByte(raw[i])
+			continue
+		}
+		esc := raw[i+1]
+		switch esc {
+		case '"', '\\', '/':
+			b.WriteByte(esc)
+			i++
+			changed = true
+		case 'b':
+			b.WriteByte('\b')
+			i++
+			changed = true
+		case 'f':
+			b.WriteByte('\f')
+			i++
+			changed = true
+		case 'n':
+			b.WriteByte('\n')
+			i++
+			changed = true
+		case 'r':
+			b.WriteByte('\r')
+			i++
+			changed = true
+		case 't':
+			b.WriteByte('\t')
+			i++
+			changed = true
+		case 'x':
+			if i+4 <= len(raw) {
+				if v, ok := parseHex(raw[i+2 : i+4]); ok {
+					b.WriteByte(byte(v))
+					i += 3
+					changed = true
+					continue
+				}
+			}
+			b.WriteByte(raw[i])
+		case 'u':
+			if i+6 <= len(raw) {
+				if r1, ok := parseHex(raw[i+2 : i+6]); ok {
+					r := rune(r1)
+					if utf16.IsSurrogate(r) && i+12 <= len(raw) && raw[i+6] == '\\' && raw[i+7] == 'u' {
+						if r2, ok2 := parseHex(raw[i+8 : i+12]); ok2 {
+							decoded := utf16.DecodeRune(r, rune(r2))
+							if decoded != '\uFFFD' {
+								b.WriteRune(decoded)
+								i += 11
+								changed = true
+								continue
+							}
+						}
+					}
+					b.WriteRune(r)
+					i += 5
+					changed = true
+					continue
+				}
+			}
+			// Incomplete or malformed \u escape: preserve verbatim and continue.
+			b.WriteByte(raw[i])
+		default:
+			// Unknown escape sequence: preserve verbatim without aborting.
+			b.WriteByte(raw[i])
+		}
+	}
+	if !changed {
+		return "", false
+	}
+	return b.String(), true
+}
+
+func parseHex(s string) (uint32, bool) {
+	if len(s) == 0 || len(s) > 8 {
+		return 0, false
+	}
+	var v uint32
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		var nib uint32
+		switch {
+		case c >= '0' && c <= '9':
+			nib = uint32(c - '0')
+		case c >= 'a' && c <= 'f':
+			nib = uint32(c - 'a' + 10)
+		case c >= 'A' && c <= 'F':
+			nib = uint32(c - 'A' + 10)
+		default:
+			return 0, false
+		}
+		v = (v << 4) | nib
+	}
+	return v, true
 }

@@ -10,7 +10,7 @@ This documentation follows the current `main` checkout. A downloaded release can
 
 You need **macOS 14 or newer**. The packaged app includes the daemon, CLI and hook scripts; you do not need Go or Xcode to run it. Python 3.12 or newer is needed for the Python harness hooks.
 
-1. Open the [latest release](https://github.com/cavi-ai/secure-agent/releases/latest) and download `SecureAgent-<version>.dmg`.
+1. Open the [latest release](https://git.cavi-ai.xyz/cavi-ai/secure-agent/releases/latest) and download `SecureAgent-<version>.dmg`.
 2. Open the DMG and drag **Secure Agent.app** to **Applications**.
 3. Launch `/Applications/Secure Agent.app`. Keep that installed copy as the one you run: file-telemetry registration belongs to it.
 
@@ -89,7 +89,7 @@ Endpoint Security telemetry via `eslogger` runs in a collector daemon that ships
 
 The menu bar's **Settings… → Updates** tab offers two channels:
 
-- **Stable** — downloads the latest GitHub release, verifies its SHA-256
+- **Stable** — downloads the latest release, verifies its SHA-256
   checksum before mounting, then checks the app's signature against the
   running copy's signing requirement. It replaces the app in place and
   relaunches the app and its child daemon. If a development build uses a

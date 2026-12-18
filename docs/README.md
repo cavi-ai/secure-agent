@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Project home](../README.md)
 
-New to Secure Agent? Start with [Getting started](GETTING_STARTED.md), then follow [Your first observed session](FIRST_SESSION.md). Learn how to interpret [coverage and evidence](CONCEPTS.md) before enabling additional protection. These guides describe the current `main` checkout. Published downloads may lag behind it; check the [release notes](https://github.com/cavi-ai/secure-agent/releases) for your installed version.
+New to Secure Agent? Start with [Getting started](GETTING_STARTED.md), then follow [Your first observed session](FIRST_SESSION.md). Learn how to interpret [coverage and evidence](CONCEPTS.md) before enabling additional protection. These guides describe the current `main` checkout. Published downloads may lag behind it; check the [release notes](https://git.cavi-ai.xyz/cavi-ai/secure-agent/releases) for your installed version.
 
 ## Install and operate
 

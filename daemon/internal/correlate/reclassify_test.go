@@ -129,7 +129,7 @@ func TestReadConnectSeverityTracksCausalStrength(t *testing.T) {
 		{"same process", event.KindFileOpen, 201, 201, 3},
 		{"descendant process", event.KindFileOpen, 201, 202, 3},
 		{"ancestor temporal correlation", event.KindFileOpen, 201, 200, 2},
-		{"sibling temporal correlation", event.KindFileOpen, 201, 203, 2},
+		{"sibling temporal correlation drops heuristic noise", event.KindFileOpen, 201, 203, 0},
 		{"model-visible tool read across siblings", event.KindPluginAction, 201, 203, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,6 +138,12 @@ func TestReadConnectSeverityTracksCausalStrength(t *testing.T) {
 				t.Fatalf("read alone raised %+v", f)
 			}
 			f := connect(c, tc.connector, base.Add(time.Second))
+			if tc.severity == 0 {
+				if len(f) != 0 {
+					t.Fatalf("expected sibling noise suppression, got flags = %+v", f)
+				}
+				return
+			}
 			if len(f) != 1 || f[0].Severity != tc.severity {
 				t.Fatalf("flags = %+v, want one severity %d", f, tc.severity)
 			}

@@ -452,6 +452,10 @@ func (c *Correlator) observeLocked(e event.Event) []model.Flag {
 			p := e.Payload
 			subject = fmt.Sprintf("%s:%d|%s|%s|%s|%s|%s|%s", e.RemoteHost, e.RemotePort, e.SessionID, e.Detail, p.Layer, p.Field, p.FindingAction, p.RequestAction)
 		}
+		if sub == model.EvidenceSubStrippedResponseHeader {
+			// Scrubbed headers must not suppress a body alert for the same host.
+			subject += "|" + sub
+		}
 		flagID := hashFlagID(ruleName+"|"+subject, e.PID, e.TS)
 		agentName := "proxy"
 		if info, isAgent := c.tagger.Tag(e.PID); isAgent {

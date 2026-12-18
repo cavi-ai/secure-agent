@@ -113,3 +113,50 @@ final class UpdateManagerTests: XCTestCase {
         XCTAssertFalse(try UpdateManager.runningDesignatedRequirement().isEmpty)
     }
 }
+
+final class UpdateFeedTests: XCTestCase {
+    @MainActor
+    func testStableCheckReadsThePublicReleaseFeed() async {
+        URLProtocol.registerClass(ReleaseFeedProtocol.self)
+        defer { URLProtocol.unregisterClass(ReleaseFeedProtocol.self) }
+        let manager = UpdateManager.shared
+        let savedChannel = manager.channel
+        defer { manager.channel = savedChannel }
+        manager.channel = .stable
+
+        await manager.checkNow(currentVersion: "1.8.0")
+
+        XCTAssertEqual(manager.state, .available("v1.9.0"))
+        XCTAssertEqual(manager.availableVersion, "v1.9.0")
+    }
+}
+
+/// Answers the public release feed with a Forgejo release body; every other URL gets 404.
+private final class ReleaseFeedProtocol: URLProtocol, @unchecked Sendable {
+    static let feedURL = "https://git.cavi-ai.xyz/api/v1/repos/cavi-ai/secure-agent/releases/latest"
+    static let release = Data("""
+    {"id": 42, "tag_name": "v1.9.0", "name": "v1.9.0", "draft": false, "prerelease": false,
+     "html_url": "https://git.cavi-ai.xyz/cavi-ai/secure-agent/releases/tag/v1.9.0",
+     "assets": [
+       {"id": 7, "name": "SecureAgent-1.9.0.dmg", "size": 1024,
+        "browser_download_url": "https://git.cavi-ai.xyz/cavi-ai/secure-agent/releases/download/v1.9.0/SecureAgent-1.9.0.dmg"},
+       {"id": 8, "name": "checksums.txt", "size": 64,
+        "browser_download_url": "https://git.cavi-ai.xyz/cavi-ai/secure-agent/releases/download/v1.9.0/checksums.txt"}
+     ]}
+    """.utf8)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let isFeed = url.absoluteString == Self.feedURL
+        let response = HTTPURLResponse(url: url, statusCode: isFeed ? 200 : 404, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: isFeed ? Self.release : Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}

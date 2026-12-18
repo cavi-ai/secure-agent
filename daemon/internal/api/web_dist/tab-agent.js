@@ -30,13 +30,28 @@ function agentHarnessLabel(status, id) {
   return h ? h.label : harnessMeta(id).label || id || '';
 }
 
+function agentBackendName(status) {
+  if (!status) return 'Local model';
+  const rawBackend = String(status.backend || status.provider || '').trim();
+  if (rawBackend && rawBackend.toLowerCase() !== 'ollama') return rawBackend;
+  if (status.ollama_version || String(status.endpoint || '').includes(':11434') || (!rawBackend && !status.endpoint)) return 'Ollama';
+  return 'Local model';
+}
+
+function agentLocalLabelText(status) {
+  const b = agentBackendName(status);
+  return b.toLowerCase().startsWith('local ') ? `${b} · no harness` : `Local ${b} · no harness`;
+}
+
 // agentStateText: the one-line state beside the chat title.
 function agentStateText(status) {
   if (!status) return 'Loading…';
   if (!status.enabled) return 'Off';
-  if (!status.reachable) return `Ollama is not answering at ${status.endpoint}`;
+  const backend = agentBackendName(status);
+  if (!status.reachable) return `${backend} is not answering at ${status.endpoint}`;
   if (status.reason) return status.reason;
-  return `${status.model} on Ollama ${status.ollama_version || ''}`.trim() + ' · stays on this machine';
+  const ver = backend === 'Ollama' ? (status.ollama_version || '') : (status.backend_version || status.ollama_version || '');
+  return `${status.model} on ${backend} ${ver}`.trim() + ' · stays on this machine';
 }
 
 // Show the advisor's current work separately from interactive chat.
@@ -121,13 +136,19 @@ function agentRecommendationHTML(m, status) {
   const command = m.local_command;
   const flags = (m.flag_ids || []).slice(0, 8).map(id => html`<button type="button" class="link-btn" data-action="open-flag" data-id="${id}">${id.slice(0, 12)}</button>`).join(', ');
   const harnessOptions = agentHarnessOptionsHTML(status, '');
+  let primaryAction = '';
+  if (state === 'pending' && m.classifier_triaged) {
+    primaryAction = html`<button type="button" class="btn btn-primary btn-sm" data-action="agent-escalate-analysis" data-message="${Number(m.id)}">Analyze with full model</button>`;
+  } else if (state === 'pending' && command && !m.local_run_id) {
+    primaryAction = html`<button type="button" class="btn btn-primary btn-sm" data-action="agent-run-local" data-message="${Number(m.id)}">Review and run locally</button>`;
+  }
   return html`<article class="agent-recommendation" data-message="${Number(m.id)}">
     <div class="agent-plan-head"><b>Activity analysis</b><span class="badge ${state === 'saved' ? 'badge-ok' : ''}">${state}</span></div>
     <div class="agent-plan-meta">${new Date(m.ts).toLocaleString()}${flags ? raw(html` · Flags: ${raw(flags)}`) : ''}</div>
     ${raw(agentTextHTML(m.content, true))}
     ${command ? raw(html`<div class="agent-proposal agent-local-action"><b>Proposed local command · ${command.mode}</b><pre class="agent-run-output">${command.command}</pre><div class="agent-plan-meta">${command.workdir}</div></div>`) : raw('<p class="agent-plan-reason">No executable command proposed. Review the suggested steps or save them for later delegation.</p>')}
     <div class="agent-actions">
-      ${command && !m.local_run_id && state === 'pending' ? raw(html`<button type="button" class="btn btn-primary btn-sm" data-action="agent-run-local" data-message="${Number(m.id)}">Review and run locally</button>`) : ''}
+      ${raw(primaryAction)}
       ${m.local_run_id ? raw(html`<span class="agent-saved">Started as run #${Number(m.local_run_id)}</span>`) : ''}
       ${m.plan_id ? raw(html`<span class="agent-saved">Saved as plan #${Number(m.plan_id)}</span>`) : ''}
       ${state === 'pending' ? raw(html`<label>Save for later delegation <select class="select select-sm agent-recommendation-harness">${raw(harnessOptions)}</select></label>

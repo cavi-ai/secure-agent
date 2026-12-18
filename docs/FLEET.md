@@ -37,7 +37,7 @@ with `X-SecureAgent-Signature: sha256=<hex hmac-sha256(secret, body)>` and `X-Se
 
 Nodes also push a **`status` heartbeat** — at boot, on the interval, and immediately on posture-state changes — carrying the node's own `/posture` headline (`posture_state`, `posture_summary`, `needs_you`) plus hostname, labels, and agent count. The heartbeat bypasses the `events:` filter on purpose: liveness you can unsubscribe from is indistinguishable from a dead node. This is what lets the collector answer the two fleet questions that matter — *"is anything critical anywhere?"* and *"is every node alive?"*
 
-**Collector side** — the reference collector in this repo (`cmd/secure-agent-collector`, stdlib-only):
+**Collector side** — the reference collector in this repo (`cmd/secure-agent-collector`):
 
 ```bash
 make collector
@@ -60,6 +60,6 @@ Signatures are verified constant-time; unsigned, tampered, wrong-node, and unkno
 
 The whole chain — node → signed webhook → verified envelope (flag **and** heartbeat) with contiguous sequence numbers → posture-aware rollup — plus the `fleet enroll` CLI flow, is covered by `packaging/test/e2e_smoke.sh` in CI.
 
-Treat the enrollment output and `secrets.txt` as credentials. Provision the real node/secret pairs privately; the placeholders above are not working credentials. The collector reads the secrets file at startup, so restart it after provisioning a new node. Its append-only JSONL store uses `0600` files inside a `0700` directory.
+Treat the enrollment output and `secrets.txt` as credentials. Provision the real node/secret pairs privately; the placeholders above are not working credentials. The collector reads the secrets file at startup, so restart it after provisioning a new node. Its append-only JSONL store uses `0600` files inside a `0700` directory. Start it with `-storage sqlite` to keep envelopes in one database file instead, with the newest 50,000 per node.
 
 See [fleet configuration](CONFIGURATION.md#fleet-map) for hostname, labels and subscriptions, and the [collector API reference](API.md#reference-collector-cmdsecure-agent-collector) for the envelope and endpoint contracts.

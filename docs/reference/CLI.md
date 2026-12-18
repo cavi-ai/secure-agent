@@ -56,4 +56,9 @@ Usage:
   secure-agent service status              Show the headless service state
   secure-agent stop [--run-record path]    Record an owner stop intent, then SIGTERM the run record's daemon once the socket's kernel peer is that pid (macOS; refused while the app runs it)
   secure-agent telemetry repair            Ask the menu bar app to re-register its file-telemetry helper; exit 1 unless it runs within 60 s
+  secure-agent verify-mirror [--path <file>] [--json] [--expected-head <sha256>]  Verify a forensic flag mirror chain and optionally compare its head with a recorded checkpoint
+  secure-agent policy export [--output <path>] [--name <name>] [--state-dir <dir>] [--config <path>]  Export allowlist, expected egress, and firewall pattern modes as checksummed YAML
+  secure-agent policy import --dry-run [--json] [--state-dir <dir>] [--config <path>] <file>  Validate a YAML policy pack and preview rule changes without modifying disk
+  secure-agent run [--sandbox] [--workspace DIR] [--proxy-port N] -- CMD [ARGS...]  Run a command routed through the local proxy inside an OS sandbox isolating writes and network egress
+  secure-agent mcp-proxy [--server NAME] [--block-injections] -- CMD [ARGS...]  Inspect stdio JSON-RPC MCP tools/call arguments and responses through the daemon firewall
 ```

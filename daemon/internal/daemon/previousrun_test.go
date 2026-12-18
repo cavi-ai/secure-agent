@@ -79,8 +79,8 @@ func requireOneFinding(t *testing.T, st *store.Store, want ...string) model.Flag
 		t.Fatalf("stored %d %s findings, want 1: %+v", len(flags), monitorStoppedRule, flags)
 	}
 	f := flags[0]
-	if f.Severity != 3 || len(f.Evidence) != 1 {
-		t.Fatalf("finding = %+v, want severity 3 with one evidence item", f)
+	if f.Severity != 1 || len(f.Evidence) != 1 {
+		t.Fatalf("finding = %+v, want severity 1 with one evidence item", f)
 	}
 	for _, w := range want {
 		if !strings.Contains(f.Evidence[0].Text, w) {

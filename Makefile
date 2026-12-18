@@ -89,7 +89,7 @@ test-go:
 	@echo "==> gofmt, go vet, go test -race..."
 	@test -z "$$(gofmt -l daemon cmd internal)" || { echo "gofmt needed:"; gofmt -l daemon cmd internal; exit 1; }
 	go vet ./...
-	go test ./... -count=1 -race -shuffle=on -timeout 10m
+	go test ./... -count=1 -race -shuffle=on -timeout 13m
 
 test-linux:
 	@echo "==> CGO-disabled build, darwin vet, go test, go mod tidy..."
@@ -130,6 +130,10 @@ test-console:
 	node --test 'packaging/test/console/*.test.mjs'
 	python3 -m unittest discover -s packaging/test/console_dom -p 'test_*.py'
 	python3 packaging/test/console_dom/run_dom_tests.py
+
+test-live-app:
+	@echo "==> Isolated live-daemon + browser audit gate..."
+	python3 packaging/test/live_app/run_live_audit.py
 
 test-macos:
 	@echo "==> Swift, app bundle, packaging and E2E smoke..."

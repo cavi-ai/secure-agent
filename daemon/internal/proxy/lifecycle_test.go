@@ -95,6 +95,7 @@ func TestTunnelClosesOnShutdown(t *testing.T) {
 		}
 	}()
 	ps := NewProxyServer(0, bus.New(1), nil, nil)
+	ps.allowLoopbackForTest = true
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -151,6 +152,7 @@ func TestTunnelClosesOnShutdown(t *testing.T) {
 
 func TestIdleConnCloseDoesNotDoubleCloseUnderlyingConn(t *testing.T) {
 	ps := NewProxyServer(0, bus.New(1), nil, nil)
+	ps.allowLoopbackForTest = true
 	c1, c2 := net.Pipe()
 	defer c2.Close()
 	if !ps.ownConnection(context.Background(), c1) {
@@ -173,6 +175,7 @@ func TestIdleConnCloseDoesNotDoubleCloseUnderlyingConn(t *testing.T) {
 
 func TestOwnConnectionRejectsAfterCloseConnections(t *testing.T) {
 	ps := NewProxyServer(0, bus.New(1), nil, nil)
+	ps.allowLoopbackForTest = true
 	ps.closeConnections()
 	c1, c2 := net.Pipe()
 	defer c2.Close()
@@ -194,6 +197,7 @@ func startRouteProxyWithUpstreamCA(t *testing.T, upstreamCert *x509.Certificate)
 		t.Fatal(err)
 	}
 	ps := NewProxyServer(0, bus.New(16), caMgr, testProxyEngine(t, "monitor"))
+	ps.allowLoopbackForTest = true
 	ps.SetInspectHosts([]string{"127.0.0.1"})
 	upstreamRoots := x509.NewCertPool()
 	upstreamRoots.AddCert(upstreamCert)

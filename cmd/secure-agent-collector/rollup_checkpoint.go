@@ -32,14 +32,56 @@ type nodeCheckpoint struct {
 	Applied       []appliedDelivery         `json:"applied,omitempty"`
 }
 
+func (s *Store) snapshotNode(nodeID string) (nodeCheckpoint, bool) {
+	rt, ok := s.nodes[nodeID]
+	if !ok || rt == nil {
+		return nodeCheckpoint{}, false
+	}
+	return nodeCheckpoint{
+		State: rt.state, Recent: rt.recent, Sessions: rt.sessions, LastTrace: rt.lastTrace,
+		MaxSeq: rt.maxSeq, Holes: rt.holes, RetiredBoots: rt.retiredBoots,
+		ConfirmedGaps: rt.confirmedGaps, Applied: rt.applied,
+	}, true
+}
+
+func (s *Store) restoreNode(id string, node nodeCheckpoint) error {
+	if node.State == nil || node.State.NodeID != id {
+		return fmt.Errorf("invalid checkpoint state for node %q", id)
+	}
+	rt := &nodeRuntime{
+		state: node.State, recent: node.Recent, sessions: node.Sessions, lastTrace: node.LastTrace,
+		maxSeq: node.MaxSeq, holes: node.Holes, retiredBoots: node.RetiredBoots,
+		confirmedGaps: node.ConfirmedGaps, applied: node.Applied,
+	}
+	// Apply the normal eviction rules, then release the backing storage
+	// of maps that were oversized when decoded.
+	sessionCount, traceCount := len(rt.sessions), len(rt.lastTrace)
+	rt.boundSessions("")
+	rt.boundTraces()
+	if sessionCount > maxNodeSessions {
+		rt.sessions = make(map[string]sessionPayload, len(node.Sessions))
+		maps.Copy(rt.sessions, node.Sessions)
+	}
+	if traceCount > maxNodeSessions {
+		rt.lastTrace = make(map[string]tracePayload, len(node.LastTrace))
+		maps.Copy(rt.lastTrace, node.LastTrace)
+	}
+	if len(rt.applied) > 0 {
+		rt.appliedAt = make(map[deliveryKey]time.Time, len(rt.applied))
+		for _, entry := range rt.applied {
+			rt.appliedAt[entry.Key] = entry.At
+		}
+	}
+	s.nodes[id] = rt
+	return nil
+}
+
 func (s *Store) saveCheckpoint(root *os.Root, node string, through int) error {
 	checkpoint := rollupCheckpoint{Through: through, Nodes: make(map[string]nodeCheckpoint)}
-	for id, rt := range s.nodes {
+	for id := range s.nodes {
 		if sanitize(id) == node {
-			checkpoint.Nodes[id] = nodeCheckpoint{
-				State: rt.state, Recent: rt.recent, Sessions: rt.sessions, LastTrace: rt.lastTrace,
-				MaxSeq: rt.maxSeq, Holes: rt.holes, RetiredBoots: rt.retiredBoots,
-				ConfirmedGaps: rt.confirmedGaps, Applied: rt.applied,
+			if snap, ok := s.snapshotNode(id); ok {
+				checkpoint.Nodes[id] = snap
 			}
 		}
 	}
@@ -85,34 +127,12 @@ func (s *Store) restoreCheckpoint(root *os.Root, name string) (int, error) {
 		return 0, errors.New("invalid rollup checkpoint")
 	}
 	for id, node := range cp.Nodes {
-		if node.State == nil || node.State.NodeID != id || sanitize(id)+checkpointSuffix != name {
+		if sanitize(id)+checkpointSuffix != name {
 			return 0, fmt.Errorf("invalid checkpoint state for node %q", id)
 		}
-		rt := &nodeRuntime{
-			state: node.State, recent: node.Recent, sessions: node.Sessions, lastTrace: node.LastTrace,
-			maxSeq: node.MaxSeq, holes: node.Holes, retiredBoots: node.RetiredBoots,
-			confirmedGaps: node.ConfirmedGaps, applied: node.Applied,
+		if err := s.restoreNode(id, node); err != nil {
+			return 0, err
 		}
-		// Apply the normal eviction rules, then release the backing storage
-		// of maps that were oversized when decoded.
-		sessionCount, traceCount := len(rt.sessions), len(rt.lastTrace)
-		rt.boundSessions("")
-		rt.boundTraces()
-		if sessionCount > maxNodeSessions {
-			rt.sessions = make(map[string]sessionPayload, len(node.Sessions))
-			maps.Copy(rt.sessions, node.Sessions)
-		}
-		if traceCount > maxNodeSessions {
-			rt.lastTrace = make(map[string]tracePayload, len(node.LastTrace))
-			maps.Copy(rt.lastTrace, node.LastTrace)
-		}
-		if len(rt.applied) > 0 {
-			rt.appliedAt = make(map[deliveryKey]time.Time, len(rt.applied))
-			for _, entry := range rt.applied {
-				rt.appliedAt[entry.Key] = entry.At
-			}
-		}
-		s.nodes[id] = rt
 	}
 	return cp.Through, nil
 }

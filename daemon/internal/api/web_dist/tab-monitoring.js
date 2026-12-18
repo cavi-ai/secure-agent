@@ -46,15 +46,44 @@ function monitoringPath(path = {}, key, stale = false) {
   return neutral('Unknown', 'This source did not provide a recognized observation state.');
 }
 
-function monitoringStateHTML(state) {
-  return html`<span class="monitoring-state ${state.tone}"><span aria-hidden="true"></span>${state.label}</span>`;
+function monitoringPathCode(path = {}, stale = false) {
+  if (stale || path.state === 'stale') return 'stale';
+  if (path.state === 'unsupported' || path.supported === false) return 'unsupported';
+  if (['observed', 'not-observed', 'unattributed', 'off'].includes(path.state)) return path.state;
+  return 'unknown';
+}
+
+function monitoringStateHTML(state, code = '') {
+  return html`<span class="monitoring-state ${state.tone}"${raw(code ? ` data-path-state="${escapeHTML(code)}"` : '')}><span aria-hidden="true"></span>${state.label}</span>`;
 }
 
 function monitoringRowHTML(row, selected, stale) {
   const state = monitoringPath(row.trace, 'trace', stale);
+  const code = row.id ? monitoringPathCode(row.trace, stale) : 'unattributed';
+  const sub = row.id
+    ? (row.title === 'Workspace not identified' ? `${harnessMeta(row.harness).label} · ${sessionShort(row.id)}` : harnessMeta(row.harness).label)
+    : `${harnessMeta(row.harness).label} · Process ${row.root_pid}`;
   return html`<button type="button" class="monitoring-row" data-monitoring-key="${row.key}" aria-pressed="${row.key === selected}" aria-controls="monitoring-detail">
-    ${raw(harnessChipHTML(row.harness))}<span class="monitoring-row-name"><strong title="${row.title}">${row.title}</strong><span>${harnessMeta(row.harness).label}${row.id ? '' : ` · Process ${row.root_pid}`}</span></span>
-    ${raw(monitoringStateHTML(row.id ? state : { label: 'Not linked', tone: 'neutral' }))}</button>`;
+    ${raw(harnessChipHTML(row.harness))}<span class="monitoring-row-name"><strong title="${row.title}">${row.title}</strong><span>${sub}</span></span>
+    ${raw(monitoringStateHTML(row.id ? state : { label: 'Not linked', tone: 'neutral' }, code))}</button>`;
+}
+
+function monitoringSummaryHTML(model) {
+  const linked = model.rows.filter(r => r.id);
+  const total = linked.length;
+  const pct = n => total > 0 ? Math.round((n / total) * 100) : 0;
+  const ratio = key => {
+    const obs = linked.filter(r => r[key]?.state === 'observed').length;
+    return { obs, total, p: pct(obs) };
+  };
+  const guard = ratio('guard'), trace = ratio('trace'), payload = ratio('payload');
+  const meter = (label, r) => html`<div class="monitoring-meter">
+    <div class="monitoring-meter-head"><span>${label}${model.stale ? ' · last known' : ''}</span><b>${r.obs}/${r.total}</b></div>
+    <div class="monitoring-meter-track">${model.stale ? '' : raw(html`<span class="monitoring-meter-fill" data-w="${r.p}"></span>`)}</div>
+  </div>`;
+  return html`<div class="monitoring-kpi"><span>Linked sessions</span><strong>${model.linkedCount}</strong></div>
+    <div class="monitoring-kpi"><span>Other detections</span><strong class="${model.unlinkedCount ? 'is-warn' : ''}">${model.unlinkedCount}</strong></div>
+    ${raw(meter('Guard observed', guard))}${raw(meter('Activity observed', trace))}${raw(meter('Payload observed', payload))}`;
 }
 
 function monitoringDetailHTML(row, model) {
@@ -62,20 +91,21 @@ function monitoringDetailHTML(row, model) {
     <p>${model.available ? 'Select an item to review its own observations and identity.' : 'Sessions appear here once the daemon reports their observations.'}</p></div>`;
   const paths = [['guard', 'File guard', 'shield'], ['trace', 'Recorded activity', 'activity'], ['payload', 'Traffic inspection', 'globe']];
   const identity = row.id ? 'Session linked' : 'Session not linked';
-  return html`<header class="monitoring-detail-heading">${raw(harnessChipHTML(row.harness))}<div><h2>${row.title}</h2><p>${harnessMeta(row.harness).label}<span class="monitoring-identity-state">${identity}</span></p></div></header>
+  return html`<header class="monitoring-detail-heading">${raw(harnessChipHTML(row.harness))}<div><h2>${row.title}</h2><p>${harnessMeta(row.harness).label}<span class="monitoring-identity-state" data-linked="${row.id ? 'true' : 'false'}">${identity}</span></p></div></header>
     ${!row.id ? raw('<p class="monitoring-unlinked-note">This is a detected process, not an identified session. Its working directory may belong to a plugin or helper. Session-specific evidence cannot be credited until identity is resolved.</p>') : ''}
     <div class="monitoring-paths">${paths.map(([key, title, icon]) => {
       const source = row[key] || {};
       const path = !row.id && source.supported !== false && source.state !== 'off'
         ? { ...source, state: 'unattributed', last_seen: '' } : source;
       const state = monitoringPath(path, key, model.stale);
-      return raw(html`<article class="monitoring-path" data-monitoring-path="${key}"><svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg><h3>${title}</h3><div>${raw(monitoringStateHTML(state))}<p>${state.detail || ''}</p>${path.last_seen ? raw(html`<time datetime="${path.last_seen}">Last observed ${new Date(path.last_seen).toLocaleString()}</time>`) : ''}</div></article>`);
+      const code = monitoringPathCode(path, model.stale);
+      return raw(html`<article class="monitoring-path" data-monitoring-path="${key}" data-path-state="${code}"><svg class="icon" aria-hidden="true"><use href="#i-${icon}"/></svg><h3>${title}</h3><div>${raw(monitoringStateHTML(state, code))}<p>${state.detail || ''}</p>${path.last_seen ? raw(html`<time datetime="${path.last_seen}">Last observed ${new Date(path.last_seen).toLocaleString()}</time>`) : ''}</div></article>`);
     })}</div>
-    <p class="monitoring-caveat">An observation does not prove every tool call is guarded. Machine-wide traffic does not establish this session’s inspection.</p>
     ${row.id ? raw(html`<button type="button" id="monitoring-open" class="btn btn-primary monitoring-open" data-monitoring-action="open"${model.stale ? ' disabled' : ''}>Open session evidence<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>${model.stale ? raw('<p class="monitoring-muted">Refresh observations before opening current session evidence.</p>') : ''}`) : ''}
     <details class="monitoring-identity" id="monitoring-identity"><summary id="monitoring-identity-summary">Identity and technical details</summary><dl>
       ${[['Session', row.id || 'Not identified'], ['Harness', row.harness], ['Workspace', row.workspace && row.workspace !== '/' ? row.workspace : 'Not identified'], ['Root process', String(row.root_pid)], ['Attribution', row.identity_basis || 'unresolved'], ['Branch', row.session?.branch || 'Not recorded']].map(([name, value]) => raw(html`<div><dt>${name}</dt><dd>${value}</dd></div>`))}
-      </dl><details id="monitoring-source"><summary id="monitoring-source-summary">Source observation details</summary>${paths.map(([key, title]) => raw(html`<p><strong>${title}</strong> ${row[key]?.detail || 'No detail provided.'}</p>`))}</details></details>`;
+      </dl><details id="monitoring-source"><summary id="monitoring-source-summary">Source observation details</summary>${paths.map(([key, title]) => raw(html`<p><strong>${title}</strong> ${row[key]?.detail || 'No detail provided.'}</p>`))}</details></details>
+    <p class="monitoring-caveat">An observation does not prove every tool call is guarded. Machine-wide traffic does not establish this session’s inspection.</p>`;
 }
 
 function createMonitoringController({ root, data, health, openSession, retry, openTraffic, openDiagnostics }) {
@@ -114,6 +144,14 @@ function createMonitoringController({ root, data, health, openSession, retry, op
     if (notes) {
       notes.hidden = current.notes.length === 0;
       paint('monitoring-note-list', current.notes.map(item => html`<li><strong>${item.title}</strong><p>${item.detail || ''}</p>${raw(item.kind === 'uninspected_egress' ? '<button type="button" class="link-btn" data-action="open-uninspected">Review endpoints</button>' : '<button type="button" class="link-btn" data-monitoring-action="diagnostics">Inspect monitoring</button>')}</li>`).join(''));
+    }
+    const summaryEl = element('monitoring-summary');
+    if (summaryEl) {
+      summaryEl.hidden = !current.available;
+      if (current.available) {
+        paint('monitoring-summary', monitoringSummaryHTML(current));
+        if (typeof applyInlineMetrics === 'function' && summaryEl.querySelectorAll) applyInlineMetrics(summaryEl);
+      }
     }
     element('monitoring-count').textContent = `Linked sessions · ${current.linkedCount}${current.stale ? ' · last known' : ''}`;
     paint('monitoring-sessions', current.linked.map(item => monitoringRowHTML(item, selected, current.stale)).join('') || html`<p class="monitoring-muted">${query ? 'No linked sessions match your search.' : 'No running session has been linked yet.'}</p>`);

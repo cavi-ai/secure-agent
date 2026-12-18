@@ -156,12 +156,15 @@ final class HookRefreshTests: XCTestCase {
 
     /// secret_guard.py reads its rules from guard-rules.json beside it; the
     /// plugin manifest is not a hook file.
-    func testRefreshInstallsTheGuardRules() throws {
+    func testRefreshInstallsDependenciesBeforeEntrypoints() throws {
         write(bundled + "/secret_guard.py", "guard")
         write(bundled + "/guard-rules.json", #"{"rules":[]}"#)
+        write(bundled + "/guard_rules.py", "guard rules")
+        write(bundled + "/daemon_client.py", "daemon client")
+        write(bundled + "/harness_guard.py", "adapter")
         write(bundled + "/hooks.json", "{}")
         let refreshed = try HookRegistry.refreshInstalledHooks(bundledDir: bundled, installedDir: installed)
-        XCTAssertEqual(refreshed, ["guard-rules.json", "secret_guard.py"])
+        XCTAssertEqual(refreshed, ["daemon_client.py", "guard-rules.json", "guard_rules.py", "secret_guard.py", "harness_guard.py"])
         XCTAssertFalse(fm.fileExists(atPath: installed + "/hooks.json"))
     }
 

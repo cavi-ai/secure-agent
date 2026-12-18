@@ -173,6 +173,8 @@ func ClassifyProxyHit(detail string) (rule, sub string, severity int) {
 		rule, sub, severity = "proxy-untrusted-egress-monitored", "untrusted-egress", 2
 	case strings.HasPrefix(detail, "proxy-secret-leak"):
 		rule = "proxy-secret-leak"
+	case strings.HasPrefix(detail, "proxy-prompt-injection:header-removed:"):
+		rule, sub = "proxy-prompt-injection", model.EvidenceSubStrippedResponseHeader
 	case strings.HasPrefix(detail, "proxy-prompt-injection"):
 		rule = "proxy-prompt-injection"
 	case strings.HasPrefix(detail, "proxy-inspection-incomplete:"):

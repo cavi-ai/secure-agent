@@ -35,13 +35,14 @@ function renderAgents() {
   // tree roots only; a row reads it from the root of its own tree.
   const roots = new Map(((SA.t.status && SA.t.status.trees) || []).filter(t => t && t.root).map(t => [Number(t.root.pid), t.root]));
   const isOpen = (key, dflt) => (Object.prototype.hasOwnProperty.call(SA.agentGroupOpen, key) ? !!SA.agentGroupOpen[key] : dflt);
+  const totalRss = groups.reduce((sum, grp) => sum + agentGroupTotals(grp).rss, 0);
   const parts = visible.length
-    ? visible.map(g => ({ key: 'group:' + g.key, html: agentGroupHTML(g, now, isOpen(g.key, true), SA.agentTreeOpen, SA.expanded, roots) }))
+    ? visible.map(g => ({ key: 'group:' + g.key, html: agentGroupHTML(g, now, isOpen(g.key, true), SA.agentTreeOpen, SA.expanded, roots, totalRss) }))
     : agentGroups.length
       ? [{ key: 'empty:nomatch', html: html`<div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>No agents match — <button type="button" class="link-btn" data-action="clear-harness-filter">clear the filter</button></span></div>` }]
       : [{ key: 'empty:infra-only', html: html`<div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>No agents running — only infrastructure below</span></div>` }];
   if (infra.length) {
-    parts.push({ key: 'infra', html: html`<section class="agent-infra" aria-label="Infrastructure"><h3 class="agent-infra-head">Infrastructure <span>IDEs and model servers — not counted as agents</span></h3>${infra.map(g => raw(agentGroupHTML(g, now, isOpen(g.key, false), SA.agentTreeOpen, SA.expanded, roots)))}</section>` });
+    parts.push({ key: 'infra', html: html`<section class="agent-infra" aria-label="Infrastructure"><h3 class="agent-infra-head">Infrastructure <span>IDEs and model servers — not counted as agents</span></h3>${infra.map(g => raw(agentGroupHTML(g, now, isOpen(g.key, false), SA.agentTreeOpen, SA.expanded, roots, totalRss)))}</section>` });
   }
   patchList(container, parts, { key: p => p.key, html: p => p.html });
 }
@@ -49,11 +50,12 @@ function renderAgents() {
 // One harness group: mark + display name, then instances, processes, RSS,
 // CPU and last seen over the instances shown; leftovers get a bulk kill. The
 // first 8 instances list, then Show more (expanded holds opened groups).
-function agentGroupHTML(g, now, open, treeOpen, expanded, roots) {
+function agentGroupHTML(g, now, open, treeOpen, expanded, roots, totalRss = 0) {
   const t = agentGroupTotals(g);
   const rss = fmtRSS(t.rss);
   const cpu = fmtCPU(t.cpu);
   const seen = t.lastSeen ? fmtAge(t.lastSeen, now) : '';
+  const rssPct = totalRss > 0 && t.rss > 0 ? Math.max(4, Math.min(100, (t.rss / totalRss) * 100)).toFixed(1) : '';
   // One separator between every fact in the family header.
   const facts = [
     html`${t.instances} ${t.instances === 1 ? 'instance' : 'instances'}`,
@@ -70,13 +72,14 @@ function agentGroupHTML(g, now, open, treeOpen, expanded, roots) {
       <summary class="agent-group-head">
         <span class="agent-group-title">${raw(harnessChipHTML(g.key, { label: true }))}</span>
         <span class="agent-group-meta">
+          ${rssPct ? raw(html`<span class="agent-mem-bar" title="Memory share of running agents"><span class="agent-mem-fill" data-w="${rssPct}"></span></span>`) : ''}
           <span class="agent-meta-item">${raw(facts)}</span>
           ${t.orphans ? raw(html`<span class="agent-orphan-count">${t.orphans} leftover</span>`) : ''}
           ${raw(orphanBtn)}
         </span>
       </summary>
       <div class="agent-instances">
-        ${raw(cappedList(g.instances, 8, inst => agentInstanceHTML(inst, now, treeOpen, roots), 'agents:' + g.key, expanded).html)}
+        ${raw(cappedList(g.instances, 8, inst => agentInstanceHTML(inst, now, treeOpen, roots, t.rss), 'agents:' + g.key, expanded).html)}
       </div>
     </details>`;
 }
@@ -85,13 +88,15 @@ function agentGroupHTML(g, now, open, treeOpen, expanded, roots) {
 // beside it, leftover badge, activity, RSS of its tree, kill; helper
 // processes sit behind a disclosure. roots maps a pid to its /status tree
 // root, which carries the session join (" · <agent>" via sessionTitle).
-function agentInstanceHTML(inst, now, treeOpen, roots) {
+function agentInstanceHTML(inst, now, treeOpen, roots, groupRss = 0) {
   const a = inst.root;
   const joined = roots && roots.get(Number(a.pid));
   const title = sessionTitle(joined ? { ...a, ...joined } : a, a.cwd) || harnessMeta(a.name).label;
   const seenAge = a.last_seen_at ? fmtAge(a.last_seen_at, now) : '';
   const stale = a.last_seen_at ? (now - Date.parse(a.last_seen_at)) > 10 * 60 * 1000 : true;
-  const rss = fmtRSS([a, ...inst.children].reduce((n, p) => n + Number(p.rss_bytes || 0), 0));
+  const instRss = [a, ...inst.children].reduce((n, p) => n + Number(p.rss_bytes || 0), 0);
+  const rss = fmtRSS(instRss);
+  const instPct = groupRss > 0 && instRss > 0 ? Math.max(4, Math.min(100, (instRss / groupRss) * 100)).toFixed(1) : '';
   const n = inst.children.length;
   const tree = n
     ? html`<details class="session-helpers agent-tree" data-pid="${a.pid}"${treeOpen[a.pid] ? ' open' : ''}><summary class="session-helpers-sum">${n} helper process${n === 1 ? '' : 'es'}</summary>${inst.children.map(c => raw(renderProcessRow(c, now, true)))}</details>`
@@ -105,6 +110,7 @@ function agentInstanceHTML(inst, now, treeOpen, roots) {
           ${a.is_orphan ? raw('<span class="agent-status orphan">leftover</span>') : ''}
           ${raw(seenAge ? html`<span class="agent-meta-item agent-lastseen" title="last event ${a.last_seen_at}">active ${seenAge} ago</span>` : '<span class="agent-meta-item agent-lastseen">no activity</span>')}
           ${rss ? raw(html`<span class="agent-meta-item">${rss}</span>`) : ''}
+          ${instPct ? raw(html`<span class="agent-mem-bar sm" aria-hidden="true"><span class="agent-mem-fill" data-w="${instPct}"></span></span>`) : ''}
           </div>
         </div>
         <button type="button" class="btn btn-danger btn-sm" data-action="kill" data-pid="${a.pid}" data-started="${a.started_at || ''}" data-family="${a.name || ''}"><svg class="icon"><use href="#i-power"/></svg><span>Terminate</span></button>

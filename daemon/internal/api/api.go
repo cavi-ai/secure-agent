@@ -92,13 +92,7 @@ type API struct {
 	// stopIntent backs POST /daemon/stop-intent (stopintent.go).
 	stopIntent func() (recordedAt, validUntil time.Time, err error)
 
-	fwEngine      *firewall.Engine
-	fwModes       *firewall.ModeStore
-	fwReload      func() error
-	fwIngest      func() ([]string, error)
-	fwSources     *firewall.SourceStore
-	fwBaseSources []string
-
+	firewallHandlers
 	guardHandlers
 	worktreeHandlers
 	sysAgentHandlers
@@ -315,9 +309,10 @@ type DoctorDeps struct {
 // WorkspaceDeps serve /worktrees, /cleanup and /agent/* (optional; unwired
 // answers 503).
 type WorkspaceDeps struct {
-	ClassifierStatus func(context.Context) advisor.ClassifierHealth
-	Worktrees        *worktreehunter.Hunter
-	Clutter          *clutter.Clutter
+	ClassifierStatus   func(context.Context) advisor.ClassifierHealth
+	ClassifyDiscussion func(context.Context, string, string) advisor.RoutingDecision
+	Worktrees          *worktreehunter.Hunter
+	Clutter            *clutter.Clutter
 	// Asker resumes a worktree's owning agent for /worktrees/ask.
 	Asker    *agentask.Asker
 	SysAgent *sysagent.Agent
@@ -347,12 +342,6 @@ func New(d Deps) *API {
 		resources:       d.Resources.Snapshot,
 		resourceControl: d.Resources.Control,
 		resourcePolicy:  d.Resources.PolicyUpdater,
-		fwEngine:        d.Firewall.Engine,
-		fwModes:         d.Firewall.Modes,
-		fwReload:        d.Firewall.Reload,
-		fwIngest:        d.Firewall.Ingest,
-		fwSources:       d.Firewall.Sources,
-		fwBaseSources:   d.Firewall.BaseSources,
 		shellReviews:    d.Guard.ShellReviews,
 		correlator:      d.Policy.Correlator,
 		allowlist:       d.Policy.Allowlist,
@@ -376,6 +365,16 @@ func New(d Deps) *API {
 		tcpClientPID:    d.System.TCPClientPID,
 		openPath:        d.System.OpenPath,
 		stopIntent:      d.StopIntent,
+	}
+	a.firewallHandlers = firewallHandlers{
+		fwEngine:      d.Firewall.Engine,
+		fwModes:       d.Firewall.Modes,
+		fwReload:      d.Firewall.Reload,
+		fwIngest:      d.Firewall.Ingest,
+		fwSources:     d.Firewall.Sources,
+		fwBaseSources: d.Firewall.BaseSources,
+		store:         d.Store,
+		writeMu:       &a.policyWriteMu,
 	}
 	a.guardHandlers.guardBroker = d.Guard.Broker
 	a.guardHandlers.guardIdentity = d.Guard.Identity
@@ -403,6 +402,7 @@ func New(d Deps) *API {
 	a.worktreeHandlers.store = d.Store
 	a.worktreeHandlers.openPath = a.openPath
 	a.sysAgentHandlers.classifierStatus = d.Workspace.ClassifierStatus
+	a.sysAgentHandlers.classifyDiscussion = d.Workspace.ClassifyDiscussion
 	a.sysAgentHandlers.sysAgent = d.Workspace.SysAgent
 	a.sysAgentHandlers.store = d.Store
 	a.sysAgentHandlers.worktrees = d.Workspace.Worktrees
@@ -1086,7 +1086,7 @@ type incidentStatusRequest struct {
 	Note   string `json:"note,omitempty"`
 }
 
-// maxAPIBodyBytes bounds every JSON body the control API accepts. The socket
+// maxAPIBodyBytes is the default bound for control API bodies. The socket
 // is same-uid local, but an unbounded decode still lets any local process pin
 // daemon memory by streaming garbage at a POST endpoint.
 const maxAPIBodyBytes = 1 << 20 // 1 MiB
@@ -1277,7 +1277,18 @@ func (a *API) handleAdvisorDiscover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	servers := advisor.DiscoverServers()
+	var extra []string
+	if a.configPath != "" {
+		if cfg, err := config.Load(a.configPath); err == nil {
+			for _, ep := range []string{cfg.Advisor.Endpoint, cfg.SystemAgent.Endpoint} {
+				if ep != "" {
+					extra = append(extra, ep)
+				}
+			}
+			extra = append(extra, cfg.LocalInference.Endpoints...)
+		}
+	}
+	servers := advisor.DiscoverServersWith(extra)
 	machine := advisor.MachineProfile()
 	w.Header().Set("Content-Type", "application/json")
 	writeJSON(w, map[string]any{

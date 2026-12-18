@@ -35,15 +35,19 @@ extension SettingsView {
                 selectedModel = model
             }
         }
-        if persisted.mode == nil, let recommendation = setup.advisorDiscovery.recommended {
-            let choice = SetupManager.advisorChoice(for: recommendation)
-            advisorMode = choice.mode
-            if choice.mode == .managed {
-                selectedManagedModel = choice.model
-            } else {
-                selectedServerID = AdvisorPreferences.normalizedLoopback(choice.endpoint ?? "") ?? (choice.endpoint ?? "")
-                if let endpoint = choice.endpoint { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
-                selectedModel = choice.model
+        if persisted.mode == nil {
+            if let recommendation = setup.advisorDiscovery.recommended {
+                let choice = SetupManager.advisorChoice(for: recommendation)
+                advisorMode = choice.mode
+                if choice.mode == .managed {
+                    selectedManagedModel = choice.model
+                } else {
+                    selectedServerID = AdvisorPreferences.normalizedLoopback(choice.endpoint ?? "") ?? (choice.endpoint ?? "")
+                    if let endpoint = choice.endpoint { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
+                    selectedModel = choice.model
+                }
+            } else if setup.advisorDiscovery.servers.contains(where: { $0.models.contains(where: AdvisorModelList.isChat) }) {
+                advisorMode = .existing
             }
         }
         fillEmptyAdvisorSelections()
@@ -125,14 +129,23 @@ extension SettingsView {
     }
 
     private func serverChoice(_ srv: DiscoveredServerModel, selected: Bool) -> some View {
-        let name = srv.kind == "ollama" ? "Ollama" : "Local server"
-        let address = AdvisorPreferences.displayAddress(srv.endpoint)
-        let count = srv.models.count
-        return Button {
-            serverAddressDraft = address
+        serverChoiceCard(srv, selected: selected, idPrefix: "settings.analysis") {
+            serverAddressDraft = AdvisorPreferences.displayAddress(srv.endpoint)
             selectedServerID = AdvisorPreferences.normalizedLoopback(srv.endpoint) ?? srv.endpoint
             selectedModel = AdvisorModelList.preferred(in: srv.models, keeping: selectedModel)
-        } label: {
+        }
+    }
+
+    func serverChoiceCard(_ srv: DiscoveredServerModel, selected: Bool, idPrefix: String, onSelect: @escaping () -> Void) -> some View {
+        let name = switch srv.kind {
+        case "ollama": "Ollama"
+        case "mlx-agent": "mlx-agent"
+        case "mlx-lm": "MLX-LM"
+        default: "Local server"
+        }
+        let address = AdvisorPreferences.displayAddress(srv.endpoint)
+        let count = srv.models.count
+        return Button(action: onSelect) {
             HStack(spacing: 10) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                     .foregroundStyle(selected ? Color.brand : Color.secondary)
@@ -149,7 +162,7 @@ extension SettingsView {
         .buttonStyle(.plain)
         .accessibilityLabel("\(name), \(address), \(count) models")
         .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
-        .accessibilityIdentifier("settings.analysis.server.\(address)")
+        .accessibilityIdentifier("\(idPrefix).server.\(address)")
     }
 
     @ViewBuilder
@@ -223,7 +236,7 @@ extension SettingsView {
             } else {
                 Section("Existing server") {
                     if discovery.servers.isEmpty {
-                        Text("No server answered on the usual Ollama, MLX, or LM Studio ports. Enter an address on this Mac, or start one and recheck.")
+                        Text("No server answered on the usual Ollama, mlx-agent, MLX-LM, LM Studio, or custom ports. Enter an address on this Mac, or start one and recheck.")
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {

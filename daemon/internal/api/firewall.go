@@ -5,11 +5,23 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/firewall"
 	"github.com/cavi-ai/secure-agent/daemon/internal/store"
 )
+
+type firewallHandlers struct {
+	fwEngine      *firewall.Engine
+	fwModes       *firewall.ModeStore
+	fwReload      func() error
+	fwIngest      func() ([]string, error)
+	fwSources     *firewall.SourceStore
+	fwBaseSources []string
+	store         *store.Store
+	writeMu       *sync.Mutex
+}
 
 type fwModeRequest struct {
 	Rule string `json:"rule"`
@@ -17,32 +29,34 @@ type fwModeRequest struct {
 	Mode string `json:"mode"` // "monitor" | "block"
 }
 
-func (a *API) applyRuleMode(rule, mode string) error {
-	prevMode := a.fwEngine.RuleMode(rule).String()
+func (h *firewallHandlers) applyRuleMode(rule, mode string) error {
+	prevMode := h.fwEngine.RuleMode(rule).String()
 	if prevMode == mode {
 		return nil
 	}
-	if a.fwModes != nil {
-		if err := a.fwModes.Set(rule, mode); err != nil {
+	if h.fwModes != nil {
+		if err := h.fwModes.Set(rule, mode); err != nil {
 			return err
 		}
 	}
-	a.fwEngine.SetRuleMode(rule, firewall.ParseMode(mode))
-	a.store.PutAudit(store.AuditEntry{Action: "rule-mode", Rule: rule, FromMode: prevMode, ToMode: mode})
+	h.fwEngine.SetRuleMode(rule, firewall.ParseMode(mode))
+	h.store.PutAudit(store.AuditEntry{Action: "rule-mode", Rule: rule, FromMode: prevMode, ToMode: mode})
 	return nil
 }
 
 // handleFirewallMode promotes or demotes a firewall rule at runtime and persists
 // the override so it survives a restart. With {"type":"vendor-key","mode":"block"}
 // and no rule, every configured pattern of that secret type is promoted.
-func (a *API) handleFirewallMode(w http.ResponseWriter, r *http.Request) {
-	a.policyWriteMu.Lock()
-	defer a.policyWriteMu.Unlock()
+func (h *firewallHandlers) handleFirewallMode(w http.ResponseWriter, r *http.Request) {
+	if h.writeMu != nil {
+		h.writeMu.Lock()
+		defer h.writeMu.Unlock()
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if a.fwEngine == nil {
+	if h.fwEngine == nil {
 		http.Error(w, "firewall not enabled", http.StatusServiceUnavailable)
 		return
 	}
@@ -55,15 +69,15 @@ func (a *API) handleFirewallMode(w http.ResponseWriter, r *http.Request) {
 
 	ids := []string{req.Rule}
 	if req.Rule == "" {
-		ids = a.fwEngine.RuleIDsOfType(req.Type)
+		ids = h.fwEngine.RuleIDsOfType(req.Type)
 	}
 	promoted := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if id == "" {
 			continue
 		}
-		prev := a.fwEngine.RuleMode(id).String()
-		if err := a.applyRuleMode(id, req.Mode); err != nil {
+		prev := h.fwEngine.RuleMode(id).String()
+		if err := h.applyRuleMode(id, req.Mode); err != nil {
 			http.Error(w, fmt.Sprintf("persist failed: %v", err), http.StatusInternalServerError)
 			return
 		}
@@ -85,42 +99,42 @@ func (a *API) handleFirewallMode(w http.ResponseWriter, r *http.Request) {
 // handleFingerprintReload re-reads the persisted fingerprints and applies them
 // to the running engine, so `secure-agent fingerprint` takes effect without a
 // daemon restart.
-func (a *API) handleFingerprintReload(w http.ResponseWriter, r *http.Request) {
+func (h *firewallHandlers) handleFingerprintReload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if a.fwReload == nil {
+	if h.fwReload == nil {
 		http.Error(w, "firewall not enabled", http.StatusServiceUnavailable)
 		return
 	}
-	if err := a.fwReload(); err != nil {
+	if err := h.fwReload(); err != nil {
 		http.Error(w, fmt.Sprintf("reload failed: %v", err), http.StatusInternalServerError)
 		return
 	}
-	a.store.PutAudit(store.AuditEntry{Action: "fingerprint-reload"})
+	h.store.PutAudit(store.AuditEntry{Action: "fingerprint-reload"})
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{"status": "ok"})
 }
 
 // handleFingerprintIngest scans the configured secret sources, registers their
 // fingerprints (HMAC only), applies them live, and returns the labels registered.
-func (a *API) handleFingerprintIngest(w http.ResponseWriter, r *http.Request) {
+func (h *firewallHandlers) handleFingerprintIngest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if a.fwIngest == nil {
+	if h.fwIngest == nil {
 		http.Error(w, "firewall not enabled", http.StatusServiceUnavailable)
 		return
 	}
-	labels, err := a.fwIngest()
+	labels, err := h.fwIngest()
 	if err != nil {
 		http.Error(w, fmt.Sprintf("ingest failed: %v", err), http.StatusInternalServerError)
 		return
 	}
 	// Record the count only — never the labels, which carry source paths.
-	a.store.PutAudit(store.AuditEntry{Action: "fingerprint-ingest", Detail: fmt.Sprintf("%d secret(s) registered", len(labels))})
+	h.store.PutAudit(store.AuditEntry{Action: "fingerprint-ingest", Detail: fmt.Sprintf("%d secret(s) registered", len(labels))})
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{"status": "ok", "registered": labels})
 }
@@ -140,19 +154,19 @@ type sourceRequest struct {
 // read-only; only user-added sources can be removed. Every edit re-ingests so
 // the fingerprint set converges on the effective source list, and is audited
 // with the path (the path is the subject of the change, never a secret value).
-func (a *API) handleFirewallSources(w http.ResponseWriter, r *http.Request) {
-	if a.fwSources == nil {
+func (h *firewallHandlers) handleFirewallSources(w http.ResponseWriter, r *http.Request) {
+	if h.fwSources == nil {
 		http.Error(w, "firewall not enabled", http.StatusServiceUnavailable)
 		return
 	}
 
 	switch r.Method {
 	case http.MethodGet:
-		rows := make([]sourceRow, 0, len(a.fwBaseSources))
-		for _, s := range a.fwBaseSources {
+		rows := make([]sourceRow, 0, len(h.fwBaseSources))
+		for _, s := range h.fwBaseSources {
 			rows = append(rows, sourceRow{Source: s, Origin: "config"})
 		}
-		for _, s := range a.fwSources.Load() {
+		for _, s := range h.fwSources.Load() {
 			rows = append(rows, sourceRow{Source: s, Origin: "user"})
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -177,13 +191,13 @@ func (a *API) handleFirewallSources(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, fmt.Sprintf("invalid source: %v", err), http.StatusBadRequest)
 				return
 			}
-			if _, err := a.fwSources.Add(req.Source); err != nil {
+			if _, err := h.fwSources.Add(req.Source); err != nil {
 				http.Error(w, fmt.Sprintf("persist failed: %v", err), http.StatusInternalServerError)
 				return
 			}
-			a.store.PutAudit(store.AuditEntry{Action: "source-add", Detail: req.Source})
+			h.store.PutAudit(store.AuditEntry{Action: "source-add", Detail: req.Source})
 		case "remove":
-			removed, err := a.fwSources.Remove(req.Source)
+			removed, err := h.fwSources.Remove(req.Source)
 			if err != nil {
 				http.Error(w, fmt.Sprintf("persist failed: %v", err), http.StatusInternalServerError)
 				return
@@ -192,15 +206,15 @@ func (a *API) handleFirewallSources(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "not a user-added source (config sources are read-only)", http.StatusBadRequest)
 				return
 			}
-			a.store.PutAudit(store.AuditEntry{Action: "source-remove", Detail: req.Source})
+			h.store.PutAudit(store.AuditEntry{Action: "source-remove", Detail: req.Source})
 		}
 
 		// Re-ingest so the fingerprint set tracks the effective source list. A
 		// full re-ingest overwrites the persisted set, so a removed source's
 		// fingerprints are purged.
 		registered := 0
-		if a.fwIngest != nil {
-			labels, err := a.fwIngest()
+		if h.fwIngest != nil {
+			labels, err := h.fwIngest()
 			if err != nil {
 				http.Error(w, fmt.Sprintf("re-ingest failed: %v", err), http.StatusInternalServerError)
 				return

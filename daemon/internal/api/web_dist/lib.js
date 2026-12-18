@@ -1169,8 +1169,9 @@ function explainLines(flag, nowMs) {
   const meta = [eg && ex.subject ? fmtGap(eg.gap_seconds) + ' gap' : '', age ? age + ' ago' : '']
     .filter(Boolean).join(' · ');
   const d = assessmentDisplay(ex.assessment, ex.disposition);
+  const knownAssessment = ex.assessment && ex.assessment.risk && ex.assessment.risk !== 'unknown';
   return {
-    who, meta, what: ex.assessment ? ex.assessment.reason || '' : ex.what || '',
+    who, meta, what: ex.assessment ? (knownAssessment && ex.what ? ex.what : (ex.assessment.reason || ex.what || '')) : ex.what || '',
     verdict: (d.text || '') + (!ex.assessment && d.why ? ': ' + d.why : ''),
     state: d.text || '', why: ex.assessment ? '' : d.why || '',
     cls: DISPOSITION_CLASS[d.state] || 'disp-warning',
@@ -1202,7 +1203,11 @@ function assessmentHTML(a) {
   const controls = { unknown: 'Control outcome unknown', blocked: payload ? 'Blocked before forwarding' : 'Blocked', allowed: 'Allowed', 'observed-only': payload ? 'Observed only; delivery unknown' : 'Observed only' };
   const residual = { unknown: 'Exposure unknown', 'possible-exposure': 'Possible exposure', 'model-exposure': 'Model exposure',
     'none-established': 'No exposure established', 'transmission-attempt': 'Transmission attempt', 'external-remediation-required': 'External remediation required' };
-  const bases = { 'os-read': 'OS file read', 'model-visible-read': 'Model-visible tool read', 'same-tree-connect': 'Reader or descendant connection',
+  const bases = { 'os-read': 'OS file read', 'os-exec': 'OS command execution', 'os-write': 'OS file write',
+    'malware-alert': 'XProtect malware detection', 'proxy-response': 'Inbound proxy response inspection',
+    'proxy-policy': 'Proxy egress policy enforcement', 'proxy-coverage': 'Proxy inspection coverage limit',
+    'monitor-run': 'Daemon run lifecycle record',
+    'model-visible-read': 'Model-visible tool read', 'same-tree-connect': 'Reader or descendant connection',
     'sibling-connect': 'Sibling connection timing', 'legacy-text': 'Legacy text evidence',
     'fingerprint-payload': 'Registered secret fingerprint', 'pattern-payload': 'Typed secret pattern' };
   const facts = [reviews[a.review_state] || 'Review state unknown', residual[a.residual_risk] || 'Exposure unknown', controls[a.control] || 'Control outcome unknown'];
@@ -2304,6 +2309,8 @@ function policyListHTML(kind, rows, st) {
       const saved = mutation?.status === 'saved', unconfirmed = mutation?.status === 'unconfirmed';
       const pending = mutation?.status === 'confirming' || mutation?.status === 'saving';
       const lifetime = saved ? 'Revoked' : applicability.label;
+      const scopeState = lifetime === 'Revoked' ? 'revoked' : lifetime === 'Expired' ? 'expired'
+        : ['Session permission', 'Timed permission'].includes(lifetime) ? 'saved' : 'unknown';
       const duration = r.expires_at ? html` · Expires ${raw(localTimestampHTML(r.expires_at))}` : r.kind === 'session' && r.session_id ? html` · Session ${r.session_id}` : '';
       const feedback = saved ? html`<p role="status">Revocation saved. Other permissions may still apply; past access is unchanged.</p>`
         : unconfirmed ? html`<p role="status">Revocation not confirmed. Refresh permissions before trying again.</p><button type="button" class="link-btn" data-action="policy-refresh">Refresh permissions</button>`
@@ -2311,7 +2318,7 @@ function policyListHTML(kind, rows, st) {
       const recipient = r.destination ? ` → ${r.destination}` : '';
       const operation = r.operation.startsWith('guard:') ? 'Guarded ' + r.operation.slice(6) + ' access' : r.operation === 'read-connect' ? 'Expected read/connect activity' : 'Operation unavailable';
       return row(html`<b>${r.agent}</b> · ${operation} <code>${r.resource_path}</code>${recipient}`,
-        html`${r.workspace || 'Workspace not recorded'} · executable path ${r.reader_exe || 'Unknown'} (observed, not signature verified) · ${lifetime}${raw(duration)}<br>Saved ${raw(localTimestampHTML(r.created_at))} · Permission ${r.id}${raw(feedback)}`,
+        html`${r.workspace || 'Workspace not recorded'} · executable path ${r.reader_exe || 'Unknown'} (observed, not signature verified) · <span class="policy-scope-pill" data-scope-state="${scopeState}">${lifetime}</span>${raw(duration)}<br>Saved ${raw(localTimestampHTML(r.created_at))} · Permission ${r.id}${raw(feedback)}`,
         html`${r.session_id ? raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="permission-session" data-id="${r.id}">Inspect session</button>`) : ''}${!applicability.revoke || saved || unconfirmed || s.error ? '' : raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="revoke-scope" data-id="${r.id}"${s.loading || pending ? raw(' disabled') : ''}>Revoke</button>`)}`);
     }
     if (kind === 'guard') {
@@ -2446,4 +2453,25 @@ function nextAttentionKey(selected, previous, current) {
   if (keys.includes(selected)) return selected;
   const at = previous.indexOf(selected);
   return previous.slice(at + 1).find(key => keys.includes(key)) || keys[0] || '';
+}
+
+// createConsoleRuntime defines the shared runtime seam consumed by extracted
+// domain panel controllers so panels depend on an explicit contract rather
+// than app.js closure globals.
+function createConsoleRuntime(deps) {
+  if (!deps || typeof deps.apiFetch !== 'function' || typeof deps.markDirty !== 'function') {
+    throw new TypeError('createConsoleRuntime requires apiFetch and markDirty callbacks');
+  }
+  return Object.freeze({
+    apiFetch: deps.apiFetch,
+    markDirty: deps.markDirty,
+    renderNow: typeof deps.renderNow === 'function' ? deps.renderNow : () => {},
+    drawer: deps.drawer || { close() {}, open() {} },
+    showToast: typeof deps.showToast === 'function' ? deps.showToast : () => {},
+    confirm: typeof deps.confirm === 'function' ? deps.confirm : async () => false,
+    switchTab: typeof deps.switchTab === 'function' ? deps.switchTab : () => {},
+    getActiveTab: typeof deps.getActiveTab === 'function' ? deps.getActiveTab : () => 'home',
+    isSessionEnded: typeof deps.isSessionEnded === 'function' ? deps.isSessionEnded : () => false,
+    getTelemetryData: typeof deps.getTelemetryData === 'function' ? deps.getTelemetryData : () => ({}),
+  });
 }

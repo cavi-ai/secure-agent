@@ -164,6 +164,7 @@ var Table = []Route{
 	{Path: "/firewall/fingerprints/ingest", Handler: "API.handleFingerprintIngest", Console: true, MutatingMethods: []string{"POST"}},
 	{Path: "/firewall/sources", Handler: "API.handleFirewallSources", Console: true, MutatingMethods: []string{"POST"}},
 	{Path: "/guard/decision", Handler: "API.handleGuardDecision", Decide: true},
+	{Path: "/mcp/inspect", Handler: "API.handleMCPInspect", Decide: true},
 	{Path: "/guard/pending", Handler: "API.handleGuardPending", Response: "[]guard.Pending", Console: true},
 	{Path: "/guard/resolve", Handler: "API.handleGuardResolve", Response: "api.GuardResolveResponse", Console: true, MutatingMethods: []string{"POST"}},
 	{Path: "/guard/rules", Handler: "API.handleGuardRules", Response: "[]store.GuardRule", Console: true, MutatingMethods: []string{"POST"}},

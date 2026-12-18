@@ -1,4 +1,5 @@
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 import os
@@ -7,11 +8,79 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote
 
 import build
 import publish
+
+
+class ReleaseHost:
+    """In-memory Forgejo release host serving the four requests the publisher makes."""
+
+    def __init__(self, test, commit, repository="example/product", existing=None, unavailable=(), token="fixture-token", **state):
+        self.repository, self.commit, self.token = repository, commit, token
+        self.release = {"id": 7, "tag_name": "v1.2.3", "draft": False, "prerelease": False,
+                        "html_url": f"https://example.invalid/{repository}/releases/tag/v1.2.3", **state}
+        self.assets = dict(existing or {})
+        self.unavailable = set(unavailable)
+        self.requests, self.uploads = [], []
+        host = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                host.handle(self, "GET")
+
+            def do_POST(self):
+                host.handle(self, "POST")
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        test.addCleanup(thread.join)
+        test.addCleanup(self.server.server_close)
+        test.addCleanup(self.server.shutdown)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def handle(self, request, method):
+        self.requests.append((method, request.path))
+        body = request.rfile.read(int(request.headers.get("Content-Length") or 0))
+        if request.headers.get("Authorization") != f"token {self.token}":
+            return self.reply(request, 401, b'{"message":"invalid token"}')
+        api = f"/api/v1/repos/{self.repository}"
+        download = f"/{self.repository}/releases/download/v1.2.3/"
+        path, _, query = request.path.partition("?")
+        if method == "GET" and path == f"{api}/releases/tags/v1.2.3":
+            release = {**self.release, "assets": [{"id": index, "name": name} for index, name in enumerate(self.assets)]}
+            return self.reply(request, 200, json.dumps(release).encode())
+        if method == "GET" and path == f"{api}/tags/v1.2.3":
+            return self.reply(request, 200, json.dumps({"name": "v1.2.3", "commit": {"sha": self.commit}}).encode())
+        if method == "GET" and path.startswith(download):
+            name = unquote(path.removeprefix(download))
+            if name in self.assets and name not in self.unavailable:
+                return self.reply(request, 200, self.assets[name], "application/octet-stream")
+        if method == "POST" and path == f"{api}/releases/{self.release['id']}/assets" and query.startswith("name="):
+            if request.headers.get("Content-Type") != "application/octet-stream":
+                return self.reply(request, 415, b'{"message":"unsupported media type"}')
+            name = unquote(query.removeprefix("name="))
+            if name in self.assets:
+                return self.reply(request, 409, b'{"message":"asset exists"}')
+            self.assets[name] = body
+            self.uploads.append(name)
+            return self.reply(request, 201, json.dumps({"name": name}).encode())
+        return self.reply(request, 404, b'{"message":"not found"}')
+
+    def reply(self, request, status, body, content_type="application/json"):
+        request.send_response(status)
+        request.send_header("Content-Type", content_type)
+        request.send_header("Content-Length", str(len(body)))
+        request.end_headers()
+        request.wfile.write(body)
 
 
 class ReleaseDocumentationTests(unittest.TestCase):
@@ -31,6 +100,8 @@ class ReleaseDocumentationTests(unittest.TestCase):
         (self.root / ".git/info/exclude").write_text("dist/\n")
         self.addCleanup(patch.stopall)
         patch.object(build, "ROOT", self.root).start()
+        # Fixture requests reach the loopback host even when a proxy is configured.
+        patch.dict(os.environ, {"no_proxy": "127.0.0.1"}).start()
         self.manifest, self.epoch = build.identity("1.2.3", "v1.2.3")
         self.directory = self.root / "dist/content"
         self.directory.mkdir(parents=True)
@@ -54,11 +125,18 @@ class ReleaseDocumentationTests(unittest.TestCase):
     def checksum(self):
         self.sidecar.write_text(f"{hashlib.sha256(self.archive.read_bytes()).hexdigest()}  {self.archive.name}\n")
 
+    def host(self, **options):
+        return ReleaseHost(self, options.pop("commit", self.commit), **options)
+
+    def publish(self, host, token="fixture-token"):
+        publish.publish("v1.2.3", host.repository, self.assets, host.url, token)
+
     def test_verify_actual_tag_archive_and_default_preview_has_no_remote_calls(self):
         self.assertEqual(publish.verify_release("v1.2.3"), self.assets)
-        with patch.object(sys, "argv", ["publish.py", "--tag", "v1.2.3"]), patch.object(publish, "gh") as remote:
+        host = self.host()
+        with patch.dict(os.environ, {"FORGEJO_TOKEN": "fixture-token", "GITHUB_SERVER_URL": host.url}), patch.object(sys, "argv", ["publish.py", "--tag", "v1.2.3"]):
             publish.main()
-            remote.assert_not_called()
+        self.assertEqual(host.requests, [])
 
     def test_bad_checksum_and_wrong_embedded_commit_are_rejected(self):
         self.sidecar.write_text("invalid checksum\n")
@@ -99,68 +177,59 @@ class ReleaseDocumentationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "archive entry"):
                     publish.verify_release("v1.2.3")
 
-    def remote(self, existing=None, **state):
-        existing = existing or {}
-        release = {"tagName": "v1.2.3", "isDraft": False, "isPrerelease": False,
-                   "assets": [{"name": name} for name in existing], **state}
-        calls = []
-
-        def command(*args, **kwargs):
-            calls.append(args)
-            if args[:2] == ("release", "view"):
-                return json.dumps(release)
-            if args[0] == "api":
-                return self.commit
-            if args[:2] == ("release", "download"):
-                name = args[args.index("--pattern") + 1]
-                Path(args[args.index("--output") + 1]).write_bytes(existing[name])
-            return ""
-
-        return patch.object(publish, "gh", side_effect=command), calls
-
-    def test_uploads_only_missing_assets_and_never_clobbers(self):
-        remote, calls = self.remote({self.archive.name: self.archive.read_bytes()})
-        with remote:
-            publish.publish("v1.2.3", "example/product", self.assets)
-        uploads = [call for call in calls if call[:2] == ("release", "upload")]
-        self.assertEqual(uploads, [("release", "upload", "v1.2.3", str(self.sidecar), str(self.envelope), "--repo", "example/product")])
+    def test_upload_stores_exact_bytes_and_leaves_present_assets_untouched(self):
+        present = self.archive.read_bytes()
+        host = self.host(existing={self.archive.name: present})
+        self.publish(host)
+        self.assertEqual(host.uploads, [self.sidecar.name, self.envelope.name])
+        self.assertEqual(host.assets, {self.archive.name: present,
+                                       self.sidecar.name: self.sidecar.read_bytes(),
+                                       self.envelope.name: self.envelope.read_bytes()})
 
     def test_identical_assets_are_an_idempotent_noop(self):
-        remote, calls = self.remote({asset.name: asset.read_bytes() for asset in self.assets})
-        with remote:
-            publish.publish("v1.2.3", "example/product", self.assets)
-        self.assertFalse(any(call[:2] == ("release", "upload") for call in calls))
+        existing = {asset.name: asset.read_bytes() for asset in self.assets}
+        host = self.host(existing=existing)
+        self.publish(host)
+        self.assertEqual(host.uploads, [])
+        self.assertEqual(host.assets, existing)
 
     def test_mismatched_asset_prevents_all_uploads(self):
         for asset in self.assets:
             with self.subTest(asset=asset.name):
-                remote, calls = self.remote({asset.name: b"different bytes"})
-                with remote, self.assertRaisesRegex(ValueError, "refusing overwrite"):
-                    publish.publish("v1.2.3", "example/product", self.assets)
-                self.assertFalse(any(call[:2] == ("release", "upload") for call in calls))
+                host = self.host(existing={asset.name: b"different bytes"})
+                with self.assertRaisesRegex(ValueError, "refusing overwrite"):
+                    self.publish(host)
+                self.assertEqual(host.uploads, [])
+                self.assertEqual(host.assets, {asset.name: b"different bytes"})
 
     def test_draft_prerelease_or_mismatched_release_refuses_upload(self):
-        for state in [{"isDraft": True}, {"isPrerelease": True}, {"tagName": "v9.9.9"}]:
+        for state in [{"draft": True}, {"prerelease": True}, {"tag_name": "v9.9.9"}]:
             with self.subTest(state=state):
-                remote, calls = self.remote(**state)
-                with remote, self.assertRaisesRegex(ValueError, "published stable release"):
-                    publish.publish("v1.2.3", "example/product", self.assets)
-                self.assertFalse(any(call[:2] == ("release", "upload") for call in calls))
+                host = self.host(**state)
+                with self.assertRaisesRegex(ValueError, "published stable release"):
+                    self.publish(host)
+                self.assertEqual(host.assets, {})
 
     def test_remote_tag_change_prevents_upload(self):
-        release = {"tagName": "v1.2.3", "isDraft": False, "isPrerelease": False, "assets": []}
-        with patch.object(publish, "gh", side_effect=[json.dumps(release), "b" * 40]) as remote:
-            with self.assertRaisesRegex(ValueError, "remote product tag"):
-                publish.publish("v1.2.3", "example/product", self.assets)
-            self.assertFalse(any(call.args[:2] == ("release", "upload") for call in remote.call_args_list))
+        host = self.host(commit="b" * 40)
+        with self.assertRaisesRegex(ValueError, "remote product tag"):
+            self.publish(host)
+        self.assertEqual(host.assets, {})
 
     def test_existing_asset_download_failure_does_not_trigger_upload(self):
-        release = {"tagName": "v1.2.3", "isDraft": False, "isPrerelease": False,
-                   "assets": [{"name": self.archive.name}]}
-        with patch.object(publish, "gh", side_effect=[json.dumps(release), self.commit, ValueError("download unavailable")]) as remote:
-            with self.assertRaisesRegex(ValueError, "download unavailable"):
-                publish.publish("v1.2.3", "example/product", self.assets)
-            self.assertFalse(any(call.args[:2] == ("release", "upload") for call in remote.call_args_list))
+        present = self.archive.read_bytes()
+        host = self.host(existing={self.archive.name: present}, unavailable={self.archive.name})
+        with self.assertRaisesRegex(ValueError, r"GET /example/product/releases/download/v1\.2\.3/.* HTTP 404"):
+            self.publish(host)
+        self.assertEqual(host.uploads, [])
+        self.assertEqual(host.assets, {self.archive.name: present})
+
+    def test_rejected_token_is_an_error_that_does_not_reveal_the_token(self):
+        host = self.host()
+        with self.assertRaisesRegex(ValueError, "HTTP 401") as raised:
+            self.publish(host, token="wrong-secret-token")
+        self.assertNotIn("wrong-secret-token", str(raised.exception))
+        self.assertEqual(host.assets, {})
 
     def test_envelope_and_archive_provenance_must_match(self):
         envelope = json.loads(self.envelope.read_text())
@@ -182,26 +251,50 @@ class ReleaseDocumentationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cavi-release.json"):
             publish.verify_release("v1.2.3")
 
+    def test_publish_without_forgejo_token_exits_before_any_request(self):
+        host = self.host(repository="cavi-ai/secure-agent")
+        argv = ["publish.py", "--tag", "v1.2.3", "--repo", "cavi-ai/secure-agent", "--server", host.url, "--publish"]
+        with patch.dict(os.environ, {"no_proxy": "127.0.0.1"}, clear=True), patch.object(sys, "argv", argv), patch.object(sys, "stderr", io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit):
+                publish.main()
+        self.assertIn("FORGEJO_TOKEN", stderr.getvalue())
+        self.assertEqual(host.requests, [])
+
+    def test_github_workflow_uses_github_release_commands(self):
+        argv = ["publish.py", "--tag", "v1.2.3", "--repo", "cavi-ai/secure-agent", "--publish"]
+        environment = {"GITHUB_SERVER_URL": "https://github.com", "GH_TOKEN": "fixture-token"}
+        release = json.dumps({"tagName": "v1.2.3", "isDraft": False, "isPrerelease": False, "assets": []})
+        with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", argv), patch.object(publish, "gh", side_effect=[release, self.commit, ""]) as github:
+            publish.main()
+        self.assertEqual([call.args[:2] for call in github.call_args_list],
+                         [("release", "view"), ("api", "repos/cavi-ai/secure-agent/commits/v1.2.3"), ("release", "upload")])
+        self.assertEqual(github.call_args.args[3:-2], tuple(map(str, self.assets)))
+
     def test_notification_requires_publication_and_dispatch_token_before_remote_calls(self):
+        host = self.host(repository="cavi-ai/secure-agent")
         for args in [["--notify-cavi-home"], ["--publish", "--repo", "cavi-ai/secure-agent", "--notify-cavi-home"], ["--publish", "--repo", "example/product"]]:
-            with patch.dict(os.environ, {}, clear=True), patch.object(sys, "argv", ["publish.py", "--tag", "v1.2.3", *args]), patch.object(publish, "gh") as remote:
+            with patch.dict(os.environ, {"FORGEJO_TOKEN": "fixture-token"}, clear=True), patch.object(sys, "argv", ["publish.py", "--tag", "v1.2.3", "--server", host.url, *args]), patch.object(publish, "gh") as dispatch:
                 with self.assertRaises(SystemExit):
                     publish.main()
-                remote.assert_not_called()
+                dispatch.assert_not_called()
+        self.assertEqual(host.requests, [])
 
     def test_notification_follows_successful_publication_and_uses_verified_envelope(self):
-        remote, calls = self.remote()
-        with remote as gh, patch.dict(os.environ, {"CONSUMER_DISPATCH_TOKEN": "fixture-token"}), patch.object(sys, "argv", ["publish.py", "--tag", "v1.2.3", "--repo", "cavi-ai/secure-agent", "--publish", "--notify-cavi-home"]):
+        host = self.host(repository="cavi-ai/secure-agent")
+        assets_at_dispatch = []
+        argv = ["publish.py", "--tag", "v1.2.3", "--repo", "cavi-ai/secure-agent", "--server", host.url, "--publish", "--notify-cavi-home"]
+        environment = {"CONSUMER_DISPATCH_TOKEN": "dispatch-token", "FORGEJO_TOKEN": "fixture-token"}
+        with patch.object(publish, "gh", side_effect=lambda *args, **kwargs: assets_at_dispatch.append(sorted(host.assets))) as dispatch, patch.dict(os.environ, environment), patch.object(sys, "argv", argv):
             publish.main()
-            request = gh.call_args
-        self.assertEqual(calls[-2][:2], ("release", "upload"))
-        self.assertEqual(request.args, ("api", "--method", "POST", "repos/cavi-ai/cavi-home/dispatches", "--input", "-"))
-        self.assertEqual(json.loads(request.kwargs["body"]), {"event_type": "cavi-oss-release", "client_payload": json.loads(self.envelope.read_text())})
-        self.assertEqual(request.kwargs["token"], "fixture-token")
+        self.assertEqual(assets_at_dispatch, [sorted(asset.name for asset in self.assets)])
+        self.assertEqual(dispatch.call_args.args, ("api", "--method", "POST", "repos/cavi-ai/cavi-home/dispatches", "--input", "-"))
+        self.assertEqual(json.loads(dispatch.call_args.kwargs["body"]), {"event_type": "cavi-oss-release", "client_payload": json.loads(self.envelope.read_text())})
+        self.assertEqual(dispatch.call_args.kwargs["token"], "dispatch-token")
 
     def test_failed_publication_does_not_dispatch_and_failed_dispatch_is_an_error(self):
-        argv = ["publish.py", "--tag", "v1.2.3", "--repo", "cavi-ai/secure-agent", "--publish", "--notify-cavi-home"]
-        with patch.dict(os.environ, {"CONSUMER_DISPATCH_TOKEN": "fixture-token"}), patch.object(sys, "argv", argv):
+        argv = ["publish.py", "--tag", "v1.2.3", "--repo", "cavi-ai/secure-agent",
+                "--server", publish.DEFAULT_SERVER, "--publish", "--notify-cavi-home"]
+        with patch.dict(os.environ, {"CONSUMER_DISPATCH_TOKEN": "dispatch-token", "FORGEJO_TOKEN": "fixture-token"}), patch.object(sys, "argv", argv):
             with patch.object(publish, "publish", side_effect=ValueError("upload failed")), patch.object(publish, "notify_cavi_home") as notify:
                 with self.assertRaisesRegex(ValueError, "upload failed"):
                     publish.main()

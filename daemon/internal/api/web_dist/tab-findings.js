@@ -451,7 +451,7 @@ function needView(item, ctx) {
 function needRowHTML(v, open, nowMs) {
   const dom = 'need-' + v.key.replace(/[^A-Za-z0-9_-]/g, '_');
   const clock = clockText(v.at, nowMs);
-  const meta = html`<span class="need-meta">${v.word + (clock ? ' · ' + clock : '')}`
+  const meta = html`<span class="need-meta"><span class="need-badge">${v.word}</span>${clock ? ' · ' + clock : ''}`
     + html`${v.body ? raw('<svg class="icon need-chev" aria-hidden="true"><use href="#i-arrow"/></svg>') : ''}</span>`;
   const inner = html`${raw(harnessChipHTML(v.agent))}<span class="need-what" title="${v.what}">${v.what}</span>`
     + html`<span class="need-why">${v.why}</span>${raw(meta)}`;
@@ -692,10 +692,8 @@ function renderIncidents() {
 function renderAudit() {
   const SA = window.SA;
 
-  const vis = inspectionVisible(SA.t.status, SA.t.audit);
   const panel = document.getElementById('audit-panel');
-  if (panel) panel.hidden = !vis.audit;
-  if (!vis.audit) return;
+  if (panel) panel.hidden = false;
 
   const container = document.getElementById('audit-container');
   const badge = document.getElementById('badge-audit-count');

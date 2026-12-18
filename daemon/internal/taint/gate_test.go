@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fixture struct {
@@ -45,10 +46,22 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+func (f *fixture) taintPath(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return filepath.Join(f.gate.Dir, hex.EncodeToString(sum[:])[:32]+".json")
+}
+
 func (f *fixture) taint(t *testing.T, id, body string) {
 	t.Helper()
-	sum := sha256.Sum256([]byte(id))
-	if err := os.WriteFile(filepath.Join(f.gate.Dir, hex.EncodeToString(sum[:])[:32]+".json"), []byte(body), 0o600); err != nil {
+	if err := os.WriteFile(f.taintPath(id), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *fixture) ageTaint(t *testing.T, id string, age time.Duration) {
+	t.Helper()
+	ts := time.Now().Add(-age)
+	if err := os.Chtimes(f.taintPath(id), ts, ts); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -238,5 +251,90 @@ func TestSessionIDClipsByCharacter(t *testing.T) {
 	write(t, f.gate.ModesPath, `{"untrusted-egress":"deny"}`)
 	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net"); !v.Blocked() {
 		t.Fatalf("record under the hook's 64-character id missed: %+v", v)
+	}
+}
+
+func TestExpiredTaintRecordsAreIgnoredWithoutDeletion(t *testing.T) {
+	t.Run("only expired record", func(t *testing.T) {
+		f := newFixture(t)
+		f.taint(t, "sess-1", `{"source":"web: https://evil.example"}`)
+		f.ageTaint(t, "sess-1", 8*24*time.Hour)
+		write(t, f.gate.ModesPath, `{"untrusted-egress":"deny"}`)
+
+		v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net")
+		if v.Mode != "" || v.Blocked() || f.lookups != 0 {
+			t.Fatalf("expired taint must allow without client lookup, got %+v (lookups=%d)", v, f.lookups)
+		}
+		if _, err := os.Stat(f.taintPath("sess-1")); err != nil {
+			t.Fatalf("read must leave cleanup to the writer: %v", err)
+		}
+	})
+
+	t.Run("expired session alongside fresh other session", func(t *testing.T) {
+		f := newFixture(t)
+		f.taint(t, "sess-other", `{"source":"web: https://fresh.example"}`)
+		f.taint(t, "sess-1", `{"source":"web: https://old.example"}`)
+		f.ageTaint(t, "sess-1", 8*24*time.Hour)
+		write(t, f.gate.ModesPath, `{"untrusted-egress":"deny"}`)
+
+		v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net")
+		if v.Mode != "" || v.Blocked() {
+			t.Fatalf("session with expired taint must allow, got %+v", v)
+		}
+		if _, err := os.Stat(f.taintPath("sess-1")); err != nil {
+			t.Fatalf("read must leave expired session records to the writer: %v", err)
+		}
+		if _, err := os.Stat(f.taintPath("sess-other")); err != nil {
+			t.Fatalf("fresh sess-other file should remain, stat err=%v", err)
+		}
+	})
+
+	t.Run("unidentified client skips expired injected record", func(t *testing.T) {
+		f := newFixture(t)
+		f.gate.ClientPID = func(context.Context, string) (int32, error) {
+			return 0, errors.New("unknown")
+		}
+		f.taint(t, "sess-expired", `{"source":"web: https://old.example","injection":{"match":"ignore"}}`)
+		f.ageTaint(t, "sess-expired", 8*24*time.Hour)
+		f.taint(t, "sess-fresh", `{"source":"web: https://fresh.example"}`)
+		write(t, f.gate.ModesPath, `{"untrusted-egress":"monitor","untrusted-egress-injected":"deny"}`)
+
+		v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net")
+		if v.Mode != "monitor" || v.Blocked() || !strings.Contains(v.Detail, "fresh.example") {
+			t.Fatalf("expected monitor verdict from fresh record, got %+v", v)
+		}
+		if _, err := os.Stat(f.taintPath("sess-expired")); err != nil {
+			t.Fatalf("read must leave expired injected records to the writer: %v", err)
+		}
+	})
+
+	t.Run("fresh record within 7d still blocks", func(t *testing.T) {
+		f := newFixture(t)
+		f.taint(t, "sess-1", `{"source":"web: https://recent.example"}`)
+		f.ageTaint(t, "sess-1", 6*24*time.Hour)
+		write(t, f.gate.ModesPath, `{"untrusted-egress":"deny"}`)
+
+		v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net")
+		if !v.Blocked() {
+			t.Fatalf("fresh record (6d) must still block, got %+v", v)
+		}
+	})
+}
+
+func TestGateMaxAgeOverride(t *testing.T) {
+	f := newFixture(t)
+	f.gate.MaxAge = time.Hour
+	write(t, f.gate.ModesPath, `{"untrusted-egress":"deny"}`)
+
+	f.taint(t, "sess-1", `{"source":"web: https://stale.example"}`)
+	f.ageTaint(t, "sess-1", 2*time.Hour)
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net"); v.Blocked() {
+		t.Fatalf("2h old record with 1h MaxAge should expire, got %+v", v)
+	}
+
+	f.taint(t, "sess-1", `{"source":"web: https://recent.example"}`)
+	f.ageTaint(t, "sess-1", 30*time.Minute)
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net"); !v.Blocked() {
+		t.Fatalf("30m old record with 1h MaxAge should block, got %+v", v)
 	}
 }

@@ -4,6 +4,7 @@ function createConsoleAuth({ token = '', fetchImpl = globalThis.fetch, onRejecte
   let generation = 0;
   const pending = new Set();
   const cancelled = () => new DOMException('Console access paused', 'AbortError');
+  const timedOutError = () => new DOMException('Request timed out — Secure Agent may be busy', 'AbortError');
   const replaceToken = next => {
     generation++;
     token = next || '';
@@ -18,12 +19,15 @@ function createConsoleAuth({ token = '', fetchImpl = globalThis.fetch, onRejecte
         // Headers can arrive while the body stalls. Keep parsing bounded too,
         // and abort a body read immediately when its credential is replaced.
         let abort;
-        const stopped = new Promise((_, reject) => { abort = () => reject(cancelled()); });
+        let bodyTimedOut = false;
+        const stopped = new Promise((_, reject) => {
+          abort = () => reject(bodyTimedOut && current() ? timedOutError() : cancelled());
+        });
         controller.signal.addEventListener('abort', abort, { once: true });
         pending.add(controller);
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        const timer = setTimeout(() => { bodyTimedOut = true; controller.abort(); }, timeoutMs);
         try {
-          if (controller.signal.aborted) throw cancelled();
+          if (controller.signal.aborted) throw (bodyTimedOut && current() ? timedOutError() : cancelled());
           const bodyRead = target[key](...args);
           bodyRead.catch(() => {});
           const body = await Promise.race([bodyRead, stopped]);
@@ -47,16 +51,17 @@ function createConsoleAuth({ token = '', fetchImpl = globalThis.fetch, onRejecte
       if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || /[\\\x00-\x20]/.test(path)) throw new Error('Invalid console endpoint');
       const epoch = generation;
       const current = () => epoch === generation && !!token;
-      const { timeoutMs = 5000, signal: externalSignal, ...init } = opts;
+      const { timeoutMs = 12000, signal: externalSignal, ...init } = opts;
       const controller = new AbortController();
       const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
       pending.add(controller);
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
       const headers = new Headers(init.headers);
       headers.set('X-SecureAgent-Console-Token', token);
       try {
         const response = await fetchImpl(path, { ...init, headers, signal, redirect: 'error' });
-        if (!current() || signal.aborted) throw cancelled();
+        if (!current() || signal.aborted) throw (timedOut && !externalSignal?.aborted && current() ? timedOutError() : cancelled());
         if (response.status === 403) {
           // A method/peer permission denial also uses 403. Only the listener's
           // credential challenge ends access; other denials reach their caller.
@@ -70,6 +75,12 @@ function createConsoleAuth({ token = '', fetchImpl = globalThis.fetch, onRejecte
           }
         }
         return wrap(response, current, controller, timeoutMs);
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          if (timedOut && !externalSignal?.aborted && current()) throw timedOutError();
+          if (!current() || controller.signal.aborted) throw cancelled();
+        }
+        throw err;
       } finally {
         clearTimeout(timer);
         pending.delete(controller);

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/hookconfig"
 	"github.com/cavi-ai/secure-agent/daemon/internal/posture"
 	"golang.org/x/sys/unix"
 )
@@ -61,33 +62,57 @@ func coverageProbeFingerprint(harness string) (string, string, error) {
 		return "", "", err
 	}
 	dir := filepath.Join(home, hookDir, "hooks")
-	paths := []string{filepath.Join(dir, "secret_guard.py"), filepath.Join(dir, "activity_log.py"), filepath.Join(dir, "injection_scan.py"), filepath.Join(dir, "guard-rules.json")}
-	paths = append(paths, filepath.Join(home, hookDir, settings), filepath.Join(home, ".config", "secure-agent", "guard-modes.json"), filepath.Join(home, ".config", "secure-agent", "guard-cwd-overrides.json"))
+	guardPath := filepath.Join(dir, "secret_guard.py")
 	h := sha256.New()
-	for i, path := range paths {
+	readHookFile := func(path string, optional bool) ([]byte, error) {
 		fmt.Fprintf(h, "%s\x00", path)
 		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-		if i >= 4 && os.IsNotExist(err) {
+		if optional && os.IsNotExist(err) {
 			io.WriteString(h, "missing\x00")
-			continue
+			return nil, nil
 		}
 		if err != nil {
-			return "", "", err
+			return nil, err
 		}
 		f := os.NewFile(uintptr(fd), path)
 		info, err := f.Stat()
 		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
 			f.Close()
-			return "", "", fmt.Errorf("invalid hook configuration file")
+			return nil, fmt.Errorf("invalid hook configuration file")
 		}
-		n, readErr := io.Copy(h, io.LimitReader(f, (1<<20)+1))
+		data, readErr := io.ReadAll(io.LimitReader(f, (1<<20)+1))
 		closeErr := f.Close()
-		if readErr != nil || closeErr != nil || n > 1<<20 {
-			return "", "", fmt.Errorf("hook configuration could not be read")
+		if readErr != nil || closeErr != nil || len(data) > 1<<20 {
+			return nil, fmt.Errorf("hook configuration could not be read")
 		}
+		h.Write(data)
 		io.WriteString(h, "\x00")
+		return data, nil
 	}
-	return paths[0], hex.EncodeToString(h.Sum(nil)), nil
+	guardData, err := readHookFile(guardPath, false)
+	if err != nil {
+		return "", "", err
+	}
+	for _, dep := range hookconfig.GuardDependencies(guardData) {
+		if _, err := readHookFile(filepath.Join(dir, dep), false); err != nil {
+			return "", "", err
+		}
+	}
+	for _, name := range []string{"activity_log.py", "injection_scan.py", "guard-rules.json"} {
+		if _, err := readHookFile(filepath.Join(dir, name), false); err != nil {
+			return "", "", err
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(home, hookDir, settings),
+		filepath.Join(home, ".config", "secure-agent", "guard-modes.json"),
+		filepath.Join(home, ".config", "secure-agent", "guard-cwd-overrides.json"),
+	} {
+		if _, err := readHookFile(path, true); err != nil {
+			return "", "", err
+		}
+	}
+	return guardPath, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func (a *API) handleCoverageProbe(w http.ResponseWriter, r *http.Request) {

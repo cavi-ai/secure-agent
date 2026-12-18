@@ -10,7 +10,7 @@ PLUGIN = ROOT / "plugin"
 HOOKS = PLUGIN / "hooks"
 HOSTS = ("claude", "codex", "cursor", "antigravity", "openclaw", "hermes", "opencode")
 RUNTIME = (
-    "secret_guard.py", "harness_guard.py", "activity_log.py",
+    "secret_guard.py", "guard_rules.py", "daemon_client.py", "harness_guard.py", "activity_log.py",
     "injection_scan.py", "guard-rules.json",
 )
 ADAPTERS = {
@@ -45,7 +45,7 @@ def build(host, output):
             "Disable the previous hook integration before enabling this package. "
             "Keep Secure Agent's manual setup hooks disabled while this package is enabled. "
             "Use one Secure Agent hook installation per host. Restart the host after setup.\n\n"
-            "[Installation instructions](https://github.com/cavi-ai/secure-agent/blob/main/"
+            "[Installation instructions](https://git.cavi-ai.xyz/cavi-ai/secure-agent/src/branch/main/"
             "plugin/README.md#local-plugin-packages)\n"
         )
         if host == "codex":

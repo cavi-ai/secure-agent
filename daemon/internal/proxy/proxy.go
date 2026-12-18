@@ -10,17 +10,18 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/apiroutes"
 	"github.com/cavi-ai/secure-agent/daemon/internal/bus"
 	"github.com/cavi-ai/secure-agent/daemon/internal/connpeer"
 	"github.com/cavi-ai/secure-agent/daemon/internal/firewall"
-	"github.com/cavi-ai/secure-agent/daemon/internal/injection"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/taint"
 )
@@ -39,6 +40,38 @@ const (
 	// next request before it is torn down.
 	idleTunnelTimeout = 90 * time.Second
 )
+
+var errForbiddenUpstream = errors.New("proxy refuses loopback and unspecified upstream destinations")
+
+const forbiddenUpstreamJSON = `{"error":"Security Violation","detail":"proxy refuses loopback and unspecified upstream destinations"}`
+
+func writeForbiddenUpstream(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write([]byte(forbiddenUpstreamJSON))
+}
+
+func isForbiddenUpstreamIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsUnspecified()
+}
+
+func isForbiddenUpstreamHost(hostPort string) bool {
+	host := splitHostOnly(hostPort)
+	host = strings.TrimPrefix(host, "[")
+	host = strings.TrimSuffix(host, "]")
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if addrNoZone, _, ok := strings.Cut(host, "%"); ok {
+		host = addrNoZone
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return isForbiddenUpstreamIP(addr)
+	}
+	return false
+}
 
 type ProxyServer struct {
 	port      atomic.Int32 // written once by Serve if the kernel picked a port
@@ -64,11 +97,31 @@ type ProxyServer struct {
 	// and reports whether it was allowed.
 	egressAsk func(ctx context.Context, v taint.Verdict) bool
 	// tunneled and decrypted count CONNECTs by how they were served.
-	tunneled    atomic.Uint64
-	decrypted   atomic.Uint64
-	connMu      sync.Mutex
-	connections map[net.Conn]struct{}
-	closing     bool
+	tunneled             atomic.Uint64
+	decrypted            atomic.Uint64
+	connMu               sync.Mutex
+	connections          map[net.Conn]struct{}
+	closing              bool
+	allowLoopbackForTest bool
+}
+
+func (ps *ProxyServer) checkUpstreamAddr(_, address string, _ syscall.RawConn) error {
+	if ps.allowLoopbackForTest {
+		return nil
+	}
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil || isForbiddenUpstreamIP(ap.Addr()) {
+		return errForbiddenUpstream
+	}
+	return nil
+}
+
+func (ps *ProxyServer) upstreamDialer() *net.Dialer {
+	d := &net.Dialer{Timeout: dialTimeout}
+	if !ps.allowLoopbackForTest {
+		d.Control = ps.checkUpstreamAddr
+	}
+	return d
 }
 
 // Hijacked connections are no longer owned by http.Server. Registration and
@@ -125,11 +178,7 @@ func (ps *ProxyServer) SetInspectHosts(hosts []string) {
 // inspects reports whether a CONNECT target (host:port) is decrypted for an
 // inspect-mode client.
 func (ps *ProxyServer) inspects(hostPort string) bool {
-	host, _, err := net.SplitHostPort(hostPort)
-	if err != nil {
-		host = hostPort
-	}
-	return ps.inspectHosts[strings.ToLower(host)]
+	return ps.inspectHosts[strings.ToLower(splitHostOnly(hostPort))]
 }
 
 // RouteStats counts the CONNECTs the proxy served since start: tunneled
@@ -183,7 +232,7 @@ func NewProxyServer(port int, b *bus.Bus, caManager *CAManager, engine *firewall
 		Transport: &http.Transport{
 			Proxy: nil,
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				c, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, network, addr)
+				c, err := ps.upstreamDialer().DialContext(ctx, network, addr)
 				if err != nil {
 					return nil, err
 				}
@@ -330,6 +379,14 @@ func (ps *ProxyServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		rejectToken(w)
 		return
 	}
+	target := r.Host
+	if r.Method != http.MethodConnect && r.URL.Host != "" {
+		target = r.URL.Host
+	}
+	if !ps.allowLoopbackForTest && isForbiddenUpstreamHost(target) {
+		writeForbiddenUpstream(w)
+		return
+	}
 	if detail, refused := ps.egressRefused(r); refused {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
@@ -364,10 +421,7 @@ func dashboardHeaders(w http.ResponseWriter) {
 }
 
 func (ps *ProxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = r.Host
-	}
+	host := splitHostOnly(r.Host)
 
 	hj, ok := w.(http.Hijacker)
 	if !ok {
@@ -483,8 +537,12 @@ func (ps *ProxyServer) tunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Hijacking not supported", http.StatusInternalServerError)
 		return
 	}
-	upstream, err := (&net.Dialer{Timeout: dialTimeout}).DialContext(r.Context(), "tcp", r.Host)
+	upstream, err := ps.upstreamDialer().DialContext(r.Context(), "tcp", r.Host)
 	if err != nil {
+		if errors.Is(err, errForbiddenUpstream) {
+			writeForbiddenUpstream(w)
+			return
+		}
 		http.Error(w, "upstream unreachable", http.StatusBadGateway)
 		return
 	}
@@ -553,7 +611,7 @@ func reqBodyReplayable(req *http.Request) bool {
 // tunnel may stay open and the reusable upstream connection (or nil if closed).
 func (ps *ProxyServer) forwardConnectRequest(clientConn net.Conn, req *http.Request, hostPort, host string, upstream *upstreamTunnel) (bool, *upstreamTunnel) {
 	dialUpstream := func() (*upstreamTunnel, error) {
-		dialer := &net.Dialer{Timeout: dialTimeout}
+		dialer := ps.upstreamDialer()
 		targetConn, err := (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{
 			ServerName: host,
 			MinVersion: tls.VersionTLS12,
@@ -579,7 +637,11 @@ func (ps *ProxyServer) forwardConnectRequest(clientConn net.Conn, req *http.Requ
 		if upstream == nil {
 			upstream, err = dialUpstream()
 			if err != nil {
-				writeRawResponse(clientConn, http.StatusBadGateway, "Bad Gateway", "", false)
+				if errors.Is(err, errForbiddenUpstream) {
+					writeRawResponse(clientConn, http.StatusForbidden, "Forbidden", forbiddenUpstreamJSON, false)
+				} else {
+					writeRawResponse(clientConn, http.StatusBadGateway, "Bad Gateway", "", false)
+				}
 				return false, nil
 			}
 		}
@@ -645,6 +707,10 @@ func (ps *ProxyServer) inspectAndForwardHTTP(w http.ResponseWriter, r *http.Requ
 
 	resp, err := ps.plainHTTPClient.Do(outReq)
 	if err != nil {
+		if errors.Is(err, errForbiddenUpstream) {
+			writeForbiddenUpstream(w)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -701,17 +767,11 @@ func (r *readError) Read([]byte) (int, error) { return 0, r.err }
 // captured prefix (raw, url-decoded, json-unescaped, base64, gzip), matching the
 // secret layer so base64/url/gzip-encoded payloads are not a uniform bypass.
 func (ps *ProxyServer) scanForInjection(prefix []byte, host string) {
-	if len(prefix) == 0 {
-		return
-	}
-	for _, view := range firewall.Normalize(prefix) {
-		if rule, snippet, found := injection.DetectWithSnippet(view); found {
-			// The snippet rides in the detail so the flag's evidence (and the
-			// advisor's second opinion) shows WHAT matched — bounded and
-			// secret-scrubbed by DetectWithSnippet.
-			ps.publishHit(host, fmt.Sprintf("proxy-prompt-injection:%s — %q", rule, snippet))
-			return
-		}
+	if rule, snippet, found := detectInjection(prefix); found {
+		// The snippet rides in the detail so the flag's evidence (and the
+		// advisor's second opinion) shows WHAT matched — bounded and
+		// secret-scrubbed by DetectWithSnippet.
+		ps.publishHit(host, fmt.Sprintf("proxy-prompt-injection:%s — %q", rule, snippet))
 	}
 }
 
@@ -750,6 +810,15 @@ func (ps *ProxyServer) publishHit(host, detail string) {
 
 func (ps *ProxyServer) publishProxyHit(host, detail string, payload *model.PayloadEvidence) {
 	publishInspectionHit(ps.bus.Publish, host, detail, payload)
+}
+
+// splitHostOnly returns the host component of host[:port], falling back to
+// hostPort unchanged when no port is present.
+func splitHostOnly(hostPort string) string {
+	if h, _, err := net.SplitHostPort(hostPort); err == nil {
+		return h
+	}
+	return hostPort
 }
 
 // splitTarget splits host[:port], defaulting the port to 443.

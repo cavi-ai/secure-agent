@@ -673,6 +673,7 @@ function worktreeRowHTML(w, repo, note, ask, removal, askable, selectionState) {
   const label = branch || w.path.split('/').filter(Boolean).pop() || '(detached)';
   const block = worktreeSelectionBlock(w, repo, removal, ask);
   let action = '';
+  let quickAction = '';
   if (w.orphan) {
     // Git no longer records this folder: open it, link it to the repository
     // that still records it (moved repo), or move it to the Trash.
@@ -681,12 +682,15 @@ function worktreeRowHTML(w, repo, note, ask, removal, askable, selectionState) {
       + (w.in_use
         ? html`<button type="button" class="btn btn-sm" disabled title="${'Cannot move to Trash: ' + worktreeTrashBlock({ in_use: true, active_agent: w.active_agent })}">Move to Trash</button>`
         : html`<button type="button" class="btn btn-danger btn-sm" data-action="worktree-trash-orphan" data-path="${w.path}">Move to Trash</button>`);
+    if (!w.in_use) {
+      quickAction = html`<button type="button" class="btn btn-danger btn-sm wt-row-quick-action" data-action="worktree-trash-orphan" data-path="${w.path}">Move to Trash</button>`;
+    }
   } else if (w.state === 'remove') {
     action = removal && removal.state === 'running'
       ? '<button type="button" class="btn btn-danger btn-sm" disabled>Removing…</button>'
       : block ? '' : html`<button type="button" class="btn btn-danger-solid btn-sm" data-action="worktree-remove" data-path="${w.path}" data-branch="${branch}" title="Permanently delete this folder after a fresh check">${removal?.state === 'failed' && !removal.superseded ? 'Try again' : 'Delete permanently'}</button>`;
   } else if (w.state === 'prune') {
-    action = html`<button type="button" class="btn btn-sm" data-action="worktree-prune" data-repo="${repo.path}">Prune</button>`;
+    quickAction = html`<button type="button" class="btn btn-sm wt-row-quick-action" data-action="worktree-prune" data-repo="${repo.path}">Prune</button>`;
   } else if (w.state === 'review' || w.state === 'keep') {
     const busy = ask && ask.status === 'running' ? ' disabled' : '';
     const unsure = 'Not confirmed safe' + ((w.reasons || []).length ? ': ' + w.reasons.join('; ') : '') + '. Moves the folder to the Trash; the branch stays in git';
@@ -719,7 +723,7 @@ function worktreeRowHTML(w, repo, note, ask, removal, askable, selectionState) {
       </div>
       <div class="wt-facts">
         <span class="wt-size">${worktreeSizeLabel(w) || 'Measuring…'}</span>${raw(idle)}
-        <span class="wt-inspect-label">Inspect <svg class="icon wt-disclosure" aria-hidden="true"><use href="#i-arrow"/></svg></span>
+        ${raw(quickAction)}<span class="wt-inspect-label">Inspect <svg class="icon wt-disclosure" aria-hidden="true"><use href="#i-arrow"/></svg></span>
       </div>
     </summary>
     <div class="wt-inspection">
@@ -816,16 +820,27 @@ function worktreeLanesHTML(groups, rep, selectionState = {}) {
     if (!laneGroups.length) return '';
     const n = laneGroups.reduce((sum, g) => sum + g.rows.length, 0);
     let removeAll = '';
+    let pruneAll = '';
     if (lane.key === 'safe') {
       const rm = removableEverywhere(rep);
       if (rm.rows.length >= 2) {
         const size = rm.bytes ? ` · ${fmtDisk(rm.bytes)}` : '';
         removeAll = html`<button type="button" class="btn btn-sm rc-remove-all" data-action="worktrees-remove-removable"${selectionState.selectionBusy ? ' disabled' : ''}>Review ${rm.rows.length} deletions${size}</button>`;
       }
+      const pruneCount = ((rep && rep.repos) || []).reduce(
+        (sum, repo) => sum + (repo.worktrees || []).filter(w => w.state === 'prune').length,
+        0,
+      );
+      if (pruneCount >= 1) {
+        pruneAll = html`<button type="button" class="btn btn-sm wt-prune-all" data-action="worktrees-prune-all">Prune all ${pruneCount}</button>`;
+      }
     }
+    const headingActions = (pruneAll || removeAll)
+      ? html`<div class="wt-lane-heading-actions">${raw(pruneAll)}${raw(removeAll)}</div>`
+      : '';
     return html`<section class="wt-lane wt-lane-${lane.key}" aria-labelledby="wt-lane-${lane.key}">
       <div class="wt-lane-heading"><svg class="icon" aria-hidden="true"><use href="#i-${lane.icon}"/></svg>
-        <div><h3 id="wt-lane-${lane.key}">${lane.title} <span class="wt-lane-count">${n}</span></h3><p>${lane.description}</p></div>${raw(removeAll)}</div>
+        <div><h3 id="wt-lane-${lane.key}">${lane.title} <span class="wt-lane-count">${n}</span></h3><p>${lane.description}</p></div>${raw(headingActions)}</div>
       ${laneGroups.map(g => {
         const first = !shown.has(g.repo.path);
         shown.add(g.repo.path);
@@ -883,6 +898,43 @@ function renderWorktreeSelection() {
   else container.insertAdjacentHTML('beforeend', markup);
 }
 
+// worktreeMissingRepos returns missing/errored repositories that still have
+// orphan worktree folders pointing at them.
+function worktreeMissingRepos(rep) {
+  return ((rep && rep.repos) || []).filter(r => r.error && (r.worktrees || []).some(w => w.orphan));
+}
+
+// worktreeErrorsHTML renders actionable orphan cleanup controls for missing
+// repositories alongside any other scan errors.
+function worktreeErrorsHTML(rep) {
+  const missing = worktreeMissingRepos(rep);
+  const rawErrors = (rep && rep.errors) || [];
+  if (!missing.length) {
+    return rawErrors.map(e => html`<li>${e}</li>`).join('');
+  }
+  const missingPaths = missing.map(r => r.path);
+  const allOrphans = missing.flatMap(r => (r.worktrees || []).filter(w => w.orphan));
+  const trashableAll = allOrphans.filter(w => !w.in_use);
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const head = html`<li class="wt-errors-head"><span><strong>${plural(missing.length, 'moved or deleted repository', 'moved or deleted repositories')}</strong> (${plural(allOrphans.length, 'orphan folder', 'orphan folders')})</span>`
+    + (trashableAll.length ? html`<button type="button" class="btn btn-danger btn-sm" data-action="worktrees-trash-all-orphans">Move all ${trashableAll.length} orphan ${trashableAll.length === 1 ? 'folder' : 'folders'} to Trash</button>` : '')
+    + html`</li>`;
+  const repoItems = missing.map(r => {
+    const orphans = (r.worktrees || []).filter(w => w.orphan);
+    const trashable = orphans.filter(w => !w.in_use);
+    return html`<li class="wt-error-item"><span class="wt-error-text">${r.path}: ${r.error}; ${plural(orphans.length, 'folder still points', 'folders still point')} to it</span>`
+      + html`<span class="wt-error-actions">`
+      + (trashable.length ? html`<button type="button" class="btn btn-danger btn-sm" data-action="worktrees-trash-repo-orphans" data-repo="${r.path}">Move ${trashable.length === 1 ? 'orphan' : trashable.length + ' orphans'} to Trash</button>` : '')
+      + html`<button type="button" class="btn btn-ghost btn-sm" data-action="worktree-hide" data-repo="${r.path}">Hide repo</button>`
+      + html`</span></li>`;
+  }).join('');
+  const extraErrors = rawErrors
+    .filter(e => !missingPaths.some(p => e.startsWith(p + ': ')))
+    .map(e => html`<li>${e}</li>`)
+    .join('');
+  return head + repoItems + extraErrors;
+}
+
 function renderWorktrees() {
   const SA = window.SA;
   const container = document.getElementById('worktrees-container');
@@ -924,13 +976,16 @@ function renderWorktrees() {
     applyInlineMetrics(disk);
   }
   if (errors) {
-    const list = rep.errors || [];
-    errors.hidden = list.length === 0;
-    errors.innerHTML = list.map(e => html`<li>${e}</li>`).join('');
+    const errHTML = worktreeErrorsHTML(rep);
+    errors.hidden = !errHTML;
+    errors.innerHTML = errHTML;
   }
+  const emptyFiltered = worktreeLaneCounts(rep).all > 0
+    ? '<span>No worktree matches this filter.</span><button type="button" class="btn btn-ghost btn-sm" data-action="worktree-filter" data-state="">Show all</button>'
+    : '<span>No linked worktrees found. Add a repository above if one is missing.</span>';
   container.innerHTML = (groups.length
     ? worktreeLanesHTML(groups, rep, state)
-    : html`<div class="empty"><svg class="icon"><use href="#i-branch"/></svg><span>${worktreeLaneCounts(rep).all ? 'No worktree matches this filter.' : 'No linked worktrees found. Add a repository above if one is missing.'}</span></div>`)
+    : html`<div class="empty"><svg class="icon"><use href="#i-branch"/></svg>${raw(emptyFiltered)}</div>`)
     + worktreeSelectionHTML(rep, state, groups);
 }
 
@@ -969,8 +1024,9 @@ function clutterGroups(rep, filter, term) {
   return [...byProject.values()].sort((a, b) => b.bytes - a.bytes);
 }
 
-function clutterItemHTML(it, project) {
+function clutterItemHTML(it, project, maxBytes = 0) {
   const size = it.size_bytes ? (it.size_partial ? '≥' : '') + fmtDisk(it.size_bytes) : '';
+  const sizePct = maxBytes > 0 && Number(it.size_bytes) > 0 ? Math.max(4, Math.min(100, (Number(it.size_bytes) / maxBytes) * 100)).toFixed(1) : '';
   const idle = it.last_touched ? (it.idle_days === 0 ? 'today' : `${it.idle_days}d idle`) : '—';
   const label = project ? worktreePathLabel(it.path, project) : it.path;
   let action = '';
@@ -984,12 +1040,16 @@ function clutterItemHTML(it, project) {
     action = html`<button type="button" class="btn btn-sm" data-action="clutter-clean" data-name="${it.name}" title="${it.command || ''}">Run ${it.command || 'clean'}</button>`;
   }
   const notes = [it.note].filter(Boolean).map(n => html`<li>${n}</li>`).join('');
+  const kindLabel = clutterKindLabel(it.kind);
+  const branch = it.name && it.name !== kindLabel && it.name !== label
+    ? html`<span class="wt-branch">${it.name}</span>`
+    : '';
   return html`<div class="wt-row cl-row cl-${it.kind}" data-path="${it.path}">
     <div class="wt-main">
-      <span class="wt-state cl-kind">${clutterKindLabel(it.kind)}</span>
-      <span class="wt-branch">${it.name}</span>
+      <span class="wt-state cl-kind">${kindLabel}</span>
+      ${raw(branch)}
       <span class="wt-path" title="${it.path}">${label}</span>
-      <span class="wt-size">${size}</span>
+      ${sizePct ? raw(html`<span class="cl-size-bar" aria-hidden="true"><i data-w="${sizePct}"></i></span>`) : ''}<span class="wt-size">${size}</span>
       <span class="wt-idle">${idle}</span>
       ${raw(action)}
     </div>
@@ -1015,6 +1075,7 @@ function clutterGroupHTML(g, expanded, advice) {
   const open = expanded && expanded.has(g.project);
   const shown = open ? g.items : g.items.slice(0, CLUTTER_GROUP_ROWS);
   const more = g.items.length - shown.length;
+  const maxItemBytes = Math.max(0, ...shown.map(it => Number(it.size_bytes) || 0));
   return html`<section class="wt-repo">
     <div class="wt-repo-head">
       <span class="wt-repo-path" title="${title}">${title}</span>
@@ -1023,7 +1084,7 @@ function clutterGroupHTML(g, expanded, advice) {
       <button type="button" class="link-btn wt-hide" data-action="clutter-advise" data-project="${key}">Ask advisor</button>
     </div>
     ${raw(clutterPlanHTML((advice || {})[key]))}
-    ${shown.map(it => raw(clutterItemHTML(it, g.project)))}
+    ${shown.map(it => raw(clutterItemHTML(it, g.project, maxItemBytes)))}
     ${more > 0 ? raw(html`<button type="button" class="link-btn cl-more" data-action="clutter-more" data-project="${g.project}">Show ${more} more</button>`) : ''}
   </section>`;
 }
@@ -1052,6 +1113,7 @@ function renderClutter() {
   const container = document.getElementById('clutter-container');
   const pills = document.getElementById('clutter-pills');
   const summary = document.getElementById('clutter-summary');
+  const breakdown = document.getElementById('clutter-breakdown');
   if (!container) return;
   const state = SA.clutter;
   const rep = state.report;
@@ -1061,13 +1123,25 @@ function renderClutter() {
       : html`<div class="empty"><svg class="icon"><use href="#i-server"/></svg><span>${state.error || 'No inventory yet.'}</span></div>`;
     if (pills) pills.innerHTML = '';
     if (summary) summary.textContent = '';
+    if (breakdown) breakdown.hidden = true;
     return;
   }
   if (pills) pills.innerHTML = clutterPillsHTML(rep, state.filter);
   if (summary) summary.textContent = clutterSummaryText(rep) + (state.loading ? ' · rescanning…' : '');
+  if (breakdown) {
+    const kinds = (rep.kinds || []).filter(k => Number(k.bytes) > 0);
+    const totalBytes = kinds.reduce((n, k) => n + Number(k.bytes), 0);
+    breakdown.hidden = totalBytes <= 0;
+    if (totalBytes > 0) {
+      breakdown.innerHTML = html`<div class="cl-bar" role="img" aria-label="Storage by category">${raw(kinds.map((k, i) => html`<span class="cl-seg cl-seg-${i % 5}" data-w="${((Number(k.bytes) / totalBytes) * 100).toFixed(1)}" title="${clutterKindLabel(k.kind)}: ${fmtDisk(k.bytes)}"></span>`).join(''))}</div>
+        <div class="cl-legend">${raw(kinds.map((k, i) => html`<span><i class="cl-seg-${i % 5}"></i>${clutterKindLabel(k.kind)} <b>${fmtDisk(k.bytes)}</b></span>`).join(''))}</div>`;
+      applyInlineMetrics(breakdown);
+    }
+  }
   const term = SA.globalSearchTerm ? SA.globalSearchTerm() : '';
   const groups = clutterGroups(rep, state.filter, term);
   container.innerHTML = groups.length
     ? groups.map(g => clutterGroupHTML(g, state.expanded, rep.advice)).join('')
     : html`<div class="empty"><svg class="icon"><use href="#i-server"/></svg><span>${term && (rep.items || []).length ? 'No clutter matches the search.' : 'Nothing to clear.'}</span></div>`;
+  applyInlineMetrics(container);
 }

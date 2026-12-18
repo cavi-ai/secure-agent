@@ -2,6 +2,7 @@ package model
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -83,5 +84,59 @@ func TestStrongestFindingAssessmentEmptyAndUnknown(t *testing.T) {
 	got := StrongestFindingAssessment([]Flag{{Severity: 1, Acknowledged: true}, {Severity: 3, Acknowledged: true}})
 	if got.Risk != "unknown" || got.DetectorSeverity != 3 || got.ReviewState != "reviewed" || len(got.Limits) == 0 {
 		t.Fatalf("unknown group lost detector priority or review state: %+v", got)
+	}
+}
+
+func TestAssessFindingStructuredRulesAndMonitorStopped(t *testing.T) {
+	for _, tc := range []struct {
+		rule, kind, label, risk, control, basis, wantSubstr string
+	}{
+		{"keychain-security-cli", "keychain", "security find-generic-password", "critical", "observed-only", "os-exec", "ran the macOS keychain CLI"},
+		{"keychain-access", "read", "/Users/dev/Library/Keychains/login.keychain-db", "critical", "observed-only", "os-read", "opened a macOS keychain file"},
+		{"tcc-tamper", "tcc", "kTCCServiceAllFiles", "critical", "observed-only", "os-write", "modified macOS privacy permissions (TCC)"},
+		{"launch-item-change", "launch-item", "/tmp/com.example.plist", "critical", "observed-only", "os-write", "modified a macOS background launch item"},
+		{"trust-change", "profile", "corp.mobileconfig", "critical", "observed-only", "os-write", "modified macOS trust settings"},
+		{"xprotect-detection", "malware", "bad.bin", "critical", "observed-only", "malware-alert", "macOS XProtect detected malware"},
+		{"monitor-state-write", "write", "/tmp/events.db", "critical", "observed-only", "os-write", "modified Secure Agent state files"},
+		{"proxy-prompt-injection", "violation", "ignore previous", "critical", "observed-only", "proxy-response", "Prompt injection detected"},
+		{"proxy-untrusted-egress", "violation", "evil.example:443", "critical", "blocked", "proxy-policy", "Blocked outbound connection"},
+		{"proxy-untrusted-egress-monitored", "violation", "evil.example:443", "review", "observed-only", "proxy-policy", "Observed outbound connection"},
+		{"proxy-inspection-incomplete", "violation", "body-limit", "review", "observed-only", "proxy-coverage", "could not inspect the full outbound request"},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			f := Flag{ID: "f-" + tc.rule, Rule: tc.rule, Agent: "claude", Severity: 3, Evidence: []EvidenceItem{{Kind: tc.kind, Label: tc.label}}}
+			a := AssessFinding(f)
+			if a.Risk != tc.risk || a.Control != tc.control {
+				t.Fatalf("%s risk/control = %s/%s, want %s/%s", tc.rule, a.Risk, a.Control, tc.risk, tc.control)
+			}
+			if !reflect.DeepEqual(a.EvidenceBasis, []string{tc.basis}) {
+				t.Fatalf("%s basis = %v, want [%s]", tc.rule, a.EvidenceBasis, tc.basis)
+			}
+			if !strings.Contains(a.Reason, tc.wantSubstr) {
+				t.Fatalf("%s reason = %q, want %q", tc.rule, a.Reason, tc.wantSubstr)
+			}
+			if strings.Contains(a.Reason, "The detector reported this finding") {
+				t.Fatalf("%s still emitted legacy boilerplate: %q", tc.rule, a.Reason)
+			}
+		})
+	}
+
+	ms := AssessFinding(Flag{ID: "ms", Rule: "monitor-stopped", Agent: "secure-agentd", Severity: 3,
+		Evidence: []EvidenceItem{{Kind: EvidenceKindMonitorRun, Text: "Monitor run pid 99 ended without stop intent."}}})
+	if ms.Risk != "informational" || ms.ResidualRisk != "none-established" || ms.Control != "observed-only" {
+		t.Fatalf("monitor-stopped = %+v", ms)
+	}
+}
+
+func TestAssessPromptInjectionDistinguishesStrippedHeaders(t *testing.T) {
+	flag := Flag{Rule: "proxy-prompt-injection", Evidence: []EvidenceItem{{
+		Kind: "violation", Label: "example detection", Sub: EvidenceSubStrippedResponseHeader,
+	}}}
+	if a := AssessFinding(flag); a.Control != "blocked" || a.ResidualRisk != "none-established" {
+		t.Fatalf("stripped response header: %+v", a)
+	}
+	flag.Evidence[0].Sub = "payload inspection"
+	if a := AssessFinding(flag); a.Control != "observed-only" || a.ResidualRisk != "possible-exposure" {
+		t.Fatalf("response observed without a forwarding outcome: %+v", a)
 	}
 }
