@@ -351,8 +351,34 @@ def run_checks(console_url: str) -> list[str]:
             _wait_for(cdp, f"!document.getElementById('protection-{view}').hidden", 5.0, f"Rules & Secrets subview {view}")
         results.append("PASS  Rules & Secrets tab renders Traffic, Rules & permissions, Secret sources, and Audit cleanly")
 
+        cdp.eval("document.querySelector('[data-protection-view=\"rules\"]').click()")
+        for width in (1280, 640):
+            _set_viewport(cdp, width, 800)
+            policy_position = cdp.eval("""(async () => {
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              window.scrollTo(0, 0);
+              document.querySelector('[data-action="permission-broader"]').click();
+              await new Promise(resolve => requestAnimationFrame(resolve));
+              const heading = document.getElementById('broader-policies-title');
+              const masthead = document.querySelector('.masthead').getBoundingClientRect();
+              return {
+                focused: document.activeElement === heading,
+                clearance: heading.getBoundingClientRect().top - masthead.bottom
+              };
+            })()""")
+            assert policy_position["focused"] and policy_position["clearance"] >= -1, f"Policy heading obscured at {width}px: {policy_position}"
+        _set_viewport(cdp, 1280, 800)
+        results.append("PASS  Broader policies receives focus below the masthead at desktop and narrow widths")
+
+        cdp.eval("document.querySelector('#protection-rules a[href=\"#system/resources\"]').click()")
+        _wait_for(cdp, "!document.getElementById('sub-resources').hidden && !!document.querySelector('[data-action=\"edit-resource-policy\"]')", 8.0, "Resource history and policy entry")
+        cdp.eval("document.querySelector('[data-action=\"edit-resource-policy\"]').click()")
+        _wait_for(cdp, "!!document.querySelector('#drawer [data-action=\"policy-cancel\"]')", 5.0, "Resource policy editor")
+        cdp.eval("document.querySelector('#drawer [data-action=\"policy-cancel\"]').click()")
+        results.append("PASS  Rules & Secrets opens resource history and the resource policy editor")
+
         # 5. Clean tab -> Worktrees: ONLY Worktrees & Clutter subtabs, actionable missing repos, visible row Prune, orphan trash
-        cdp.eval("document.querySelector('[data-tab=\"system\"]').click()")
+        cdp.eval("document.querySelector('[data-system-subtab=\"worktrees\"]').click()")
         cdp.eval("document.getElementById('worktrees-container') && document.querySelector('[data-action=\"worktrees-reload\"]')?.click()")
         _wait_for(cdp, "document.querySelectorAll('#worktrees-errors [data-action=\"worktrees-trash-all-orphans\"]').length > 0 && document.querySelectorAll('#worktrees-container details.wt-row.wt-prune').length > 0", 12.0, "Worktrees scan & missing-repo actions")
 

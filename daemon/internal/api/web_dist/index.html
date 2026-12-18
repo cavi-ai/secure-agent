@@ -494,10 +494,10 @@
           <button type="button" class="subtab-btn active" id="system-tab-worktrees" data-system-subtab="worktrees" role="tab" aria-selected="true" aria-controls="system-worktrees">Worktrees</button>
           <button type="button" class="subtab-btn" id="system-tab-clutter" data-system-subtab="clutter" role="tab" aria-selected="false" aria-controls="system-clutter">Clutter</button>
         </nav>
-        <div class="system-subview" id="sub-resources" data-system-view="resources" role="tabpanel" aria-labelledby="system-tab-resources" hidden>
+        <div class="system-subview" id="sub-resources" data-system-view="resources" role="region" aria-labelledby="resources-title" hidden>
         <section class="panel resource-panel" id="resource-mission-control">
           <div class="panel-head">
-            <h2><svg class="icon"><use href="#i-activity"/></svg>Resources now</h2>
+            <h2 id="resources-title"><svg class="icon"><use href="#i-activity"/></svg>Resources now</h2>
             <span class="badge" id="resource-observed">Live</span>
           </div>
           <p class="report-health" data-reports="resources" role="status" hidden></p>
@@ -588,7 +588,11 @@
             </div>
             <div class="panel-body" id="policy-scopes"><div class="loading">Loading permissions…</div></div>
           </section>
-          <div class="permission-broader-head"><h2 id="broader-policies-title" tabindex="-1">Other policies &amp; expectations</h2><p>These controls are not filtered by workspace. Broader rules and exceptions may still affect matching activity after a scoped permission is revoked.</p></div>
+          <div class="permission-broader-head">
+            <h2 id="broader-policies-title" tabindex="-1">Other policies &amp; expectations</h2>
+            <p>These controls are not filtered by workspace. Broader rules and exceptions may still affect matching activity after a scoped permission is revoked.</p>
+            <a class="btn btn-ghost btn-sm" href="#system/resources" data-action="goto-tab" data-tab="system/resources">Resource history &amp; policy</a>
+          </div>
           <div class="policy-cards-grid">
             <section class="panel" id="firewall-panel">
               <div class="panel-head">

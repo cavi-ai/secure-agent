@@ -71,11 +71,10 @@ function createWorktreeController({ request, toast, confirm, render, renderSelec
     closeRemovalToast: () => worktreeCtlCloseRemovalToast(s),
     addRepo: path => worktreeCtlAddRepo(s, path),
     setWorktreeFilter(state) { worktreesState.filter = nextWorktreeFilter(worktreesState.filter, state || ''); },
-    toggleStaleFilter() {
+    toggleStaleFilter(globalSearchTerm = '') {
       worktreesState.filter.stale = !worktreesState.filter.stale;
       if (worktreesState.filter.stale && worktreesState.filter.state && worktreesState.report) {
-        const shown = worktreeGroups(worktreesState.report, worktreesState.filter, '').reduce((n, g) => n + g.rows.length, 0);
-        if (shown === 0) worktreesState.filter.state = '';
+        if (!worktreeGroups(worktreesState.report, worktreesState.filter, globalSearchTerm).length) worktreesState.filter.state = '';
       }
     },
     setWorktreeSearch(q) { worktreesState.filter.q = q; },

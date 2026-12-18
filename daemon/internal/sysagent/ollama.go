@@ -105,7 +105,7 @@ func probe(ctx context.Context, client *http.Client, endpoint string) ollamaInfo
 				ID string `json:"id"`
 			} `json:"data"`
 		}
-		if err2 := getJSON(ctx, client, endpoint+"/v1/models", &list); err2 == nil && list.Data != nil {
+		if err2 := getJSON(ctx, client, openAIBaseURL(endpoint)+"/models", &list); err2 == nil && list.Data != nil {
 			info := ollamaInfo{
 				Reachable:    true,
 				Models:       []string{},
@@ -126,6 +126,10 @@ func probe(ctx context.Context, client *http.Client, endpoint string) ollamaInfo
 		}
 		return ollamaInfo{Err: "server did not return a model list"}
 	}
+}
+
+func openAIBaseURL(endpoint string) string {
+	return strings.TrimSuffix(strings.TrimRight(endpoint, "/"), "/v1") + "/v1"
 }
 
 func getJSON(ctx context.Context, client *http.Client, url string, v any) error {
@@ -247,7 +251,7 @@ func chatRound(ctx context.Context, client *http.Client, endpoint, modelName str
 	if err != nil {
 		return "", nil, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/v1/chat/completions", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIBaseURL(endpoint)+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return "", nil, nil, err
 	}

@@ -3266,7 +3266,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'worktree-discuss-all': ({ e, d }) => { e.preventDefault(); window.discussWorktreeGroup(d.repo); },
     'worktree-ask': ({ e, d }) => { e.preventDefault(); window.askWorktreeAgent(d.path); },
     'worktree-filter': ({ d }) => { worktreeController.setWorktreeFilter(d.state); renderNow(['worktrees']); },
-    'worktree-stale': () => { worktreeController.toggleStaleFilter(); renderNow(['worktrees']); },
+    'worktree-stale': () => { worktreeController.toggleStaleFilter(globalSearchTerm()); renderNow(['worktrees']); },
     'worktrees-reload': () => { worktreeController.loadWorktrees(false); worktreeController.loadLedger(); },
     'worktrees-rescan': () => { worktreeController.loadWorktrees(true); worktreeController.loadLedger(); },
     'worktrees-remove-removable': ({ e }) => { e.preventDefault(); window.removeAllRemovable(); },
@@ -3524,8 +3524,11 @@ document.addEventListener('DOMContentLoaded', () => {
     },
     'permission-broader': ({ e }) => {
       e.preventDefault();
-      document.getElementById('broader-policies-title')?.scrollIntoView({ block: 'start' });
-      document.getElementById('broader-policies-title')?.focus({ preventScroll: true });
+      const heading = document.getElementById('broader-policies-title');
+      if (!heading) return;
+      const mastheadHeight = document.querySelector('.masthead')?.offsetHeight || 0;
+      window.scrollBy({ top: heading.getBoundingClientRect().top - mastheadHeight });
+      heading.focus({ preventScroll: true });
     },
     'policy-refresh-report': ({ e, d }) => { e.preventDefault(); loadPolicy(d.kind); },
     'open-config': ({ e }) => {
