@@ -292,7 +292,8 @@ class ReleaseDocumentationTests(unittest.TestCase):
         self.assertEqual(dispatch.call_args.kwargs["token"], "dispatch-token")
 
     def test_failed_publication_does_not_dispatch_and_failed_dispatch_is_an_error(self):
-        argv = ["publish.py", "--tag", "v1.2.3", "--repo", "cavi-ai/secure-agent", "--publish", "--notify-cavi-home"]
+        argv = ["publish.py", "--tag", "v1.2.3", "--repo", "cavi-ai/secure-agent",
+                "--server", publish.DEFAULT_SERVER, "--publish", "--notify-cavi-home"]
         with patch.dict(os.environ, {"CONSUMER_DISPATCH_TOKEN": "dispatch-token", "FORGEJO_TOKEN": "fixture-token"}), patch.object(sys, "argv", argv):
             with patch.object(publish, "publish", side_effect=ValueError("upload failed")), patch.object(publish, "notify_cavi_home") as notify:
                 with self.assertRaisesRegex(ValueError, "upload failed"):
