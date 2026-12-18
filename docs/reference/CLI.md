@@ -59,4 +59,6 @@ Usage:
   secure-agent verify-mirror [--path <file>] [--json] [--expected-head <sha256>]  Verify a forensic flag mirror chain and optionally compare its head with a recorded checkpoint
   secure-agent policy export [--output <path>] [--name <name>] [--state-dir <dir>] [--config <path>]  Export allowlist, expected egress, and firewall pattern modes as checksummed YAML
   secure-agent policy import --dry-run [--json] [--state-dir <dir>] [--config <path>] <file>  Validate a YAML policy pack and preview rule changes without modifying disk
+  secure-agent run [--sandbox] [--workspace DIR] [--proxy-port N] -- CMD [ARGS...]  Run a command routed through the local proxy inside an OS sandbox isolating writes and network egress
+  secure-agent mcp-proxy [--server NAME] [--block-injections] -- CMD [ARGS...]  Inspect stdio JSON-RPC MCP tools/call arguments and responses through the daemon firewall
 ```
