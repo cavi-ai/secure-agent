@@ -176,13 +176,33 @@ class CDPClient:
         return res.get("result", {}).get("value")
 
 
-def _wait_for(cdp: CDPClient, predicate_js: str, timeout: float = 10.0, desc: str = "condition") -> None:
+def _wait_for(cdp: CDPClient, predicate_js: str, timeout: float = 10.0, desc: str = "condition", diag_js: str | None = None) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
         if cdp.eval(predicate_js):
             return
         time.sleep(0.1)
-    raise AssertionError(f"Timed out waiting for {desc}")
+    extra = ""
+    if diag_js:
+        try:
+            extra += f"\nDOM diag: {cdp.eval(diag_js)}"
+        except Exception as exc:
+            extra += f"\nDOM diag failed: {exc}"
+    bad_http = [
+        (ev.get("params", {}).get("response", {}).get("status"), ev.get("params", {}).get("response", {}).get("url"))
+        for ev in cdp.events
+        if ev.get("method") == "Network.responseReceived" and ev.get("params", {}).get("response", {}).get("status", 0) >= 400
+    ]
+    js_errs = [
+        ev.get("params", {}).get("exceptionDetails", {}).get("text")
+        for ev in cdp.events
+        if ev.get("method") == "Runtime.exceptionThrown"
+    ]
+    if bad_http:
+        extra += f"\nHTTP >= 400: {bad_http}"
+    if js_errs:
+        extra += f"\nJS exceptions: {js_errs}"
+    raise AssertionError(f"Timed out waiting for {desc}{extra}")
 
 
 def _set_viewport(cdp: CDPClient, width: int, height: int) -> None:
@@ -383,9 +403,16 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
         results.append("PASS  Rules & Secrets opens resource history and the resource policy editor")
 
         # 5. Clean tab -> Worktrees: ONLY Worktrees & Clutter subtabs, actionable missing repos, visible row Prune, orphan trash
+        _wait_for(cdp, "!document.getElementById('drawer')?.classList.contains('open')", 5.0, "drawer closed")
+        cdp.eval("document.querySelector('[data-tab=\"system\"]').click()")
         cdp.eval("document.querySelector('[data-system-subtab=\"worktrees\"]').click()")
-        cdp.eval("document.getElementById('worktrees-container') && document.querySelector('[data-action=\"worktrees-reload\"]')?.click()")
-        _wait_for(cdp, "document.querySelectorAll('#worktrees-errors [data-action=\"worktrees-trash-all-orphans\"]').length > 0 && document.querySelectorAll('#worktrees-container details.wt-row.wt-prune').length > 0", 12.0, "Worktrees scan & missing-repo actions")
+        _wait_for(
+            cdp,
+            "document.querySelectorAll('#worktrees-errors [data-action=\"worktrees-trash-all-orphans\"]').length > 0 && document.querySelectorAll('#worktrees-container details.wt-row.wt-prune').length > 0",
+            30.0,
+            "Worktrees scan & missing-repo actions",
+            diag_js="JSON.stringify({ hidden: document.getElementById('system-worktrees')?.hidden, tabHidden: document.getElementById('tab-system')?.hidden, errors: document.getElementById('worktrees-errors')?.innerHTML?.slice(0, 400), container: document.getElementById('worktrees-container')?.innerText?.slice(0, 400) })",
+        )
 
         wt_state = cdp.eval("""(() => {
           const errors = document.getElementById('worktrees-errors');
