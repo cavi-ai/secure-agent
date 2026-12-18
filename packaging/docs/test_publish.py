@@ -260,6 +260,16 @@ class ReleaseDocumentationTests(unittest.TestCase):
         self.assertIn("FORGEJO_TOKEN", stderr.getvalue())
         self.assertEqual(host.requests, [])
 
+    def test_github_workflow_uses_github_release_commands(self):
+        argv = ["publish.py", "--tag", "v1.2.3", "--repo", "cavi-ai/secure-agent", "--publish"]
+        environment = {"GITHUB_SERVER_URL": "https://github.com", "GH_TOKEN": "fixture-token"}
+        release = json.dumps({"tagName": "v1.2.3", "isDraft": False, "isPrerelease": False, "assets": []})
+        with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", argv), patch.object(publish, "gh", side_effect=[release, self.commit, ""]) as github:
+            publish.main()
+        self.assertEqual([call.args[:2] for call in github.call_args_list],
+                         [("release", "view"), ("api", "repos/cavi-ai/secure-agent/commits/v1.2.3"), ("release", "upload")])
+        self.assertEqual(github.call_args.args[3:-2], tuple(map(str, self.assets)))
+
     def test_notification_requires_publication_and_dispatch_token_before_remote_calls(self):
         host = self.host(repository="cavi-ai/secure-agent")
         for args in [["--notify-cavi-home"], ["--publish", "--repo", "cavi-ai/secure-agent", "--notify-cavi-home"], ["--publish", "--repo", "example/product"]]:

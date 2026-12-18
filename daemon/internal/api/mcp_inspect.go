@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -13,16 +14,30 @@ import (
 	"github.com/cavi-ai/secure-agent/internal/mcpproxy"
 )
 
+// Payload and tool name can come from separate relay frames. JSON string
+// escaping can expand either by up to six times. Reserve space for the
+// CLI's server and session arguments and the fixed fields in the envelope.
+const maxMCPInspectBodyBytes = 6*2*mcpproxy.DefaultMaxLineBytes + (2 << 20)
+
 func (a *API) handleMCPInspect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	limitBody(w, r)
+	r.Body = http.MaxBytesReader(w, r.Body, maxMCPInspectBodyBytes)
 
 	var req mcpproxy.InspectRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "inspect envelope exceeds the size limit", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "invalid inspect payload", http.StatusBadRequest)
+		return
+	}
+	if len(req.Payload) > mcpproxy.DefaultMaxLineBytes || len(req.Tool) > mcpproxy.DefaultMaxLineBytes {
+		http.Error(w, "inspect payload or tool name exceeds the frame limit", http.StatusRequestEntityTooLarge)
 		return
 	}
 

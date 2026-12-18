@@ -20,8 +20,8 @@ func (ps *ProxyServer) scrubResponseHeaders(h http.Header, host string) {
 	for name, values := range h {
 		for _, v := range values {
 			if rule, snippet, found := detectInjection([]byte(v)); found {
-				ps.publishHit(host, fmt.Sprintf("proxy-prompt-injection:%s — header %s: %q", rule, name, snippet))
 				h.Del(name)
+				ps.publishHit(host, fmt.Sprintf("proxy-prompt-injection:header-removed:%s — header %s: %q", rule, name, snippet))
 				break
 			}
 		}

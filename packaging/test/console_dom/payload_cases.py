@@ -502,6 +502,8 @@ def agent_queue(now_ms=None):
          "local_command": {"command": "ssh-add -l", "workdir": "/Users/dev", "mode": "headless"}},
         {"id": 902, "ts": iso(60000), "role": "assistant", "origin": "analysis", "review_state": "saved",
          "plan_id": 2, "content": "Already saved."},
+        {"id": 903, "ts": iso(60000), "role": "assistant", "origin": "analysis", "review_state": "pending",
+         "classifier_triaged": True, "flag_ids": ["flag-1", "flag-2"], "content": "Routine activity."},
     ]}]}
 
 

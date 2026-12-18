@@ -16,6 +16,7 @@ import urllib.request
 import build
 
 DEFAULT_SERVER = "https://git.cavi-ai.xyz"
+GITHUB_SERVER = "https://github.com"
 
 
 def verify_release(tag):
@@ -62,6 +63,39 @@ def gh(*args, body=None, token=None):
     return result.stdout
 
 
+def publish_github(tag, repository, assets):
+    release = json.loads(gh("release", "view", tag, "--repo", repository,
+                            "--json", "tagName,isDraft,isPrerelease,assets"))
+    if release["tagName"] != tag or release["isDraft"] or release["isPrerelease"]:
+        raise ValueError("docs uploads require an existing published stable release")
+    remote_commit = gh("api", f"repos/{repository}/commits/{tag}", "--jq", ".sha").strip()
+    if remote_commit != build.run("git", "rev-parse", "HEAD").strip():
+        raise ValueError("remote product tag no longer matches the verified docs commit")
+
+    def download(asset):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / asset.name
+            gh("release", "download", tag, "--repo", repository,
+               "--pattern", asset.name, "--output", str(target))
+            return target.read_bytes()
+
+    pending = missing_assets(assets, {asset["name"] for asset in release["assets"]}, download)
+    if pending:
+        gh("release", "upload", tag, *map(str, pending), "--repo", repository)
+    print("Release documentation assets match the verified archive")
+
+
+def missing_assets(assets, names, download):
+    # Check every existing asset before making any upload.
+    pending = []
+    for asset in assets:
+        if asset.name not in names:
+            pending.append(asset)
+        elif download(asset) != asset.read_bytes():
+            raise ValueError(f"existing release asset differs; refusing overwrite: {asset.name}")
+    return pending
+
+
 def request(method, server, path, token, body=None):
     """Send one Forgejo request and return the response body; failures name method, path and status."""
     call = urllib.request.Request(server.rstrip("/") + path, data=body, method=method)
@@ -89,16 +123,10 @@ def publish(tag, repository, assets, server, token):
     if remote_commit != build.run("git", "rev-parse", "HEAD").strip():
         raise ValueError("remote product tag no longer matches the verified docs commit")
     names = {asset["name"] for asset in release.get("assets") or []}
-    pending = []
-    # Compare every existing asset before uploading any missing asset. Never
-    # overwrite a versioned archive, including on a workflow rerun.
-    for asset in assets:
-        if asset.name not in names:
-            pending.append(asset)
-            continue
-        existing = request("GET", server, f"/{repository}/releases/download/{quoted_tag}/{quote(asset.name, safe='')}", token)
-        if existing != asset.read_bytes():
-            raise ValueError(f"existing release asset differs; refusing overwrite: {asset.name}")
+    def download(asset):
+        return request("GET", server, f"/{repository}/releases/download/{quoted_tag}/{quote(asset.name, safe='')}", token)
+
+    pending = missing_assets(assets, names, download)
     for asset in pending:
         request("POST", server, f"{api}/releases/{int(release['id'])}/assets?name={quote(asset.name, safe='')}",
                 token, asset.read_bytes())
@@ -117,23 +145,27 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--repo", help="owner/repository on the release server; required for publication")
     parser.add_argument("--server", default=os.environ.get("GITHUB_SERVER_URL") or DEFAULT_SERVER,
-                        help="Forgejo server that holds the release (default: GITHUB_SERVER_URL, else %(default)s)")
+                        help="release server (default: GITHUB_SERVER_URL, else %(default)s)")
     parser.add_argument("--publish", action="store_true",
-                        help="attach missing docs assets to the existing release using FORGEJO_TOKEN")
+                        help="attach missing docs assets using GH_TOKEN on GitHub or FORGEJO_TOKEN on Forgejo")
     parser.add_argument("--notify-cavi-home", action="store_true",
                         help="after publication, dispatch to the registered host using CONSUMER_DISPATCH_TOKEN")
     args = parser.parse_args()
     if args.publish and args.repo != "cavi-ai/secure-agent":
         parser.error("--publish requires --repo cavi-ai/secure-agent")
+    github = args.server.rstrip("/") == GITHUB_SERVER
     release_token = os.environ.get("FORGEJO_TOKEN")
-    if args.publish and not release_token:
+    if args.publish and not github and not release_token:
         parser.error("--publish requires FORGEJO_TOKEN")
     token = os.environ.get("CONSUMER_DISPATCH_TOKEN")
     if args.notify_cavi_home and (not args.publish or args.repo != "cavi-ai/secure-agent" or not token):
         parser.error("--notify-cavi-home requires --publish, --repo cavi-ai/secure-agent and CONSUMER_DISPATCH_TOKEN")
     assets = verify_release(args.tag)
     if args.publish:
-        publish(args.tag, args.repo, assets, args.server, release_token)
+        if github:
+            publish_github(args.tag, args.repo, assets)
+        else:
+            publish(args.tag, args.repo, assets, args.server, release_token)
         if args.notify_cavi_home:
             notify_cavi_home(assets[2], token)
     else:

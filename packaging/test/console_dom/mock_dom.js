@@ -3403,7 +3403,7 @@
     setTimeout(() => openTab('findings'), 4000);
     setTimeout(() => document.querySelector('#flags-list .row-body[data-flag-id="flag-2"] [data-action-id="allow-path"]')?.click(), 9000);
   }
-  // Exercise the actual workspace controls without sending chat or commands.
+  // Exercise the workspace controls and capture the escalation request.
   if (scenarios.has('agentworkspace')) {
     setTimeout(() => {
       openTab('agent');
@@ -3426,9 +3426,19 @@
         document.getElementById('agent-panel-title').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         checks.escape = side.hidden && document.activeElement === button('tools');
         button('queue').click();
-        checks.pendingOnly = document.querySelectorAll('#agent-recommendations .agent-recommendation').length === 1
-          && document.getElementById('badge-agent-recommendations').textContent === '1'
+        checks.pendingOnly = document.querySelectorAll('#agent-recommendations .agent-recommendation').length === 2
+          && document.getElementById('badge-agent-recommendations').textContent === '2'
           && !!document.querySelector('#agent-recommendations [data-action="agent-run-local"]');
+        routes.set('/agent/analyze', ({ method, body }) => {
+          const request = JSON.parse(body);
+          checks.fullAnalysis = method === 'POST' && request.escalate === true
+            && request.flag_ids.join(',') === 'flag-1,flag-2';
+          return new Response('{"escalated":true}', { status: 202 });
+        });
+        const escalate = document.querySelector('#agent-recommendations [data-action="agent-escalate-analysis"]');
+        checks.escalationVisible = !!escalate?.getClientRects().length && !escalate.disabled;
+        checks.fullAnalysis = false;
+        escalate?.click();
         button('history').click();
         checks.history = !document.querySelector('[data-agent-pane="history"]').hidden && document.querySelector('[data-agent-pane="queue"]').hidden;
         document.querySelector('[data-action="agent-close-panel"]').click();

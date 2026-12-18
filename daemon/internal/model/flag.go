@@ -9,6 +9,9 @@ import (
 // EvidenceKindMonitorRun identifies the daemon's previous-run evidence.
 const EvidenceKindMonitorRun = "monitor-run"
 
+// EvidenceSubStrippedResponseHeader identifies a header removed by the proxy.
+const EvidenceSubStrippedResponseHeader = "stripped response header"
+
 // EvidenceItem: structured flag evidence. Text carries legacy pre-structure
 // rows; Kind "text" marks those.
 type EvidenceItem struct {

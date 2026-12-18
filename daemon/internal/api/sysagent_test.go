@@ -629,12 +629,18 @@ func TestAgentDiscussAndAnalyzeClassifierFirstRouting(t *testing.T) {
 
 	// 2. High-confidence routine_activity analysis is answered directly without invoking the LLM.
 	routeDecision = advisor.RoutingDecision{Available: true, Choice: "routine_activity", Confidence: 0.84, Model: "kev-latest"}
-	code, resp = post("/agent/analyze", `{}`)
+	st.PutFlag(model.Flag{ID: "triaged-flag", Rule: "example-rule", TS: time.Now()})
+	st.PutFlag(model.Flag{ID: "other-flag", Rule: "another-rule", TS: time.Now()})
+	code, resp = post("/agent/analyze", `{"flag_ids":["triaged-flag"]}`)
 	if code != http.StatusAccepted || resp["escalated"] != false || resp["reply"] == nil {
 		t.Fatalf("analysis routed = %d %+v", code, resp)
 	}
 	if llmCalls != 0 {
 		t.Fatalf("llmCalls = %d, want 0 when classifier handles routine analysis", llmCalls)
+	}
+	queued := agent.Recommendations(10)
+	if len(queued) != 1 || !queued[0].ClassifierTriaged || len(queued[0].FlagIDs) != 1 || queued[0].FlagIDs[0] != "triaged-flag" {
+		t.Fatalf("queue did not preserve triage and its selected finding: %+v", queued)
 	}
 
 	routeDecision = advisor.RoutingDecision{Available: true, Choice: "likely_removable", Confidence: 0.88, Model: "kev-latest"}
@@ -657,7 +663,7 @@ func TestAgentDiscussAndAnalyzeClassifierFirstRouting(t *testing.T) {
 		body     string
 		wantHint bool
 	}{
-		{name: "forced escalate", decision: advisor.RoutingDecision{Available: true, Choice: "routine_activity", Confidence: 0.90, Model: "kev-latest"}, body: `{"escalate":true}`, wantHint: true},
+		{name: "forced escalate", decision: advisor.RoutingDecision{Available: true, Choice: "routine_activity", Confidence: 0.90, Model: "kev-latest"}, body: `{"escalate":true,"flag_ids":["triaged-flag"]}`, wantHint: true},
 		{name: "low confidence", decision: advisor.RoutingDecision{Available: true, Choice: "routine_activity", Confidence: 0.45, Model: "kev-latest"}, body: `{}`, wantHint: true},
 		{name: "deep_discussion", decision: advisor.RoutingDecision{Available: true, Choice: "deep_discussion", Confidence: 0.91, Model: "kev-latest"}, body: `{}`, wantHint: true},
 		{name: "offline", decision: advisor.RoutingDecision{Available: false, Reason: "offline"}, body: `{}`, wantHint: false},
@@ -676,6 +682,9 @@ func TestAgentDiscussAndAnalyzeClassifierFirstRouting(t *testing.T) {
 		hasHint := strings.Contains(lastPrompt, "[Classifier routing:")
 		if hasHint != tc.wantHint {
 			t.Fatalf("%s: prompt hint=%v want %v", tc.name, hasHint, tc.wantHint)
+		}
+		if tc.name == "forced escalate" && (!strings.Contains(lastPrompt, "id=triaged-flag") || strings.Contains(lastPrompt, "id=other-flag")) {
+			t.Fatalf("escalation did not keep the selected finding: %s", lastPrompt)
 		}
 	}
 

@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	defaultMaxLineBytes = 4 * 1024 * 1024
+	// DefaultMaxLineBytes is the maximum MCP frame size used by the CLI relay.
+	DefaultMaxLineBytes = 4 * 1024 * 1024
 	maxWriteFrameBytes  = 64 << 20
 )
 
@@ -37,7 +38,7 @@ type Proxy struct {
 // New constructs a stdio MCP Proxy.
 func New(cfg Config) *Proxy {
 	if cfg.MaxLineBytes <= 0 {
-		cfg.MaxLineBytes = defaultMaxLineBytes
+		cfg.MaxLineBytes = DefaultMaxLineBytes
 	}
 	return &Proxy{cfg: cfg}
 }
@@ -86,8 +87,8 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.ReadCloser, clientOut io.Wr
 
 	writeLine := func(mu *sync.Mutex, w io.Writer, line []byte) error {
 		maxBytes := p.cfg.MaxLineBytes
-		if maxBytes < defaultMaxLineBytes {
-			maxBytes = defaultMaxLineBytes
+		if maxBytes < DefaultMaxLineBytes {
+			maxBytes = DefaultMaxLineBytes
 		}
 		if maxBytes > maxWriteFrameBytes {
 			maxBytes = maxWriteFrameBytes

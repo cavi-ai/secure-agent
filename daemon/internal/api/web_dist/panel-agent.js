@@ -9,7 +9,7 @@ function createAgentPanel(runtime) {
   const AGENT_TIMEOUT_MS = 15000;
   const agentState = {
     status: null, chat: null, memory: null, plans: null, runs: null,
-    recommendations: null, skills: null, error: '', sendError: '', sending: false,
+    recommendations: null, skills: null, error: '', sendError: '', sending: false, analyzing: false,
     actionRequests: new Set(), readVersion: {}, polls: 0, lastCount: 0,
     seenMessageKeys: null, unreadMessageKeys: new Set(), reading: null, restoreReading: false,
   };
@@ -376,6 +376,9 @@ function createAgentPanel(runtime) {
     }
     const recommendationsBadge = document.getElementById('badge-agent-recommendations');
     if (recommendationsBadge) recommendationsBadge.textContent = recommendations.filter(m => (m.review_state || 'pending') === 'pending').length;
+    document.querySelectorAll('[data-action="agent-escalate-analysis"]').forEach(el => {
+      el.disabled = unavailable || agentState.analyzing;
+    });
     const plansEl = document.getElementById('agent-plans');
     if (plansEl && plans) {
       patchList(plansEl, plans, {
@@ -421,21 +424,33 @@ function createAgentPanel(runtime) {
     }
   }
 
-  async function analyzeAgentActivity(flagIds) {
+  async function analyzeAgentActivity(flagIds, escalate = false) {
+    if (agentState.analyzing) return;
     if (flagIds && flagIds.length && typeof window !== 'undefined' && window.location) window.location.hash = 'agent';
-    setAgentPanel('queue');
+    if (agentActivePane !== 'queue') setAgentPanel('queue');
+    const body = escalate ? { flag_ids: flagIds, escalate: true } : flagIds?.length ? { flag_ids: flagIds } : {};
+    agentState.analyzing = true;
+    runtime.markDirty('agent');
     try {
-      const res = await agentFetch('/agent/analyze', { method: 'POST', body: flagIds && flagIds.length ? { flag_ids: flagIds } : {} });
+      const res = await agentFetch('/agent/analyze', { method: 'POST', body });
       runtime.showToast(
         res && res.escalated === false
-          ? 'Local classifier triaged recorded activity; open the queue or reply to ask the full model'
+          ? 'Local classifier triaged recorded activity. Choose Analyze with full model in the review queue.'
           : 'Local model is reviewing recorded activity; the result will appear in the queue',
         'info'
       );
-      loadAgent(res && res.escalated === false ? ['chat', 'recommendations'] : ['chat']);
+      await loadAgent(res && res.escalated === false ? ['chat', 'recommendations'] : ['chat']);
     } catch (err) {
       runtime.showToast('Analysis not started: ' + (err.message || err), 'danger');
+    } finally {
+      agentState.analyzing = false;
+      runtime.markDirty('agent');
     }
+  }
+
+  function escalateAnalysis(messageId) {
+    const recommendation = agentState.recommendations?.find(m => m.id === messageId && m.classifier_triaged);
+    if (recommendation) return analyzeAgentActivity(recommendation.flag_ids || [], true);
   }
 
   async function saveAgentRecommendation(messageId) {
@@ -639,6 +654,7 @@ function createAgentPanel(runtime) {
     runLocalAction: runLocalAgentAction,
     saveRequest: saveAgentRequest,
     analyzeActivity: analyzeAgentActivity,
+    escalateAnalysis,
     saveRecommendation: saveAgentRecommendation,
     dismissRecommendation: dismissAgentRecommendation,
     saveProposal: saveAgentProposal,

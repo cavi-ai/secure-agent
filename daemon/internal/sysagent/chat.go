@@ -116,6 +116,7 @@ func (a *Agent) recordRouted(in ChatInput, origin string, flagIDs []string, repl
 	}
 	if origin == "analysis" {
 		assistantMsg.ReviewState = "pending"
+		assistantMsg.ClassifierTriaged = true
 	}
 	assistantMsg.ID = a.st.PutSysAgentMessage(assistantMsg)
 	if assistantMsg.ID == 0 {

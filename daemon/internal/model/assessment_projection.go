@@ -228,8 +228,8 @@ var structuredRuleSpecs = map[string]structuredRuleSpec{
 		reason: func(actor, detail string) string { return actor + " modified Secure Agent state files" + detail + "." },
 	},
 	"proxy-prompt-injection": {
-		basis: "proxy-response", risk: "critical", residual: "model-exposure", control: "observed-only",
-		limit: "Pattern detection on response content; inspect the session before trusting follow-up actions.",
+		basis: "proxy-response", risk: "critical", residual: "possible-exposure", control: "observed-only",
+		limit: "Pattern detection on response content does not establish delivery to a model.",
 		reason: func(actor, detail string) string {
 			return "Prompt injection detected in an inbound response to " + actor + detail + "."
 		},
@@ -270,6 +270,14 @@ func assessStructuredRule(f Flag, a FindingAssessment) (FindingAssessment, bool)
 	a.Control = spec.control
 	a.Reason = spec.reason(actor, detail)
 	a.Limits = []string{spec.limit}
+	if f.Rule == "proxy-prompt-injection" && slices.ContainsFunc(f.Evidence, func(e EvidenceItem) bool {
+		return e.Kind == "violation" && e.Sub == EvidenceSubStrippedResponseHeader
+	}) {
+		a.Control = "blocked"
+		a.ResidualRisk = "none-established"
+		a.Reason = "The proxy stripped an inbound response header containing a prompt injection pattern" + detail + "."
+		a.Limits = []string{"This control applies only to the removed response header."}
+	}
 	return a, true
 }
 

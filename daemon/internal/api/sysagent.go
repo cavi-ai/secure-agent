@@ -133,7 +133,7 @@ func (h *sysAgentHandlers) handleAgentAnalyze(w http.ResponseWriter, r *http.Req
 		http.Error(w, "findings unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if len(in.FlagIDs) > 0 {
+	if len(in.FlagIDs) > 0 || (in.Escalate && in.FlagIDs != nil) {
 		flags = nil
 		seen := map[string]bool{}
 		for _, id := range in.FlagIDs {

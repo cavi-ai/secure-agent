@@ -3557,6 +3557,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'agent-close-panel': ({ e }) => { e.preventDefault(); agentPanel.setPanel(''); },
     'agent-quick': ({ e, d }) => { e.preventDefault(); agentPanel.applyQuickPrompt(d.command); },
     'agent-analyze': ({ e }) => { e.preventDefault(); window.analyzeAgentActivity(); },
+    'agent-escalate-analysis': ({ e, d }) => { e.preventDefault(); agentPanel.escalateAnalysis(Number(d.message)); },
     'agent-save-recommendation': ({ e, d }) => { e.preventDefault(); window.saveAgentRecommendation(Number(d.message)); },
     'agent-dismiss-recommendation': ({ e, d }) => { e.preventDefault(); window.dismissAgentRecommendation(Number(d.message)); },
     'agent-control': ({ e, d }) => { e.preventDefault(); agentPanel.runControl(d.control); },

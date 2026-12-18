@@ -127,3 +127,16 @@ func TestAssessFindingStructuredRulesAndMonitorStopped(t *testing.T) {
 		t.Fatalf("monitor-stopped = %+v", ms)
 	}
 }
+
+func TestAssessPromptInjectionDistinguishesStrippedHeaders(t *testing.T) {
+	flag := Flag{Rule: "proxy-prompt-injection", Evidence: []EvidenceItem{{
+		Kind: "violation", Label: "example detection", Sub: EvidenceSubStrippedResponseHeader,
+	}}}
+	if a := AssessFinding(flag); a.Control != "blocked" || a.ResidualRisk != "none-established" {
+		t.Fatalf("stripped response header: %+v", a)
+	}
+	flag.Evidence[0].Sub = "payload inspection"
+	if a := AssessFinding(flag); a.Control != "observed-only" || a.ResidualRisk != "possible-exposure" {
+		t.Fatalf("response observed without a forwarding outcome: %+v", a)
+	}
+}

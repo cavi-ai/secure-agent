@@ -112,3 +112,28 @@ func TestMCPInspectBlocksFlaggedPayloadAndScansResponses(t *testing.T) {
 		t.Fatal("expected mcp-inspect audit entry")
 	}
 }
+
+func TestMCPInspectAcceptsRelaySizedResponse(t *testing.T) {
+	mux := newTestAPI(Deps{}).buildMux()
+	for _, tc := range []struct {
+		name string
+		size int
+		want int
+	}{
+		{"maximum payload with JSON escaping", mcpproxy.DefaultMaxLineBytes, http.StatusOK},
+		{"oversized decoded payload", mcpproxy.DefaultMaxLineBytes + 1, http.StatusRequestEntityTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := `{"text":"` + strings.Repeat("&", tc.size-len(`{"text":""}`)) + `"}`
+			body, err := json.Marshal(mcpproxy.InspectRequest{Direction: "response", Payload: payload})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/mcp/inspect", bytes.NewReader(body)))
+			if w.Code != tc.want {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.want, w.Body.String())
+			}
+		})
+	}
+}

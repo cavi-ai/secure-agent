@@ -1086,7 +1086,7 @@ type incidentStatusRequest struct {
 	Note   string `json:"note,omitempty"`
 }
 
-// maxAPIBodyBytes bounds every JSON body the control API accepts. The socket
+// maxAPIBodyBytes is the default bound for control API bodies. The socket
 // is same-uid local, but an unbounded decode still lets any local process pin
 // daemon memory by streaming garbage at a POST endpoint.
 const maxAPIBodyBytes = 1 << 20 // 1 MiB
