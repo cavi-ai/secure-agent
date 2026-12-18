@@ -103,6 +103,21 @@ func sameTree(r readMark, cm connMark) bool {
 	return r.pid != 0 && (r.pid == cm.pid || slices.Contains(r.chain, cm.pid) || slices.Contains(cm.chain, r.pid))
 }
 
+// hasCausalLink reports whether at least one sensitive read shares a causal
+// relationship with cm (model-visible tool read or same process tree). Pure
+// temporal proximity across unrelated sibling processes is excluded to avoid FUD.
+func hasCausalLink(reads []readMark, cm connMark) bool {
+	for _, r := range reads {
+		if r.kind == event.KindPluginAction {
+			return true
+		}
+		if r.pid == 0 || cm.pid == 0 || sameTree(r, cm) {
+			return true
+		}
+	}
+	return false
+}
+
 // A file read and connection in unrelated sibling processes are a useful
 // temporal lead, but not evidence that the reader sent the bytes. Keep the
 // finding for review without a critical OS alarm. A model-visible agent tool
@@ -178,6 +193,8 @@ func (c *Correlator) readThenConnectLocked(e event.Event, agent string, rootPID 
 	var cited []connMark
 	for _, cm := range conns {
 		switch {
+		case !hasCausalLink(reads, cm):
+			continue
 		case c.ownerUse(reads, cm):
 			c.ownerUseCount++
 		case c.expectedLocked(agent, reads, cm, e.TS):

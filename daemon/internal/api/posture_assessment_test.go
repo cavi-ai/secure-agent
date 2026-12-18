@@ -18,7 +18,7 @@ func TestPosturePreservesFindingAssessment(t *testing.T) {
 		name, risk, control, residual, reason string
 		flag                                  model.Flag
 	}{
-		{"unknown", "unknown", "unknown", "unknown", "The detector reported this finding; its evidence does not establish exposure or a control outcome.", model.Flag{ID: "unknown", Rule: "proxy-secret-leak", Severity: 3, Evidence: model.EvidenceFromStrings("blocked")}},
+		{"unknown", "unknown", "unknown", "unknown", "Unverified proxy-secret-leak finding (legacy evidence only; inspect recorded details).", model.Flag{ID: "unknown", Rule: "proxy-secret-leak", Severity: 3, Evidence: model.EvidenceFromStrings("blocked")}},
 		{"model visible", "critical", "unknown", "model-exposure", "A sensitive file was read through an agent tool and became model-visible.", read},
 		{"monitor", "critical", "observed-only", "transmission-attempt", "A registered secret fingerprint matched an inspected outbound request body. The local proxy observed this attempt without blocking it.", payloadFlag(t, "fingerprint", "would-block", "would-block")},
 		{"blocked", "critical", "blocked", "transmission-attempt", "A registered secret fingerprint matched an inspected outbound request body. The local proxy rejected this request before forwarding.", payloadFlag(t, "fingerprint", "block", "block")},
@@ -61,28 +61,23 @@ func TestPosturePreservesFindingAssessment(t *testing.T) {
 func TestPostureShowsMonitorStopEvidence(t *testing.T) {
 	st := testStore(t)
 	const reason = "Monitor run pid 4242 started at 2026-11-25T09:00:00Z and stopped when its owning app process exited at 2026-11-25T10:00:00Z."
-	_, err := st.PutFlag(model.Flag{
+	f := model.Flag{
 		ID: "monitor-stop", Rule: "monitor-stopped", Severity: 3, Agent: "secure-agentd", TS: time.Now(),
 		Evidence: []model.EvidenceItem{{Kind: "monitor-run", Label: "parent-exit", Sub: "owning app exited", TS: "2026-11-25T10:00:00Z", Text: reason}},
-	})
-	if err != nil {
+	}
+	if _, err := st.PutFlag(f); err != nil {
 		t.Fatal(err)
 	}
 	p := newTestAPI(Deps{Store: st, Status: func() Status { return Status{Running: true} }}).computePosture()
-	if p.NeedsYou != 1 || len(p.Items) != 1 || p.Items[0].Severity != 3 || p.Summary != reason {
-		t.Fatalf("monitor stop missing from Attention: %+v", p)
+	if p.NeedsYou != 0 || len(p.Items) != 0 || p.State != "all-clear" {
+		t.Fatalf("monitor stop leaked into security Attention/urgent posture: %+v", p)
 	}
-	headline := p.Items[0]
-	if !strings.Contains(headline.Title, "Monitor") || !strings.Contains(headline.Detail, "owning app process exited") {
-		t.Fatalf("headline hides the monitor stop: %+v", headline)
+	a := model.AssessFinding(f)
+	if a.Risk != "informational" || a.Control != "observed-only" || a.ResidualRisk != "none-established" || a.Reason != reason {
+		t.Fatalf("monitor-stopped assessment = %+v", a)
 	}
-	a := headline.Assessment
-	if a == nil || a.Risk != "unknown" || a.Control != "unknown" || a.ResidualRisk != "unknown" {
-		t.Fatalf("run record claims exposure or a control outcome: %+v", a)
-	}
-	group := p.Groups[0].Items[0]
-	if group.Title != headline.Title || group.Detail != reason {
-		t.Fatalf("Attention group hides the monitor stop: %+v", group)
+	if !reflect.DeepEqual(a.EvidenceBasis, []string{"monitor-run"}) {
+		t.Fatalf("monitor-stopped evidence basis = %v", a.EvidenceBasis)
 	}
 }
 

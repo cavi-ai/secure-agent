@@ -232,6 +232,28 @@ def run_checks(console_url: str) -> list[str]:
 
         results: list[str] = []
 
+        # 0. PR 2 signal clarity: monitor-stopped excluded, no detector boilerplate, structured rules show real risk + facts
+        signal_state = cdp.eval("""(() => {
+          const cards = [...document.querySelectorAll('#attention-list .need')].map(el => ({
+            id: el.dataset.id || el.dataset.flagId || '',
+            text: el.textContent || ''
+          }));
+          const bodyText = document.body.innerText || '';
+          const keychainCard = cards.find(c => c.id === 'flag-keychain-cli' || c.text.toLowerCase().includes('keychain'));
+          const tccCard = cards.find(c => c.id === 'flag-tcc-tamper' || c.text.toLowerCase().includes('privacy permissions') || c.text.toLowerCase().includes('tcc'));
+          return {
+            hasMonitorStoppedText: bodyText.includes('Monitor run pid') || cards.some(c => c.id.includes('monitor-stopped') || c.text.toLowerCase().includes('ended with no ending recorded')),
+            hasLegacyBoilerplate: bodyText.includes('The detector reported this finding'),
+            keychainOk: !!keychainCard && !keychainCard.text.toLowerCase().includes('risk unknown') && keychainCard.text.toLowerCase().includes('keychain'),
+            tccOk: !!tccCard && !tccCard.text.toLowerCase().includes('risk unknown') && (tccCard.text.toLowerCase().includes('tcc') || tccCard.text.toLowerCase().includes('privacy permissions')),
+            cardCount: cards.length
+          };
+        })()""")
+        assert not signal_state["hasMonitorStoppedText"], f"monitor-stopped leaked into UI banner/attention queue: {signal_state}"
+        assert not signal_state["hasLegacyBoilerplate"], f"Legacy boilerplate appeared on Home: {signal_state}"
+        assert signal_state["keychainOk"] and signal_state["tccOk"], f"Structured rule cards lacked concrete risk or factual copy: {signal_state}"
+        results.append(f"PASS  Signal clarity verified across {signal_state['cardCount']} Home alerts (zero monitor-stopped banner, zero boilerplate)")
+
         # 1. Home masthead integrity & zero horizontal overflow at 1280x800 and 960x800
         for w in (1280, 960):
             _set_viewport(cdp, w, 800)
