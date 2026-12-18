@@ -55,26 +55,34 @@ func SealLine(payloadJSON []byte, prevSHA256 string) (line []byte, lineHash stri
 		return nil, "", errors.New("invalid prev_sha256")
 	}
 	trimmed := bytes.TrimSpace(payloadJSON)
+	if len(trimmed) >= maxMirrorLineBytes {
+		return nil, "", errors.New("mirror entry exceeds line limit")
+	}
 	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' || !json.Valid(trimmed) {
 		return nil, "", errors.New("payload must be a valid JSON object")
 	}
 
 	fields := bytes.TrimSpace(trimmed[1 : len(trimmed)-1])
 	prevField := fmt.Sprintf(`"prev_sha256":%q`, prevSHA256)
-	withPrev := make([]byte, 0, len(trimmed)+len(prevField)+2)
-	withPrev = append(withPrev, '{')
-	withPrev = append(withPrev, fields...)
+	var withPrevBuf bytes.Buffer
+	withPrevBuf.WriteByte('{')
+	withPrevBuf.Write(fields)
 	if len(fields) > 0 {
-		withPrev = append(withPrev, ',')
+		withPrevBuf.WriteByte(',')
 	}
-	withPrev = append(withPrev, prevField...)
-	withPrev = append(withPrev, '}')
+	withPrevBuf.WriteString(prevField)
+	withPrevBuf.WriteByte('}')
+	withPrev := withPrevBuf.Bytes()
+	if len(withPrev) >= maxMirrorLineBytes {
+		return nil, "", errors.New("mirror entry exceeds line limit")
+	}
 
 	entryHash := HashBytes(withPrev)
 	entryField := fmt.Sprintf(`,"entry_sha256":%q}`, entryHash)
-	line = make([]byte, 0, len(withPrev)+len(entryField)-1)
-	line = append(line, withPrev[:len(withPrev)-1]...)
-	line = append(line, entryField...)
+	var lineBuf bytes.Buffer
+	lineBuf.Write(withPrev[:len(withPrev)-1])
+	lineBuf.WriteString(entryField)
+	line = lineBuf.Bytes()
 	if len(line) >= maxMirrorLineBytes {
 		return nil, "", errors.New("mirror entry exceeds line limit")
 	}

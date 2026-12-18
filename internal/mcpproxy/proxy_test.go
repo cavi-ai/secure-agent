@@ -244,3 +244,18 @@ func TestProxyFailClosedVsFailOpenOnInspectorError(t *testing.T) {
 		t.Fatalf("fail-open must forward cleanly: server=%v client=%v", toServerOpen, toClientOpen)
 	}
 }
+
+func TestProxyRejectsFrameExceedingMaxLineBytes(t *testing.T) {
+	oversized := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"pad":"` + strings.Repeat("x", 256) + `"}}`
+	toServer, toClient, err := runOneShotProxy(t, Config{
+		MaxLineBytes: 128,
+	}, []string{oversized}, func(string) string {
+		return `{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`
+	})
+	if !errors.Is(err, errFrameTooLarge) {
+		t.Fatalf("expected errFrameTooLarge, got %v", err)
+	}
+	if len(toServer) != 0 || len(toClient) != 0 {
+		t.Fatalf("oversized frame must not be forwarded: server=%v client=%v", toServer, toClient)
+	}
+}

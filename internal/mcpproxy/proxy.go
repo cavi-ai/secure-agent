@@ -11,7 +11,10 @@ import (
 	"sync"
 )
 
-const defaultMaxLineBytes = 4 * 1024 * 1024
+const (
+	defaultMaxLineBytes = 4 * 1024 * 1024
+	maxWriteFrameBytes  = 64 << 20
+)
 
 var errFrameTooLarge = errors.New("mcp JSON-RPC frame exceeds maximum line size")
 
@@ -82,14 +85,24 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.ReadCloser, clientOut io.Wr
 	)
 
 	writeLine := func(mu *sync.Mutex, w io.Writer, line []byte) error {
+		maxBytes := p.cfg.MaxLineBytes
+		if maxBytes < defaultMaxLineBytes {
+			maxBytes = defaultMaxLineBytes
+		}
+		if maxBytes > maxWriteFrameBytes {
+			maxBytes = maxWriteFrameBytes
+		}
+		if len(line) > maxBytes {
+			return errFrameTooLarge
+		}
 		if mu != nil {
 			mu.Lock()
 			defer mu.Unlock()
 		}
-		frame := make([]byte, len(line)+1)
-		copy(frame, line)
-		frame[len(line)] = '\n'
-		_, err := w.Write(frame)
+		var frame bytes.Buffer
+		frame.Write(line)
+		frame.WriteByte('\n')
+		_, err := w.Write(frame.Bytes())
 		return err
 	}
 
