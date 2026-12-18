@@ -805,3 +805,16 @@ test('worktree counts predict each filter under stale and both searches', () => 
   const searched = worktreeLaneCounts(report(), {state:'check', q:'lib'}, 'ev');
   assert.deepEqual({...searched}, {all:1, safe:0, work:0, check:1, open:0, active:0, stale:1});
 });
+
+test('worktreeErrorsHTML renders actionable orphan cleanup and hide controls for missing repos', () => {
+  const html = ctx.worktreeErrorsHTML({
+    errors: ['/gone/repo: repository not found (moved or deleted); 1 folder still points to it', 'unrelated scan note'],
+    repos: [
+      { path: '/gone/repo', error: 'repository not found (moved or deleted)', worktrees: [{ path: '/tmp/orphan-1', orphan: true, in_use: false }] },
+    ],
+  });
+  assert.match(html, /data-action="worktrees-trash-all-orphans"/);
+  assert.match(html, /data-action="worktrees-trash-repo-orphans" data-repo="\/gone\/repo"/);
+  assert.match(html, /data-action="worktree-hide" data-repo="\/gone\/repo"/);
+  assert.match(html, /<li>unrelated scan note<\/li>/);
+});
