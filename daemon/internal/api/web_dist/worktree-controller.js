@@ -96,6 +96,9 @@ function createWorktreeController({ request, toast, confirm, render, renderSelec
     cleanClutter: name => worktreeCtlCleanClutter(s, name),
     askWorktreeAgent: path => worktreeCtlAskWorktreeAgent(s, path),
     pruneWorktrees: repo => worktreeCtlPruneWorktrees(s, repo),
+    pruneAllWorktrees: () => worktreeCtlPruneAllWorktrees(s),
+    trashRepoOrphans: repo => worktreeCtlTrashRepoOrphans(s, repo),
+    trashAllOrphans: () => worktreeCtlTrashAllOrphans(s),
     hideWorktreeRepo: repo => worktreeCtlHideWorktreeRepo(s, repo)
   };
 }
@@ -907,6 +910,109 @@ async function worktreeCtlPruneWorktrees(s, repo) {
   } catch (err) {
     toast('Failed to prune: ' + (err.message || err), 'danger');
   }
+}
+
+function worktreeCtlDropMissingRepoErrors(rep) {
+  if (!rep || !Array.isArray(rep.repos)) return;
+  const removedMissing = new Set(
+    rep.repos.filter(r => r.error && (r.worktrees || []).length === 0).map(r => r.path),
+  );
+  if (!removedMissing.size) return;
+  rep.repos = rep.repos.filter(r => !removedMissing.has(r.path));
+  if (Array.isArray(rep.errors)) {
+    rep.errors = rep.errors.filter(e => !Array.from(removedMissing).some(p => e.startsWith(p + ': ')));
+  }
+  if (rep.summary) rep.summary.repos = rep.repos.length;
+}
+
+async function worktreeCtlPruneAllWorktrees(s) {
+  const { worktreesState, confirm, render, toast } = s;
+  const rep = worktreesState.report;
+  const repos = ((rep && rep.repos) || []).filter(r => (r.worktrees || []).some(w => w.state === 'prune'));
+  if (!repos.length) return;
+  const totalRows = repos.reduce((n, r) => n + (r.worktrees || []).filter(w => w.state === 'prune').length, 0);
+  const ok = await confirm(
+    `Drop git's entries for ${totalRows} missing worktree${totalRows === 1 ? '' : 's'} across ${repos.length} repositor${repos.length === 1 ? 'y' : 'ies'}?`,
+    { title: 'Prune missing worktrees', okLabel: 'Prune all', danger: false },
+  );
+  if (!ok) return;
+  let prunedTotal = 0;
+  let firstErr = '';
+  for (const r of repos) {
+    try {
+      const { r: resp, text, json } = await worktreeCtlPostWorktree(s, '/worktrees/remove', { repo: r.path, prune: true });
+      if (!resp.ok) throw new Error(text.trim() || String(resp.status));
+      const pruned = (json && json.pruned) || [];
+      prunedTotal += pruned.length;
+      worktreeCtlDropWorktreeRows(s, pruned);
+    } catch (err) {
+      if (!firstErr) firstErr = err.message || String(err);
+    }
+  }
+  render(['worktrees']);
+  if (firstErr) {
+    toast(`Pruned ${prunedTotal}; failed on one repository: ${firstErr}`, 'danger');
+  } else {
+    toast(`Pruned ${prunedTotal} worktree entr${prunedTotal === 1 ? 'y' : 'ies'}`, 'success');
+  }
+  worktreeCtlLoadLedger(s);
+}
+
+async function worktreeCtlTrashOrphanPaths(s, paths, title, confirmText) {
+  const { worktreesState, confirm, render, toast } = s;
+  if (!paths.length) return;
+  const ok = await confirm(confirmText, { title, okLabel: 'Move to Trash' });
+  if (!ok) return;
+  const moved = [];
+  let totalBytes = 0;
+  let firstErr = '';
+  for (const path of paths) {
+    try {
+      const { r, text, json } = await worktreeCtlPostWorktree(s, '/worktrees/trash', { path });
+      if (!r.ok) throw new Error(text.trim() || String(r.status));
+      moved.push(path);
+      totalBytes += Number(json && json.result && json.result.bytes) || 0;
+    } catch (err) {
+      if (!firstErr) firstErr = err.message || String(err);
+    }
+  }
+  if (moved.length) {
+    worktreeCtlDropWorktreeRows(s, moved);
+    worktreeCtlDropMissingRepoErrors(worktreesState.report);
+  }
+  render(['worktrees']);
+  if (firstErr) {
+    toast(`Moved ${moved.length} of ${paths.length} to Trash; error: ${firstErr}`, 'danger');
+  } else {
+    const sizeText = totalBytes ? ` — ${fmtDisk(totalBytes)}` : '';
+    toast(`Moved ${moved.length} orphan folder${moved.length === 1 ? '' : 's'} to the Trash${sizeText}`, 'success');
+  }
+  if (moved.length) worktreeCtlLoadLedger(s);
+}
+
+async function worktreeCtlTrashRepoOrphans(s, repoPath) {
+  const rep = s.worktreesState.report;
+  const repo = ((rep && rep.repos) || []).find(r => r.path === repoPath);
+  const paths = ((repo && repo.worktrees) || []).filter(w => w.orphan && !w.in_use).map(w => w.path);
+  return worktreeCtlTrashOrphanPaths(
+    s,
+    paths,
+    'Move orphan worktrees to Trash',
+    `Move ${paths.length} orphan folder${paths.length === 1 ? '' : 's'} from missing repository ${repoPath} to the Trash?`,
+  );
+}
+
+async function worktreeCtlTrashAllOrphans(s) {
+  const rep = s.worktreesState.report;
+  const paths = ((rep && rep.repos) || [])
+    .filter(r => r.error)
+    .flatMap(r => (r.worktrees || []).filter(w => w.orphan && !w.in_use).map(w => w.path));
+  return worktreeCtlTrashOrphanPaths(
+    s,
+    paths,
+    'Move all orphan folders to Trash',
+    `Move ${paths.length} orphan worktree folder${paths.length === 1 ? '' : 's'} whose repositories no longer exist to the Trash?`,
+  );
 }
 
 async function worktreeCtlHideWorktreeRepo(s, repo) {
