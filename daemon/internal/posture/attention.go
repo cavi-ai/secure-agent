@@ -377,6 +377,9 @@ func (b *attentionBuilder) addPattern(p model.Pattern, f model.Flag) {
 
 // addFlag adds a flag no routine group or pattern covers.
 func (b *attentionBuilder) addFlag(f model.Flag) {
+	if f.Rule == "monitor-stopped" {
+		return
+	}
 	d := b.disposition(f)
 	assessment := model.AssessFinding(f)
 	severity := model.GroupFindingSeverity(assessment, f.Severity)
@@ -605,7 +608,7 @@ func HumanFlagTitle(rule string) string {
 	case "xprotect-detection":
 		return "XProtect detected malware"
 	case "monitor-stopped":
-		return "Monitor stop needs review"
+		return "Daemon restarted uncleanly"
 	case "monitor-state-write":
 		return "Agent changed the monitor's state files"
 	case "proxy-prompt-injection":

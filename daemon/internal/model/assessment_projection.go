@@ -1,31 +1,78 @@
 package model
 
 import (
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
+
+func flagActor(f Flag) string {
+	a := strings.TrimSpace(f.Agent)
+	if a == "" {
+		return "An agent"
+	}
+	return strings.ToUpper(a[:1]) + a[1:]
+}
+
+func firstEvidenceDetail(f Flag, kinds ...string) string {
+	for _, e := range f.Evidence {
+		if len(kinds) > 0 && !slices.Contains(kinds, e.Kind) {
+			continue
+		}
+		if s := strings.TrimSpace(e.Label); s != "" {
+			if strings.Contains(s, "/") {
+				return " (" + filepath.Base(s) + ")"
+			}
+			return " (" + s + ")"
+		}
+		if s := strings.TrimSpace(e.Text); s != "" {
+			return " (" + s + ")"
+		}
+	}
+	return ""
+}
+
+func hasStructuredEvidence(f Flag) bool {
+	for _, e := range f.Evidence {
+		if e.Kind != "" && e.Kind != "text" {
+			return true
+		}
+	}
+	return false
+}
 
 // AssessFinding reads producer-owned fields only. Neither legacy display
 // text nor an advisor verdict establishes payload contents or control results.
 func AssessFinding(f Flag) FindingAssessment {
+	ruleLabel := strings.TrimSpace(f.Rule)
+	fallbackReason := "Unverified finding (legacy evidence only; inspect recorded details)."
+	if ruleLabel != "" {
+		fallbackReason = "Unverified " + ruleLabel + " finding (legacy evidence only; inspect recorded details)."
+	}
 	a := FindingAssessment{
 		DetectorSeverity: f.Severity,
 		EvidenceBasis:    []string{}, Risk: "unknown", Control: "unknown", ResidualRisk: "unknown",
-		ReviewState: "unreviewed", Reason: "The detector reported this finding; its evidence does not establish exposure or a control outcome.",
+		ReviewState: "unreviewed", Reason: fallbackReason,
 		Limits: []string{"A configured policy does not establish that this operation was blocked or allowed."}, Advice: f.Advisor,
 	}
 	if f.Acknowledged {
 		a.ReviewState = "reviewed"
 	}
 	if f.Rule == "monitor-stopped" {
+		a.Risk = "informational"
+		a.ResidualRisk = "none-established"
+		a.Control = "observed-only"
+		a.EvidenceBasis = []string{EvidenceKindMonitorRun}
+		a.Reason = "Previous monitor run ended without a recorded stop."
+		a.Limits = []string{"Diagnostic record of daemon lifecycle; does not indicate agent exfiltration."}
 		for _, e := range f.Evidence {
 			if e.Kind == EvidenceKindMonitorRun && e.Text != "" {
-				a.EvidenceBasis = []string{EvidenceKindMonitorRun}
 				a.Reason = e.Text
-				a.Limits = []string{"The run record alone cannot establish the duration of a monitoring gap or whether any activity was missed."}
-				return a
+				break
 			}
 		}
+		return a
 	}
 	if f.Rule == "proxy-secret-leak" {
 		for _, e := range f.Evidence {
@@ -62,6 +109,9 @@ func AssessFinding(f Flag) FindingAssessment {
 	}
 	if f.Rule == "secret-in-transcript" {
 		return assessTranscript(f, a)
+	}
+	if ruleAssessed, ok := assessStructuredRule(f, a); ok {
+		return ruleAssessed
 	}
 	var reads, conns []EvidenceItem
 	for _, e := range f.Evidence {
@@ -126,6 +176,101 @@ func AssessFinding(f Flag) FindingAssessment {
 		a.Reason = "Sibling processes read a sensitive file and connected nearby in time. This is a temporal lead."
 	}
 	return a
+}
+
+type structuredRuleSpec struct {
+	basis    string
+	risk     string
+	residual string
+	control  string
+	limit    string
+	reason   func(actor, detail string) string
+}
+
+var structuredRuleSpecs = map[string]structuredRuleSpec{
+	"keychain-security-cli": {
+		basis: "os-exec", risk: "critical", residual: "possible-exposure", control: "observed-only",
+		limit:  "Command execution was observed; whether credentials were extracted is not established.",
+		reason: func(actor, detail string) string { return actor + " ran the macOS keychain CLI" + detail + "." },
+	},
+	"keychain-access": {
+		basis: "os-read", risk: "critical", residual: "possible-exposure", control: "observed-only",
+		limit:  "Keychain file access was observed; whether secrets were decrypted or transmitted is not established.",
+		reason: func(actor, detail string) string { return actor + " opened a macOS keychain file" + detail + "." },
+	},
+	"tcc-tamper": {
+		basis: "os-write", risk: "critical", residual: "possible-exposure", control: "observed-only",
+		limit: "The permission database change was observed without blocking it.",
+		reason: func(actor, detail string) string {
+			return actor + " modified macOS privacy permissions (TCC)" + detail + "."
+		},
+	},
+	"launch-item-change": {
+		basis: "os-write", risk: "critical", residual: "possible-exposure", control: "observed-only",
+		limit: "The launch item change was observed; review persistence before allowing it.",
+		reason: func(actor, detail string) string {
+			return actor + " modified a macOS background launch item" + detail + "."
+		},
+	},
+	"trust-change": {
+		basis: "os-write", risk: "critical", residual: "possible-exposure", control: "observed-only",
+		limit:  "The trust configuration change was observed without blocking it.",
+		reason: func(actor, detail string) string { return actor + " modified macOS trust settings" + detail + "." },
+	},
+	"xprotect-detection": {
+		basis: "malware-alert", risk: "critical", residual: "possible-exposure", control: "observed-only",
+		limit:  "Review quarantine status and affected workspace files.",
+		reason: func(_, detail string) string { return "macOS XProtect detected malware" + detail + "." },
+	},
+	"monitor-state-write": {
+		basis: "os-write", risk: "critical", residual: "possible-exposure", control: "observed-only",
+		limit:  "The write was observed without blocking it; verify daemon state integrity.",
+		reason: func(actor, detail string) string { return actor + " modified Secure Agent state files" + detail + "." },
+	},
+	"proxy-prompt-injection": {
+		basis: "proxy-response", risk: "critical", residual: "model-exposure", control: "observed-only",
+		limit: "Pattern detection on response content; inspect the session before trusting follow-up actions.",
+		reason: func(actor, detail string) string {
+			return "Prompt injection detected in an inbound response to " + actor + detail + "."
+		},
+	},
+	"proxy-untrusted-egress": {
+		basis: "proxy-policy", risk: "critical", residual: "none-established", control: "blocked",
+		limit: "This result covers the blocked request at the local proxy.",
+		reason: func(actor, detail string) string {
+			return "Blocked outbound connection from " + actor + detail + " after untrusted input."
+		},
+	},
+	"proxy-untrusted-egress-monitored": {
+		basis: "proxy-policy", risk: "review", residual: "possible-exposure", control: "observed-only",
+		limit: "Monitor-only mode observed the connection without blocking it.",
+		reason: func(actor, detail string) string {
+			return "Observed outbound connection from " + actor + detail + " after untrusted input (monitor-only)."
+		},
+	},
+	"proxy-inspection-incomplete": {
+		basis: "proxy-coverage", risk: "review", residual: "unknown", control: "observed-only",
+		limit: "Fail-open policy applied; payload contents beyond the inspection limit are unknown.",
+		reason: func(actor, detail string) string {
+			return "Local proxy could not inspect the full outbound request from " + actor + detail + "."
+		},
+	},
+}
+
+func assessStructuredRule(f Flag, a FindingAssessment) (FindingAssessment, bool) {
+	spec, ok := structuredRuleSpecs[f.Rule]
+	if !ok || !hasStructuredEvidence(f) {
+		return a, false
+	}
+	actor := flagActor(f)
+	detail := firstEvidenceDetail(f)
+	a.EvidenceBasis = []string{spec.basis}
+	a.Risk = spec.risk
+	a.ResidualRisk = spec.residual
+	a.Control = spec.control
+	a.Reason = spec.reason(actor, detail)
+	a.Limits = []string{spec.limit}
+	return a, true
 }
 
 func appendBasis(basis []string, value string) []string {

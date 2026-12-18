@@ -1162,7 +1162,7 @@ test('assessment keeps reviewed critical risk and separates conflicting advice',
   const l = ctx.explainLines(f, EXPLAIN_NOW);
   assert.equal(l.cls, 'disp-critical');
   assert.equal(l.state, 'Critical risk');
-  assert.equal(l.what, 'Model-visible sensitive read.');
+  assert.equal(l.what, 'Claude read a sensitive file in Claude skills (~/.claude/skills), then reached AWS 3 s later.');
   assert.equal(l.why, '', 'do not repeat the same observation on the card');
   const html = ctx.assessmentHTML(f.explain.assessment);
   assert.match(html, /Reviewed/);
@@ -1175,8 +1175,10 @@ test('assessment keeps reviewed critical risk and separates conflicting advice',
 test('unknown assessment does not inherit legacy benign presentation or recommend permission', () => {
   const f = explainFlag({ assessment: { risk: 'unknown', review_state: 'unreviewed', reason: 'Evidence incomplete.', limits: [] },
     actions: [{ id: 'allow-host', label: 'Allow endpoint', recommended: true, body: { host: 'example.com' } }] });
-  assert.equal(ctx.explainLines(f).state, 'Risk unknown');
-  assert.equal(ctx.explainLines(f).cls, 'disp-warning');
+  const lines = ctx.explainLines(f);
+  assert.equal(lines.state, 'Risk unknown');
+  assert.equal(lines.cls, 'disp-warning');
+  assert.equal(lines.what, 'Evidence incomplete.');
   assert.doesNotMatch(ctx.explainActionsHTML(f), /action-recommended/);
 });
 
