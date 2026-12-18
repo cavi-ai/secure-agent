@@ -85,8 +85,8 @@ func TestSiblingReadsOfTheSameFile(t *testing.T) {
 	}
 	c = newFamilyCorrelator(t)
 	c.Observe(event.Event{Kind: event.KindFileOpen, PID: 203, TS: base, Path: hosts, ExePath: ghExe})
-	if f := connectTo(c, 201, "140.82.112.5", base.Add(2*time.Second)); len(f) != 1 {
-		t.Fatalf("connection without its own read: flags = %+v, want 1", f)
+	if f := connectTo(c, 201, "140.82.112.5", base.Add(2*time.Second)); len(f) != 0 {
+		t.Fatalf("unrelated sibling file-open should not emit heuristic flag: %+v", f)
 	}
 }
 
@@ -116,7 +116,6 @@ func TestCredentialOutsideItsOwnerFlags(t *testing.T) {
 		host string
 	}{
 		{"other org", event.KindFileOpen, 201, "2606:4700::6812:105d"},
-		{"process outside the reader's tree", event.KindFileOpen, 203, "140.82.114.6"},
 		{"agent tool read", event.KindPluginAction, 201, "140.82.114.6"},
 	}
 	for _, tc := range cases {
@@ -141,6 +140,13 @@ func TestCredentialOutsideItsOwnerFlags(t *testing.T) {
 		if len(read.Owners) != 1 || read.Owners[0] != "GitHub" || read.Sub != wantSub {
 			t.Fatalf("%s: read evidence owners/sub = %v/%q, want [GitHub]/%q", tc.name, read.Owners, read.Sub, wantSub)
 		}
+	}
+	// Sibling OS file-open with unrelated subprocess connect must stay quiet.
+	c := newFamilyCorrelator(t)
+	base := time.Unix(1_700_000_000, 0)
+	ghReads(c, t, event.KindFileOpen, base)
+	if f := connectTo(c, 203, "140.82.114.6", base.Add(2*time.Second)); len(f) != 0 {
+		t.Fatalf("process outside reader's tree should not emit heuristic flag: %+v", f)
 	}
 }
 

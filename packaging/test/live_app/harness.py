@@ -241,6 +241,11 @@ worktrees:
                   {"kind": "connect", "label": "api.anthropic.com:443", "sub": "egress", "ts": t_conn, "pid": 91001}])
         add_flag("flag-keychain-cli", "keychain-security-cli", 3, 25, 91002, "codex", "sess-codex-02", "/tmp/demo-api-service",
                  [{"kind": "keychain", "label": "security find-generic-password", "sub": "cli", "ts": _iso(now - timedelta(minutes=25)), "pid": 91002}])
+        add_flag("flag-tcc-tamper", "tcc-tamper", 3, 20, 91001, "claude", "sess-claude-01", str(self.repos_dir / "repo-alpha"),
+                 [{"kind": "tcc", "label": "kTCCServiceSystemPolicyAllFiles", "sub": "tcc write", "ts": _iso(now - timedelta(minutes=20)), "pid": 91001}])
+        add_flag("flag-monitor-stopped-legacy", "monitor-stopped", 3, 15, 0, "secure-agentd", "", "",
+                 [{"kind": "monitor-run", "label": "no-record", "sub": "no ending recorded", "ts": _iso(now - timedelta(minutes=15)),
+                   "text": f"Monitor run pid 23120 started at {_iso(now - timedelta(minutes=30))} and ended with no ending recorded."}])
 
         inc_report = {
             "id": "inc-audit-01",
