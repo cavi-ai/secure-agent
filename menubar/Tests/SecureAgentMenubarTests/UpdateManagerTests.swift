@@ -131,17 +131,17 @@ final class UpdateFeedTests: XCTestCase {
     }
 }
 
-/// Answers the public release feed with a Forgejo release body; every other URL gets 404.
+/// Answers the public release feed with a GitHub release body; every other URL gets 404.
 private final class ReleaseFeedProtocol: URLProtocol, @unchecked Sendable {
-    static let feedURL = "https://git.cavi-ai.xyz/api/v1/repos/cavi-ai/secure-agent/releases/latest"
+    static let feedURL = "https://api.github.com/repos/cavi-ai/secure-agent/releases/latest"
     static let release = Data("""
     {"id": 42, "tag_name": "v1.9.0", "name": "v1.9.0", "draft": false, "prerelease": false,
-     "html_url": "https://git.cavi-ai.xyz/cavi-ai/secure-agent/releases/tag/v1.9.0",
+     "html_url": "https://github.com/cavi-ai/secure-agent/releases/tag/v1.9.0",
      "assets": [
        {"id": 7, "name": "SecureAgent-1.9.0.dmg", "size": 1024,
-        "browser_download_url": "https://git.cavi-ai.xyz/cavi-ai/secure-agent/releases/download/v1.9.0/SecureAgent-1.9.0.dmg"},
+        "browser_download_url": "https://github.com/cavi-ai/secure-agent/releases/download/v1.9.0/SecureAgent-1.9.0.dmg"},
        {"id": 8, "name": "checksums.txt", "size": 64,
-        "browser_download_url": "https://git.cavi-ai.xyz/cavi-ai/secure-agent/releases/download/v1.9.0/checksums.txt"}
+        "browser_download_url": "https://github.com/cavi-ai/secure-agent/releases/download/v1.9.0/checksums.txt"}
      ]}
     """.utf8)
 
