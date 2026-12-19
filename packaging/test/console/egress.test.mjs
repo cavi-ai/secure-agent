@@ -42,6 +42,13 @@ test('egressFriendlyHost classifies AWS EC2, Cloudflare IPv6, Google Cloud, and 
   assert.equal(ctx.egressFriendlyHost('ec2-34-225-159-174.compute-1.amazonaws.com').isCarrier, true);
   assert.equal(ctx.egressFriendlyHost('2606:4700::6810:822').label, 'Cloudflare');
   assert.equal(ctx.egressFriendlyHost('2606:4700::6810:822').isCarrier, true);
+  for (const host of ['104.16.0.0', '104.23.255.255', '104.24.0.0', '104.27.255.255']) {
+    assert.equal(ctx.egressFriendlyHost(host).label, 'Cloudflare');
+  }
+  for (const host of ['104.15.255.255', '104.28.0.0', '104.31.255.255']) {
+    assert.equal(ctx.egressFriendlyHost(host).isCarrier, false);
+    assert.equal(ctx.egressFriendlyHost(host).label, host);
+  }
   assert.equal(ctx.egressFriendlyHost('2607:f8b0:4004:800::200e').label, 'Google Cloud');
   assert.equal(ctx.egressFriendlyHost('telemetry.custom-vendor.example').isCarrier, false);
   assert.equal(ctx.egressFriendlyHost('api.openai.com').label, 'OpenAI API');

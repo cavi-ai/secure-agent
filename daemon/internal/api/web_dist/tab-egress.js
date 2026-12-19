@@ -179,7 +179,7 @@ function egressFriendlyHost(host) {
   const h = String(host || '').trim();
   const low = h.toLowerCase();
   if (!h) return { label: 'Unknown destination', detail: '', isCarrier: false };
-  if (low.startsWith('2606:4700:') || /^104\.(1[6-9]|2\d|3[01])\./.test(low) || /^172\.(6[4-9]|7[01])\./.test(low) || /(^|\.)cloudflare\.com$/.test(low)) {
+  if (low.startsWith('2606:4700:') || /^104\.(1[6-9]|2[0-7])\./.test(low) || /^172\.(6[4-9]|7[01])\./.test(low) || /(^|\.)cloudflare\.com$/.test(low)) {
     return { label: 'Cloudflare', detail: h, isCarrier: true };
   }
   if (/\.compute(-\d+)?\.amazonaws\.com$/.test(low)) return { label: 'AWS (EC2)', detail: h, isCarrier: true };
@@ -227,14 +227,14 @@ function egressEpisodeHTML(row, selected = false) {
   if (inference && inference.possible_purpose) {
     guidanceHTML = html`<p class="egress-guidance"><span class="egress-advisor-tag">Advisor inference${inference.confidence ? ' · ' + String(inference.confidence) : ''}</span> ${inference.possible_purpose}</p>`;
   } else if (row.expected) {
-    guidanceHTML = html`<p class="egress-guidance">Allowed background traffic from ${agentLabel}${wsShort ? ' in ' + wsShort : ''}. Security rules still inspect payloads.</p>`;
+    guidanceHTML = html`<p class="egress-guidance">An expectation rule suppresses repeat review prompts for this connection.</p>`;
   } else if (friendly.isCarrier) {
-    guidanceHTML = html`<p class="egress-guidance">Background traffic from ${agentLabel}${wsShort ? ' in ' + wsShort : ''} to ${friendly.label}. Allow it to quiet repeat prompts, or ask the advisor to check.</p>`;
+    guidanceHTML = html`<p class="egress-guidance">Background traffic from ${agentLabel}${wsShort ? ' in ' + wsShort : ''} to ${friendly.label}. Mark it expected to quiet repeat prompts, or ask the advisor to check.</p>`;
   } else {
-    guidanceHTML = html`<p class="egress-guidance">Recurring connection from ${agentLabel}${wsShort ? ' in ' + wsShort : ''} to ${friendly.label}. Allow if you recognize this service, or inspect the session first.</p>`;
+    guidanceHTML = html`<p class="egress-guidance">Recurring connection from ${agentLabel}${wsShort ? ' in ' + wsShort : ''} to ${friendly.label}. Mark it expected if you recognize this service, or inspect the session first.</p>`;
   }
-  const allowButtons = row.candidate
-    ? html`<button type="button" class="btn btn-primary btn-sm" data-action="expect-egress" data-episode-id="${id}" data-kind="destination">Allow this destination</button>${o.scope_complete ? raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="expect-egress" data-episode-id="${id}" data-kind="scope" title="Allow all recurring destinations from ${scope}">Allow all from ${agentLabel}</button>`) : ''}`
+  const expectButtons = row.candidate
+    ? html`<button type="button" class="btn btn-primary btn-sm" data-action="expect-egress" data-episode-id="${id}" data-kind="destination">Mark destination expected</button>${o.scope_complete ? raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="expect-egress" data-episode-id="${id}" data-kind="scope" title="Expect all recurring destinations from ${scope}">Expect all from ${agentLabel}</button>`) : ''}`
     : '';
   const times = [o.first_seen ? html`First ${raw(localTimestampHTML(o.first_seen))}` : '', o.last_seen ? html`Last ${raw(localTimestampHTML(o.last_seen))}` : ''].filter(Boolean).join(' · ');
   const techRows = [
@@ -244,14 +244,14 @@ function egressEpisodeHTML(row, selected = false) {
     times ? html`<dt>Window</dt><dd>${raw(times)}</dd>` : '',
   ].filter(Boolean).join('');
   const badgeCls = row.expected ? ' badge-ok' : row.candidate ? ' badge-warn' : '';
-  const badgeText = row.expected ? 'Allowed' : row.candidate ? 'Needs review' : 'Observed';
+  const badgeText = row.expected ? 'Expected' : row.candidate ? 'Needs review' : 'Observed';
   return html`<article class="egress-episode${selected ? ' is-context-target' : ''}" data-egress-episode-id="${id}" tabindex="-1">
     <div class="egress-episode-head">
       <div class="egress-episode-title">${rawAgent ? raw(harnessChipHTML(rawAgent)) : ''}<strong>${agentLabel} → ${friendly.label}</strong></div>
       <div class="egress-episode-meta"><span class="egress-freq">${freq}</span><span class="badge${badgeCls}">${badgeText}</span></div>
     </div>
     ${raw(guidanceHTML)}
-    <div class="egress-episode-actions">${raw(allowButtons)}${raw(inspect)}${raw(revoke)}${links}${!inference ? raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="assess-egress-episode" data-id="${id}">Ask advisor</button>`) : ''}</div>
+    <div class="egress-episode-actions">${raw(expectButtons)}${raw(inspect)}${raw(revoke)}${links}${!inference ? raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="assess-egress-episode" data-id="${id}">Ask advisor</button>`) : ''}</div>
     <details class="egress-tech"><summary>Technical details</summary><dl class="egress-tech-grid">${raw(techRows)}</dl></details>
   </article>`;
 }
@@ -311,8 +311,9 @@ function renderEgressEpisodes() {
   const context = SA.protectionContext?.phase === 'traffic' ? SA.protectionContext : null;
   const focused = container.contains(document.activeElement) ? document.activeElement : null;
   const focusedEpisode = focused?.closest('[data-egress-episode-id]')?.dataset.egressEpisodeId;
-  const focusedAction = focused?.dataset.action;
-  const wasCarriersOpen = !!container.querySelector('details.egress-carriers-fold')?.open;
+  const existingFold = container.querySelector('.egress-carriers-fold');
+  const openEpisodes = new Set([...container.querySelectorAll('.egress-tech[open]')]
+    .map(details => details.closest('[data-egress-episode-id]').dataset.egressEpisodeId));
 
   const primary = [];
   const carriers = [];
@@ -321,24 +322,35 @@ function renderEgressEpisodes() {
     else primary.push(row);
   }
   const foldCarriers = primary.length > 0 && carriers.length > 0 && !carriers.some(row => row.id === context?.episodeId);
+  const episodePart = row => ({ key: 'episode:' + row.id, html: egressEpisodeHTML(row, context?.episodeId === row.id) });
   const parts = [];
   if (context) parts.push({ key: 'context', html: protectionContextHTML(context, SA.t.expectedEgress, rows) });
-  for (const row of (foldCarriers ? primary : rows)) {
-    parts.push({ key: 'episode:' + row.id, html: egressEpisodeHTML(row, context?.episodeId === row.id) });
-  }
+  parts.push(...(foldCarriers ? primary : rows).map(episodePart));
   if (foldCarriers) {
-    const carrierCards = carriers.map(row => egressEpisodeHTML(row, context?.episodeId === row.id)).join('');
     parts.push({
       key: 'recurring-carriers',
-      html: html`<details class="egress-carriers-fold" data-key="recurring-carriers"${raw(wasCarriersOpen ? ' open' : '')}><summary>Cloud &amp; CDN background traffic (${carriers.length})</summary>${raw(carrierCards)}</details>`,
+      html: '<details class="egress-carriers-fold" data-key="recurring-carriers"><summary></summary><div class="egress-carriers-rows"></div></details>',
     });
   }
   patchList(container, parts, {key:p => p.key, html:p => p.html,
     empty:'<div class="empty"><span>No recurring connection pattern observed yet</span></div>'});
-  if (focused && !focused.isConnected) {
-    const target = [...container.querySelectorAll('[data-egress-episode-id]')].find(node => node.dataset.egressEpisodeId === focusedEpisode);
-    const action = target && [...target.querySelectorAll('[data-action]')].find(node => node.dataset.action === focusedAction && node.dataset.session === focused.dataset.session);
-    (action || target || container.querySelector('.protection-context'))?.focus({preventScroll:true});
+  const fold = container.querySelector('.egress-carriers-fold');
+  if (fold) {
+    fold.querySelector('summary').textContent = `Cloud & CDN background traffic (${carriers.length})`;
+    patchList(fold.querySelector('.egress-carriers-rows'), carriers.map(episodePart), { key: p => p.key, html: p => p.html });
+    if (!existingFold && carriers.some(row => openEpisodes.has(row.id))) fold.open = true;
+  }
+  const cards = [...container.querySelectorAll('article[data-egress-episode-id]')];
+  for (const card of cards) {
+    if (openEpisodes.has(card.dataset.egressEpisodeId)) card.querySelector('.egress-tech').open = true;
+  }
+  if (focused && document.activeElement !== focused) {
+    const target = cards.find(card => card.dataset.egressEpisodeId === focusedEpisode);
+    if (target && fold?.contains(target)) fold.open = true;
+    const control = focused.matches('.egress-tech > summary') ? target?.querySelector('.egress-tech > summary')
+      : target && [...target.querySelectorAll('[data-action]')].find(node => node.dataset.action === focused.dataset.action
+        && node.dataset.kind === focused.dataset.kind && node.dataset.session === focused.dataset.session);
+    (control || target || container.querySelector('.protection-context'))?.focus({preventScroll:true});
   }
 }
 

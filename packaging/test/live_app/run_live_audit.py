@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -212,7 +213,7 @@ def _set_viewport(cdp: CDPClient, width: int, height: int) -> None:
     )
 
 
-def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> list[str]:
+def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen | None = None) -> list[str]:
     chrome = _find_chrome()
     user_data = tempfile.TemporaryDirectory(prefix="sa-live-chrome-")
     chrome_args = [
@@ -390,6 +391,35 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
           };
         })()""")
         assert traffic_state["hasCustom"] and not traffic_state["hasBoilerplate"] and traffic_state["hasCarriersFold"] and traffic_state["techClosed"], f"Recurring activity UX check failed: {traffic_state}"
+
+        custom = "[data-egress-episode-id='ep-custom-vendor']"
+        carrier = "[data-egress-episode-id='ep-cloudflare-v6']"
+        cdp.eval(f"""(() => {{
+          document.querySelector('.egress-carriers-fold > summary').click();
+          document.querySelector("{custom} .egress-tech > summary").click();
+          const summary = document.querySelector("{carrier} .egress-tech > summary");
+          summary.click();
+          summary.focus();
+        }})()""")
+        with sqlite3.connect(db_path) as conn:
+            conn.execute("UPDATE egress_episodes SET count = count + 1")
+        # Trigger the console's regular full refresh without moving browser focus.
+        cdp.eval("document.getElementById('btn-retry-connection').click()")
+        _wait_for(cdp, f"document.querySelector(\"{custom} .egress-freq\").textContent.startsWith('9 calls') && document.querySelector(\"{carrier} .egress-freq\").textContent.startsWith('7 calls')", 8.0, "Updated episode counts")
+        assert cdp.eval(f"""document.querySelector('.egress-carriers-fold').open
+          && document.querySelector("{custom} .egress-tech").open
+          && document.querySelector("{carrier} .egress-tech").open
+          && document.activeElement === document.querySelector("{carrier} .egress-tech > summary")"""), "Recurring traffic refresh lost disclosure state or focus"
+        results.append("PASS  Recurring traffic refresh preserves primary and grouped details and keyboard focus")
+
+        cdp.eval(f"document.querySelector(\"{custom} [data-action='expect-egress'][data-kind='destination']\").click()")
+        _wait_for(cdp, "!document.getElementById('confirm-layer').hidden", 5.0, "Expect destination confirmation")
+        cdp.eval("document.getElementById('confirm-ok').click()")
+        _wait_for(cdp, f"!!document.querySelector(\"{custom} [data-action='view-egress-expectation']\")", 8.0, "Saved expectation loaded")
+        assert cdp.eval(f"""document.querySelector("{custom} .badge").textContent === 'Expected'
+          && document.querySelector("{custom} .egress-guidance").textContent.includes('suppresses repeat review prompts')"""), "Expected connection misstates the expectation rule"
+        results.append("PASS  Saved traffic expectation reports suppression of repeat review prompts")
+
         cdp.eval("document.querySelector('[data-protection-view=\"rules\"]').click()")
         _wait_for(cdp, "!document.getElementById('protection-rules').hidden", 5.0, "Rules & Secrets rules view")
         results.append("PASS  Rules & Secrets defaults to Rules & permissions and renders human-first Recurring activity")
@@ -566,7 +596,7 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
 def main() -> int:
     with LiveAppHarness() as harness:
         url = f"http://127.0.0.1:{harness.port}/dashboard/#ct={harness.console_token}"
-        results = run_checks(url, dummy_proc=harness._dummy_proc)
+        results = run_checks(url, db_path=harness.db_path, dummy_proc=harness._dummy_proc)
     for line in results:
         print(line)
     print(f"live-app gate: {len(results)} checks passed")
