@@ -9,14 +9,8 @@ from pathlib import Path, PurePosixPath
 import subprocess
 import tarfile
 import tempfile
-import urllib.error
-from urllib.parse import quote
-import urllib.request
 
 import build
-
-DEFAULT_SERVER = "https://git.cavi-ai.xyz"
-GITHUB_SERVER = "https://github.com"
 
 
 def verify_release(tag):
@@ -63,7 +57,7 @@ def gh(*args, body=None, token=None):
     return result.stdout
 
 
-def publish_github(tag, repository, assets):
+def publish(tag, repository, assets):
     release = json.loads(gh("release", "view", tag, "--repo", repository,
                             "--json", "tagName,isDraft,isPrerelease,assets"))
     if release["tagName"] != tag or release["isDraft"] or release["isPrerelease"]:
@@ -71,65 +65,22 @@ def publish_github(tag, repository, assets):
     remote_commit = gh("api", f"repos/{repository}/commits/{tag}", "--jq", ".sha").strip()
     if remote_commit != build.run("git", "rev-parse", "HEAD").strip():
         raise ValueError("remote product tag no longer matches the verified docs commit")
-
-    def download(asset):
-        with tempfile.TemporaryDirectory() as temp:
+    names = {asset["name"] for asset in release["assets"]}
+    pending = []
+    # Compare every existing asset before uploading any missing asset. Never
+    # overwrite a versioned archive, including on a workflow rerun.
+    with tempfile.TemporaryDirectory() as temp:
+        for asset in assets:
+            if asset.name not in names:
+                pending.append(str(asset))
+                continue
             target = Path(temp) / asset.name
             gh("release", "download", tag, "--repo", repository,
                "--pattern", asset.name, "--output", str(target))
-            return target.read_bytes()
-
-    pending = missing_assets(assets, {asset["name"] for asset in release["assets"]}, download)
+            if target.read_bytes() != asset.read_bytes():
+                raise ValueError(f"existing release asset differs; refusing overwrite: {asset.name}")
     if pending:
-        gh("release", "upload", tag, *map(str, pending), "--repo", repository)
-    print("Release documentation assets match the verified archive")
-
-
-def missing_assets(assets, names, download):
-    # Check every existing asset before making any upload.
-    pending = []
-    for asset in assets:
-        if asset.name not in names:
-            pending.append(asset)
-        elif download(asset) != asset.read_bytes():
-            raise ValueError(f"existing release asset differs; refusing overwrite: {asset.name}")
-    return pending
-
-
-def request(method, server, path, token, body=None):
-    """Send one Forgejo request and return the response body; failures name method, path and status."""
-    call = urllib.request.Request(server.rstrip("/") + path, data=body, method=method)
-    # Unredirected, so a redirect to another host never receives the token.
-    call.add_unredirected_header("Authorization", f"token {token}")
-    if body is not None:
-        call.add_header("Content-Type", "application/octet-stream")
-    try:
-        with urllib.request.urlopen(call, timeout=60) as response:
-            return response.read()
-    except urllib.error.HTTPError as error:
-        error.close()
-        raise ValueError(f"{method} {path} failed: HTTP {error.code}") from None
-    except OSError as error:
-        raise ValueError(f"{method} {path} failed: {getattr(error, 'reason', error)}") from None
-
-
-def publish(tag, repository, assets, server, token):
-    api = f"/api/v1/repos/{repository}"
-    quoted_tag = quote(tag, safe="")
-    release = json.loads(request("GET", server, f"{api}/releases/tags/{quoted_tag}", token))
-    if release["tag_name"] != tag or release["draft"] or release["prerelease"]:
-        raise ValueError("docs uploads require an existing published stable release")
-    remote_commit = json.loads(request("GET", server, f"{api}/tags/{quoted_tag}", token))["commit"]["sha"]
-    if remote_commit != build.run("git", "rev-parse", "HEAD").strip():
-        raise ValueError("remote product tag no longer matches the verified docs commit")
-    names = {asset["name"] for asset in release.get("assets") or []}
-    def download(asset):
-        return request("GET", server, f"/{repository}/releases/download/{quoted_tag}/{quote(asset.name, safe='')}", token)
-
-    pending = missing_assets(assets, names, download)
-    for asset in pending:
-        request("POST", server, f"{api}/releases/{int(release['id'])}/assets?name={quote(asset.name, safe='')}",
-                token, asset.read_bytes())
+        gh("release", "upload", tag, *pending, "--repo", repository)
     print("Release documentation assets match the verified archive")
 
 
@@ -143,29 +94,19 @@ def notify_cavi_home(envelope_path, token):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
-    parser.add_argument("--repo", help="owner/repository on the release server; required for publication")
-    parser.add_argument("--server", default=os.environ.get("GITHUB_SERVER_URL") or DEFAULT_SERVER,
-                        help="release server (default: GITHUB_SERVER_URL, else %(default)s)")
-    parser.add_argument("--publish", action="store_true",
-                        help="attach missing docs assets using GH_TOKEN on GitHub or FORGEJO_TOKEN on Forgejo")
+    parser.add_argument("--repo", help="GitHub owner/repository; required for publication")
+    parser.add_argument("--publish", action="store_true")
     parser.add_argument("--notify-cavi-home", action="store_true",
                         help="after publication, dispatch to the registered host using CONSUMER_DISPATCH_TOKEN")
     args = parser.parse_args()
     if args.publish and args.repo != "cavi-ai/secure-agent":
         parser.error("--publish requires --repo cavi-ai/secure-agent")
-    github = args.server.rstrip("/") == GITHUB_SERVER
-    release_token = os.environ.get("FORGEJO_TOKEN")
-    if args.publish and not github and not release_token:
-        parser.error("--publish requires FORGEJO_TOKEN")
     token = os.environ.get("CONSUMER_DISPATCH_TOKEN")
     if args.notify_cavi_home and (not args.publish or args.repo != "cavi-ai/secure-agent" or not token):
         parser.error("--notify-cavi-home requires --publish, --repo cavi-ai/secure-agent and CONSUMER_DISPATCH_TOKEN")
     assets = verify_release(args.tag)
     if args.publish:
-        if github:
-            publish_github(args.tag, args.repo, assets)
-        else:
-            publish(args.tag, args.repo, assets, args.server, release_token)
+        publish(args.tag, args.repo, assets)
         if args.notify_cavi_home:
             notify_cavi_home(assets[2], token)
     else:

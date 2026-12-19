@@ -4,7 +4,7 @@ import Foundation
 import Security
 
 /// In-app updates, two channels:
-///   - Stable: the latest release DMG, SHA-256-verified against the
+///   - Stable: the latest GitHub release DMG, SHA-256-verified against the
 ///     release's checksums.txt before it is mounted.
 ///   - Nightly: builds from origin/main of a local git checkout
 ///     (packaging/update_nightly.sh) — developer-grade; requires a checkout.
@@ -35,7 +35,7 @@ public final class UpdateManager: ObservableObject {
     /// Latest successfully-checked remote version (for the Apply button).
     @Published public private(set) var availableVersion: String?
 
-    private static let releasesURL = URL(string: "https://git.cavi-ai.xyz/api/v1/repos/cavi-ai/secure-agent/releases/latest")!
+    private static let releasesURL = URL(string: "https://api.github.com/repos/cavi-ai/secure-agent/releases/latest")!
 
     private init() {
         let saved = AppPreferences.shared.string(forKey: "updateChannel")
@@ -116,7 +116,7 @@ public final class UpdateManager: ObservableObject {
     private func checkStable(currentVersion: String) async {
         do {
             var req = URLRequest(url: Self.releasesURL)
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
                 state = .error("release check failed (HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0))")
@@ -171,7 +171,7 @@ public final class UpdateManager: ObservableObject {
         state = .downloading
         do {
             var req = URLRequest(url: Self.releasesURL)
-            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             let (data, response) = try await URLSession.shared.data(for: req)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 throw UpdateError.shell("release download metadata could not be fetched")
@@ -316,7 +316,7 @@ public final class UpdateManager: ObservableObject {
             guard signature.status == 0 else {
                 throw UpdateError.shell("downloaded app's code signature is invalid; not installing: \(signature.stderr)")
             }
-            throw UpdateError.shell("downloaded app has a different signing identity; not installing. Local development builds can use a different certificate from stable releases. To switch to stable, download the DMG from git.cavi-ai.xyz/cavi-ai/secure-agent/releases, quit Secure Agent, and replace /Applications/Secure Agent.app. Your current app has not been changed.")
+            throw UpdateError.shell("downloaded app has a different signing identity; not installing. Local development builds can use a different certificate from stable releases. To switch to stable, download the DMG from the project's GitHub releases, quit Secure Agent, and replace /Applications/Secure Agent.app. Your current app has not been changed.")
         }
     }
 
