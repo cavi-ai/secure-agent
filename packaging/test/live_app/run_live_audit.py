@@ -427,20 +427,33 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         traffic_state = cdp.eval("""(() => {
           const text = document.getElementById('recurring-egress-container')?.innerText || '';
           const fold = document.querySelector('#recurring-egress-container details.egress-carriers-fold');
+          const candidates = ['ep-aws-ec2', 'ep-cloudflare-v6'].map(id =>
+            document.querySelector(`[data-egress-episode-id="${id}"]`));
           const tech = [...document.querySelectorAll('#recurring-egress-container details.egress-tech')];
           return {
             hasCustom: text.includes('telemetry.custom-vendor.example'),
             hasBoilerplate: text.includes('Not assessed yet. Connection timing alone does not establish intent.'),
-            hasCarriersFold: !!fold && fold.open === false && fold.textContent.includes('Cloud & CDN background traffic (2)'),
+            hasCarriersFold: !!fold,
+            candidatesVisible: candidates.every(card => card?.getClientRects().length
+              && card.querySelector('.badge')?.textContent === 'Needs review'
+              && card.querySelector('.egress-guidance')?.textContent.startsWith('Recurring connection')),
             techClosed: tech.length >= 1 && tech.every(d => d.open === false)
           };
         })()""")
-        assert traffic_state["hasCustom"] and not traffic_state["hasBoilerplate"] and traffic_state["hasCarriersFold"] and traffic_state["techClosed"], f"Recurring activity UX check failed: {traffic_state}"
+        assert traffic_state["hasCustom"] and not traffic_state["hasBoilerplate"] and not traffic_state["hasCarriersFold"] and traffic_state["candidatesVisible"] and traffic_state["techClosed"], f"Recurring activity UX check failed: {traffic_state}"
 
         custom = "[data-egress-episode-id='ep-custom-vendor']"
         carrier = "[data-egress-episode-id='ep-cloudflare-v6']"
+        cdp.eval(f"document.querySelector(\"{carrier} [data-action='expect-egress'][data-kind='destination']\").click()")
+        _wait_for(cdp, "!document.getElementById('confirm-layer').hidden", 5.0, "Expect carrier confirmation")
+        cdp.eval("document.getElementById('confirm-ok').click()")
+        _wait_for(cdp, f"!!document.querySelector(\".egress-carriers-fold {carrier} [data-action='view-egress-expectation']\")", 8.0, "Expected carrier grouped")
+        assert cdp.eval("document.querySelector('.egress-carriers-fold > summary').textContent === 'Cloud & CDN connections (1)'")
+        results.append("PASS  Cloud review candidates stay visible and an expected carrier joins the cloud connections group")
+
         cdp.eval(f"""(() => {{
-          document.querySelector('.egress-carriers-fold > summary').click();
+          const fold = document.querySelector('.egress-carriers-fold');
+          if (!fold.open) fold.querySelector('summary').click();
           document.querySelector("{custom} .egress-tech > summary").click();
           const summary = document.querySelector("{carrier} .egress-tech > summary");
           summary.click();
@@ -552,7 +565,7 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         assert not triple, "Clutter row repeated kind/branch/path three times"
         results.append("PASS  Clutter rows deduplicate kind and path labels")
 
-        # 7. Live agent row metrics, proxy badge, Terminate isolation & row height
+        # 7. Live agent metrics, proxy refusal, Terminate isolation & row height
         cdp.eval("document.querySelector('.tab-btn[data-tab=\"home\"]').click()")
         _wait_for(cdp, "document.querySelectorAll('#session-daily .session-daily-row').length >= 4", 8.0, "Live agent rows rendered")
         _wait_for(cdp, "!!document.querySelector('#session-daily .session-daily-row .session-daily-metrics')", 8.0, "Live agent RSS metric rendered")
@@ -580,26 +593,25 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
           const kR = killEl?.getBoundingClientRect();
           const resR = resEl.getBoundingClientRect();
           const metricsUnclipped = !!mR && mR.width > 0 && mR.right <= idR.right + 1;
-          const proxyUnclipped = !!pR && pR.width >= 36 && pR.right <= idR.right + 1
-            && (pR.right <= tR.left + 1 || pR.top >= tR.bottom - 1);
+          const proxyUnclipped = !pR || (pR.width >= 36 && pR.right <= idR.right + 1
+            && (pR.right <= tR.left + 1 || pR.top >= tR.bottom - 1));
           const actionsOk = !!kR && kR.right <= rowR.right + 1 && resR.right <= rowR.right + 1 && (kR.bottom <= resR.top + 1 || kR.right <= resR.left + 1);
           return { status, metrics, proxy, firstHasKill, otherRowsHaveKill, maxCardHeight, metricsUnclipped, proxyUnclipped, actionsOk, idW: idR.width, mR, pR, tLeft: tR.left };
         })()"""
         agent_state = cdp.eval(agent_layout)
         assert agent_state["status"] == "active", f"First Live agent row should be active: {agent_state}"
         assert any(u in agent_state["metrics"] for u in ("KB", "MB", "GB")), f"Live agent row missing RSS metric: {agent_state}"
-        assert agent_state["proxy"] == "routed", f"Live agent row missing Routed proxy badge: {agent_state}"
+        assert not agent_state["proxy"], f"Live agent row treated a proxy refusal as coverage: {agent_state}"
         assert agent_state["firstHasKill"] and not agent_state["otherRowsHaveKill"], f"Terminate button isolation failed: {agent_state}"
         assert agent_state["maxCardHeight"] <= 74, f"Live agent card exceeded 74px height: {agent_state}"
         assert agent_state["metricsUnclipped"], f"Live agent RAM metric clipped: {agent_state}"
-        assert agent_state["proxyUnclipped"], f"Live agent Routed pill clipped or overlaps time: {agent_state}"
         assert agent_state["actionsOk"], f"Live agent Terminate/Results clipped or overlapping: {agent_state}"
-        results.append("PASS  Live agent row shows unclipped RSS, Routed badge, stacked live-only Terminate, and <= 74px height")
+        results.append("PASS  Live agent row shows unclipped RSS and live-only Terminate without attributing coverage to a refusal")
         _set_viewport(cdp, 320, 800)
         narrow_state = cdp.eval(agent_layout)
         assert narrow_state["metricsUnclipped"] and narrow_state["proxyUnclipped"] and narrow_state["actionsOk"], f"Live agent row clipped at 320px: {narrow_state}"
         _set_viewport(cdp, 1280, 800)
-        results.append("PASS  Live agent metrics, Routed badge, and controls fit at 320px")
+        results.append("PASS  Live agent metrics and controls fit at 320px")
 
         focus_restored = cdp.eval("""(() => {
           const button = document.querySelector('#session-daily .session-daily-kill');

@@ -430,18 +430,22 @@ test('recentWorkSessions prioritizes newly active sessions and keeps cached orde
 test('recentWorkRowHTML shows live metrics and badges, and binds Terminate to a verified root', () => {
   const started = '2026-10-14T11:30:00.123456789Z';
   const session = { id: 'live-1', repo: H, branch: 'main', harness: 'codex', status: 'active', root_pid: 4242, root_started_at: started };
+  const root = { pid: 4242, started_at: started, rss_bytes: 128 * 1024 * 1024 };
   const telemetry = {
-    status: { agents: [{ pid: 4242, started_at: started, rss_bytes: 256 * 1024 * 1024, cpu_percent: 12.5 }] },
-    events: [{ kind: 9, session_id: 'live-1', pid: 4242 }],
-    uninspected: [{ session_id: 'idle-1', host: 'example.invalid' }],
+    status: { agents: [root], trees: [{ root, rss_bytes: 256 * 1024 * 1024, cpu_percent: 12.5 }] },
+    resources: { sessions: [{ root_pid: 4242, rss_bytes: 0 }] },
+    events: [{ kind: 9, session_id: 'live-1', pid: 4242, detail: 'proxy-untrusted-egress: refused' }],
+    uninspected: [{ session_id: 'live-1', host: 'example.invalid' }],
   };
   const liveHTML = ctx.recentWorkRowHTML(session, telemetry);
   assert.ok(liveHTML.includes('<span class="session-daily-metrics">256 MB · 12.5% CPU</span>'), liveHTML);
-  assert.ok(liveHTML.includes('<span class="session-daily-proxy" data-proxy="routed">Routed</span>'), liveHTML);
+  assert.ok(liveHTML.includes('<span class="session-daily-proxy" data-proxy="uninspected">Uninspected</span>'), liveHTML);
+  const refusedOnly = ctx.recentWorkRowHTML(session, { ...telemetry, uninspected: [{ session_id: 'other', pid: 4242 }] });
+  assert.ok(!refusedOnly.includes('session-daily-proxy'), refusedOnly);
   assert.ok(liveHTML.includes(`data-action="kill" data-pid="4242" data-started="${started}" data-family="codex" data-session="live-1" aria-label="Terminate ${E} · PID 4242"`), liveHTML);
 
   const idleHTML = ctx.recentWorkRowHTML({ id: 'idle-1', repo: 'app', branch: 'main', harness: 'codex', status: 'idle', root_pid: 5151 }, telemetry);
-  assert.ok(idleHTML.includes('<span class="session-daily-proxy" data-proxy="uninspected">Uninspected</span>'), idleHTML);
+  assert.ok(!idleHTML.includes('session-daily-proxy'), idleHTML);
   assert.ok(!idleHTML.includes('data-action="kill"'), idleHTML);
   assert.ok(!ctx.recentWorkRowHTML(session).includes('data-action="kill"'));
   assert.ok(!ctx.recentWorkRowHTML({ ...session, root_started_at: '' }, telemetry).includes('data-action="kill"'));

@@ -293,7 +293,7 @@ worktrees:
         )
 
         ev_rows = [
-            (9, _iso(now - timedelta(minutes=1)), live_pid, "/usr/local/bin/claude", "sess-claude-01", str(self.repos_dir / "repo-alpha"), "api.anthropic.com", 443, "proxy-hit", "Proxy", "ok", 18, "", 0, 0, 0.0, "proxy-hit-0", "anthropic", 1),
+            (9, _iso(now - timedelta(minutes=1)), live_pid, "", "sess-claude-01", "", "api.anthropic.com", 443, "proxy-untrusted-egress: refused", "", "", 0, "", 0, 0, 0.0, None, "", 1),
         ]
         for j in range(12):
             ts = _iso(now - timedelta(minutes=j * 5))

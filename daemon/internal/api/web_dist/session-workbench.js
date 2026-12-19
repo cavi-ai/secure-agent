@@ -687,7 +687,7 @@ function recentWorkSessions(sessions, search, order = []) {
 }
 
 function recentWorkMetrics(s, telemetry) {
-  const out = { rssBytes: 0, cpuPercent: null, proxy: null, killPid: 0, killStarted: '' };
+  const out = { rssBytes: 0, cpuPercent: null, uninspected: false, killPid: 0, killStarted: '' };
   if (!s || (s.status !== 'active' && s.status !== 'idle')) return out;
   const rootPid = Number(s.root_pid) || 0;
   const agents = telemetry?.status?.agents || [];
@@ -711,7 +711,7 @@ function recentWorkMetrics(s, telemetry) {
     }
   }
   if (out.rssBytes <= 0) {
-    const tree = (telemetry?.status?.agent_trees || []).find(t =>
+    const tree = (telemetry?.status?.trees || []).find(t =>
       t?.root && (t.root.session_id === s.id || (rootPid > 0 && Number(t.root.pid) === rootPid)));
     if (tree) {
       out.rssBytes = Number(tree.rss_bytes) || Number(tree.root?.rss_bytes) || 0;
@@ -735,12 +735,9 @@ function recentWorkMetrics(s, telemetry) {
     }
   }
 
-  const matchesSession = row => row && (row.session_id === s.id || (rootPid > 0 && Number(row.pid) === rootPid));
-  if ((telemetry?.events || []).some(e => e && e.kind === 9 && matchesSession(e))) {
-    out.proxy = { state: 'routed', label: 'Routed' };
-  } else if ((telemetry?.uninspected || []).some(endpoint => endpoint?.session_id === s.id)) {
-    out.proxy = { state: 'uninspected', label: 'Uninspected' };
-  }
+  // Proxy findings may be refusals before forwarding. Only the endpoint feed
+  // establishes a session-attributed observation for this badge.
+  out.uninspected = (telemetry?.uninspected || []).some(endpoint => endpoint?.session_id === s.id);
 
   return out;
 }
@@ -757,7 +754,7 @@ function recentWorkRowHTML(s, telemetry = null) {
     : '';
   return html`<div class="session-daily-row"><button type="button" class="session-daily-card" data-action="session-current" data-session="${s.id}" title="Session ${s.id}">
     <span class="session-daily-workspace"><strong>${name}</strong><small title="${s.branch || ''}">${s.branch || 'Branch not recorded'}</small></span>
-    <span class="session-daily-identity">${raw(harnessChipHTML(s.harness))}<span>${harnessMeta(s.harness).label}</span>${metricText ? raw(html`<span class="session-daily-metrics">${metricText}</span>`) : ''}${m.proxy ? raw(html`<span class="session-daily-proxy" data-proxy="${m.proxy.state}">${m.proxy.label}</span>`) : ''}</span>
+    <span class="session-daily-identity">${raw(harnessChipHTML(s.harness))}<span>${harnessMeta(s.harness).label}</span>${metricText ? raw(html`<span class="session-daily-metrics">${metricText}</span>`) : ''}${m.uninspected ? raw('<span class="session-daily-proxy" data-proxy="uninspected">Uninspected</span>') : ''}</span>
     <span class="session-daily-status" data-status="${s.status}">${s.status}</span>
     <time datetime="${seen.at || ''}" title="${seen.at ? seen.label + ': ' + new Date(seen.at).toLocaleString() : 'Activity time unavailable'}">${seen.at ? eventTime(new Date(seen.at)) : '—'}</time>
   </button><span class="session-daily-actions">${raw(killBtn)}<button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${s.id}" aria-label="Review results for ${name} · ${s.id}">Results<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></span></div>`;
@@ -808,7 +805,7 @@ function renderSessionDaily() {
     html: s => recentWorkRowHTML(s, SA.t),
     hash: s => {
       const m = recentWorkMetrics(s, SA.t);
-      return JSON.stringify([s.id, s.repo, s.branch, s.harness, s.status, s.root_pid, s.root_started_at, m.rssBytes, m.cpuPercent, m.proxy?.state || '', m.killPid, m.killStarted]);
+      return JSON.stringify([s.id, s.repo, s.branch, s.harness, s.status, s.root_pid, s.root_started_at, m.rssBytes, m.cpuPercent, m.uninspected, m.killPid, m.killStarted]);
     },
   });
   for (const [i,row] of Array.from(el.querySelector('.session-daily-rows').children).entries()) {

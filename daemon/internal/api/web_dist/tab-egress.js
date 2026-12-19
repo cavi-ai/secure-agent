@@ -228,8 +228,6 @@ function egressEpisodeHTML(row, selected = false) {
     guidanceHTML = html`<p class="egress-guidance"><span class="egress-advisor-tag">Advisor inference${inference.confidence ? ' · ' + String(inference.confidence) : ''}</span> ${inference.possible_purpose}</p>`;
   } else if (row.expected) {
     guidanceHTML = html`<p class="egress-guidance">An expectation rule suppresses repeat review prompts for this connection.</p>`;
-  } else if (friendly.isCarrier) {
-    guidanceHTML = html`<p class="egress-guidance">Background traffic from ${agentLabel}${wsShort ? ' in ' + wsShort : ''} to ${friendly.label}. Mark it expected to quiet repeat prompts, or ask the advisor to check.</p>`;
   } else {
     guidanceHTML = html`<p class="egress-guidance">Recurring connection from ${agentLabel}${wsShort ? ' in ' + wsShort : ''} to ${friendly.label}. Mark it expected if you recognize this service, or inspect the session first.</p>`;
   }
@@ -318,7 +316,7 @@ function renderEgressEpisodes() {
   const primary = [];
   const carriers = [];
   for (const row of rows) {
-    if (egressFriendlyHost(row.observed?.host).isCarrier) carriers.push(row);
+    if (!row.candidate && egressFriendlyHost(row.observed.host).isCarrier) carriers.push(row);
     else primary.push(row);
   }
   const foldCarriers = primary.length > 0 && carriers.length > 0 && !carriers.some(row => row.id === context?.episodeId);
@@ -336,7 +334,7 @@ function renderEgressEpisodes() {
     empty:'<div class="empty"><span>No recurring connection pattern observed yet</span></div>'});
   const fold = container.querySelector('.egress-carriers-fold');
   if (fold) {
-    fold.querySelector('summary').textContent = `Cloud & CDN background traffic (${carriers.length})`;
+    fold.querySelector('summary').textContent = `Cloud & CDN connections (${carriers.length})`;
     patchList(fold.querySelector('.egress-carriers-rows'), carriers.map(episodePart), { key: p => p.key, html: p => p.html });
     if (!existingFold && carriers.some(row => openEpisodes.has(row.id))) fold.open = true;
   }
