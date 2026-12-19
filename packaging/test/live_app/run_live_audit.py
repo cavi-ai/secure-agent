@@ -280,7 +280,7 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         assert signal_state["keychainOk"] and signal_state["tccOk"], f"Structured rule cards lacked concrete risk or factual copy: {signal_state}"
         results.append(f"PASS  Signal clarity verified across {signal_state['cardCount']} Home alerts (zero monitor-stopped banner, zero boilerplate)")
 
-        # 1. 3-tab navigation & Live hierarchy check at 1280x800 and 960x800
+        # 1. 4-tab navigation & Live hierarchy check at 1280x800 and 960x800
         nav_info = cdp.eval("""(() => {
           const tabs = [...document.querySelectorAll('.sidebar .tab-btn')].map(b => ({
             tab: b.dataset.tab, label: (b.querySelector('span')?.textContent || '').trim()
@@ -296,13 +296,14 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
             spendOpen: !!document.getElementById('home-spend')?.open
           };
         })()""")
-        assert [t["tab"] for t in nav_info["tabs"]] == ["home", "protection", "system"], f"Expected 3 primary tabs, got: {nav_info}"
-        assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Rules & Secrets", "Clean"], f"Unexpected tab labels: {nav_info}"
-        assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"] or nav_info["hasSessionsNav"]), f"Legacy nav buttons remained: {nav_info}"
+        assert [t["tab"] for t in nav_info["tabs"]] == ["home", "sessions", "protection", "system"], f"Expected 4 primary tabs, got: {nav_info}"
+        assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Sessions", "Rules & Secrets", "Clean"], f"Unexpected tab labels: {nav_info}"
+        assert nav_info["hasSessionsNav"], f"Sessions nav button missing: {nav_info}"
+        assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"]), f"Legacy nav buttons remained: {nav_info}"
         assert not (nav_info["hasAttentionSummary"] or nav_info["hasTrends"]), f"Cut Home widgets remained: {nav_info}"
         assert nav_info["postureBannerHiddenOnLive"], f"Redundant posture banner was visible on Live: {nav_info}"
         assert not nav_info["spendOpen"], f"Usage group should start collapsed: {nav_info}"
-        results.append("PASS  3-tab nav (Live, Rules & Secrets, Clean) and decluttered Live layout verified")
+        results.append("PASS  4-tab nav (Live, Sessions, Rules & Secrets, Clean) and decluttered Live layout verified")
 
         for w in (1280, 960):
             _set_viewport(cdp, w, 800)
@@ -359,15 +360,32 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
             results.append(f"PASS  {label} Needs-you More menu unclipped in top-layer popover")
         cdp.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
 
-        # 3. View all sessions drill-down: liveOnly off by default and >= 4 sessions rendered
+        # 3. Sessions sidebar tab AND View all sessions drill-down: liveOnly off by default and >= 4 sessions rendered
+        cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"sessions\"]').click()")
+        _wait_for(cdp, "!document.getElementById('tab-sessions').hidden && document.querySelectorAll('#session-rail [data-action=\"select-session\"]').length >= 4", 8.0, "Sessions sidebar tab populated")
+        sess_state = cdp.eval("""(() => {
+          const tabBtn = document.querySelector('.sidebar .tab-btn[data-tab="sessions"]');
+          const tabBadge = document.getElementById('tab-badge-sessions');
+          const boardBadge = document.getElementById('subtab-badge-board');
+          return {
+            selected: tabBtn?.getAttribute('aria-selected') === 'true' && tabBtn?.classList.contains('active'),
+            liveOnlyChecked: !!document.getElementById('session-live-only')?.checked,
+            renderedCount: document.querySelectorAll('#session-rail [data-action="select-session"]').length,
+            tabBadgeHidden: !!tabBadge?.hidden,
+            tabBadgeText: (tabBadge?.textContent || '').trim(),
+            boardBadgeText: (boardBadge?.textContent || '').trim()
+          };
+        })()""")
+        assert sess_state["selected"], f"Sessions sidebar tab did not activate: {sess_state}"
+        assert not sess_state["liveOnlyChecked"] and sess_state["renderedCount"] >= 4, f"Sessions tab still hid ended/idle sessions: {sess_state}"
+        assert not sess_state["tabBadgeHidden"] and sess_state["tabBadgeText"] == sess_state["boardBadgeText"], f"Sessions sidebar badge mismatch: {sess_state}"
+        results.append(f"PASS  Sessions sidebar tab opened active with liveOnly=false, {sess_state['renderedCount']} sessions, and badge={sess_state['tabBadgeText']}")
+
+        cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"home\"]').click()")
+        _wait_for(cdp, "!document.getElementById('tab-home').hidden", 5.0, "Back on Live tab")
         cdp.eval("document.querySelector('[data-action=\"recent-work-all\"]').click()")
         _wait_for(cdp, "!document.getElementById('tab-sessions').hidden && document.querySelectorAll('#session-rail [data-action=\"select-session\"]').length >= 4", 8.0, "Sessions drill-down populated")
-        sess_state = cdp.eval("""(() => ({
-          liveOnlyChecked: !!document.getElementById('session-live-only')?.checked,
-          renderedCount: document.querySelectorAll('#session-rail [data-action="select-session"]').length
-        }))()""")
-        assert not sess_state["liveOnlyChecked"] and sess_state["renderedCount"] >= 4, f"Sessions drill-down still hid ended/idle sessions: {sess_state}"
-        results.append(f"PASS  View all sessions opened with liveOnly=false and {sess_state['renderedCount']} sessions visible")
+        results.append("PASS  View all sessions drill-down from Live opened Sessions tab")
 
         # 4. Rules & Secrets tab: defaults to Rules & permissions, verifies all subviews & human-first Recurring activity
         cdp.eval("document.querySelector('[data-tab=\"protection\"]').click()")
