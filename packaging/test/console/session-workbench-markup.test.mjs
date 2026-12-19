@@ -96,12 +96,12 @@ const hookTable = `<div class="sd-hooks-scroll" data-session-part="hooks-table" 
     </tr></thead><tbody role="rowgroup">${hookRows}</tbody></table></div>`;
 
 const recentSession = { id: H, repo: H, branch: H, harness: 'codex', status: H };
-const recentRow = status => `<div class="session-daily-row"><button type="button" class="session-daily-card" data-action="session-current" data-session="${E}" title="Session ${E}">
+const recentRow = (status, extra = '', kill = '') => `<div class="session-daily-row"><button type="button" class="session-daily-card" data-action="session-current" data-session="${E}" title="Session ${E}">
     <span class="session-daily-workspace"><strong>${E}</strong><small title="${E}">${E}</small></span>
-    <span class="session-daily-identity"><span class="harness-chip" title="Codex"><span class="harness-tile hk-codex" aria-hidden="true"><svg class="harness-logo" aria-hidden="true"><use href="#logo-codex"/></svg></span></span><span>Codex</span></span>
+    <span class="session-daily-identity"><span class="harness-chip" title="Codex"><span class="harness-tile hk-codex" aria-hidden="true"><svg class="harness-logo" aria-hidden="true"><use href="#logo-codex"/></svg></span></span><span>Codex</span>${extra}</span>
     <span class="session-daily-status" data-status="${status}">${status}</span>
     <time datetime="" title="Activity time unavailable">—</time>
-  </button><button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${E}" aria-label="Review results for ${E} · ${E}">Results<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>`;
+  </button><span class="session-daily-actions">${kill}<button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${E}" aria-label="Review results for ${E} · ${E}">Results<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></span></div>`;
 
 const coverageHead = '<header class="sd-coverage-head"><h5>Observed paths</h5><button type="button" class="link-btn" data-action="session-overview-retry">Refresh observations</button></header>';
 const guardIntro = '<p>Guard observations record invocations attributed to this session. No invocation observed does not by itself establish a broken installation.</p>';
@@ -415,3 +415,44 @@ for (const [name, [render, expected]] of Object.entries(cases)) {
     assert.equal(render(), expected);
   });
 }
+
+test('recentWorkSessions prioritizes newly active sessions and keeps cached order within each status', () => {
+  const ordered = ctx.recentWorkSessions([
+    { id: 'ended-new', harness: 'codex', status: 'ended', ended_at: ago(1000) },
+    { id: 'idle-mid', harness: 'codex', status: 'idle', last_seen_at: ago(5000) },
+    { id: 'active-new', harness: 'codex', status: 'active', last_seen_at: ago(100) },
+    { id: 'active-cached', harness: 'codex', status: 'active', last_seen_at: ago(120000) },
+    { id: 'active-old', harness: 'codex', status: 'active', last_seen_at: ago(60000) },
+  ], '', ['ended-new', 'idle-mid', 'active-cached', 'active-old']);
+  assert.deepEqual(ordered.map(s => s.id), ['active-cached', 'active-old', 'active-new', 'idle-mid', 'ended-new']);
+});
+
+test('recentWorkRowHTML shows live metrics and badges, and binds Terminate to a verified root', () => {
+  const started = '2026-10-14T11:30:00.123456789Z';
+  const session = { id: 'live-1', repo: H, branch: 'main', harness: 'codex', status: 'active', root_pid: 4242, root_started_at: started };
+  const root = { pid: 4242, started_at: started, rss_bytes: 128 * 1024 * 1024 };
+  const telemetry = {
+    status: { agents: [root], trees: [{ root, rss_bytes: 256 * 1024 * 1024, cpu_percent: 12.5 }] },
+    resources: { sessions: [{ root_pid: 4242, rss_bytes: 0 }] },
+    events: [{ kind: 9, session_id: 'live-1', pid: 4242, detail: 'proxy-untrusted-egress: refused' }],
+    uninspected: [{ session_id: 'live-1', host: 'example.invalid' }],
+  };
+  const liveHTML = ctx.recentWorkRowHTML(session, telemetry);
+  assert.ok(liveHTML.includes('<span class="session-daily-metrics">256 MB · 12.5% CPU</span>'), liveHTML);
+  assert.ok(liveHTML.includes('<span class="session-daily-proxy" data-proxy="uninspected">Uninspected</span>'), liveHTML);
+  const refusedOnly = ctx.recentWorkRowHTML(session, { ...telemetry, uninspected: [{ session_id: 'other', pid: 4242 }] });
+  assert.ok(!refusedOnly.includes('session-daily-proxy'), refusedOnly);
+  assert.ok(liveHTML.includes(`data-action="kill" data-pid="4242" data-started="${started}" data-family="codex" data-session="live-1" aria-label="Terminate ${E} · PID 4242"`), liveHTML);
+
+  const idleHTML = ctx.recentWorkRowHTML({ id: 'idle-1', repo: 'app', branch: 'main', harness: 'codex', status: 'idle', root_pid: 5151 }, telemetry);
+  assert.ok(!idleHTML.includes('session-daily-proxy'), idleHTML);
+  assert.ok(!idleHTML.includes('data-action="kill"'), idleHTML);
+  assert.ok(!ctx.recentWorkRowHTML(session).includes('data-action="kill"'));
+  assert.ok(!ctx.recentWorkRowHTML({ ...session, root_started_at: '' }, telemetry).includes('data-action="kill"'));
+  assert.ok(!ctx.recentWorkRowHTML({ ...session, root_started_at: '2026-10-14T11:30:00.123456788Z' }, telemetry).includes('data-action="kill"'));
+
+  const endedHTML = ctx.recentWorkRowHTML({ ...session, status: 'ended' }, telemetry);
+  assert.ok(!endedHTML.includes('session-daily-metrics'), endedHTML);
+  assert.ok(!endedHTML.includes('session-daily-proxy'), endedHTML);
+  assert.ok(!endedHTML.includes('data-action="kill"'), endedHTML);
+});
