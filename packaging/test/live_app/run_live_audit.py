@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -212,7 +213,7 @@ def _set_viewport(cdp: CDPClient, width: int, height: int) -> None:
     )
 
 
-def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> list[str]:
+def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen | None = None) -> list[str]:
     chrome = _find_chrome()
     user_data = tempfile.TemporaryDirectory(prefix="sa-live-chrome-")
     chrome_args = [
@@ -279,7 +280,7 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
         assert signal_state["keychainOk"] and signal_state["tccOk"], f"Structured rule cards lacked concrete risk or factual copy: {signal_state}"
         results.append(f"PASS  Signal clarity verified across {signal_state['cardCount']} Home alerts (zero monitor-stopped banner, zero boilerplate)")
 
-        # 1. 3-tab navigation & Live hierarchy check at 1280x800 and 960x800
+        # 1. 4-tab navigation & Live hierarchy check at 1280x800 and 960x800
         nav_info = cdp.eval("""(() => {
           const tabs = [...document.querySelectorAll('.sidebar .tab-btn')].map(b => ({
             tab: b.dataset.tab, label: (b.querySelector('span')?.textContent || '').trim()
@@ -295,13 +296,14 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
             spendOpen: !!document.getElementById('home-spend')?.open
           };
         })()""")
-        assert [t["tab"] for t in nav_info["tabs"]] == ["home", "protection", "system"], f"Expected 3 primary tabs, got: {nav_info}"
-        assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Rules & Secrets", "Clean"], f"Unexpected tab labels: {nav_info}"
-        assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"] or nav_info["hasSessionsNav"]), f"Legacy nav buttons remained: {nav_info}"
+        assert [t["tab"] for t in nav_info["tabs"]] == ["home", "sessions", "protection", "system"], f"Expected 4 primary tabs, got: {nav_info}"
+        assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Sessions", "Rules & Secrets", "Clean"], f"Unexpected tab labels: {nav_info}"
+        assert nav_info["hasSessionsNav"], f"Sessions nav button missing: {nav_info}"
+        assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"]), f"Legacy nav buttons remained: {nav_info}"
         assert not (nav_info["hasAttentionSummary"] or nav_info["hasTrends"]), f"Cut Home widgets remained: {nav_info}"
         assert nav_info["postureBannerHiddenOnLive"], f"Redundant posture banner was visible on Live: {nav_info}"
         assert not nav_info["spendOpen"], f"Usage group should start collapsed: {nav_info}"
-        results.append("PASS  3-tab nav (Live, Rules & Secrets, Clean) and decluttered Live layout verified")
+        results.append("PASS  4-tab nav (Live, Sessions, Rules & Secrets, Clean) and decluttered Live layout verified")
 
         for w in (1280, 960):
             _set_viewport(cdp, w, 800)
@@ -358,23 +360,87 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
             results.append(f"PASS  {label} Needs-you More menu unclipped in top-layer popover")
         cdp.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
 
-        # 3. View all sessions drill-down: liveOnly off by default and >= 4 sessions rendered
+        # 3. Sessions sidebar tab AND View all sessions drill-down: liveOnly off by default and >= 4 sessions rendered
+        cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"sessions\"]').click()")
+        _wait_for(cdp, "!document.getElementById('tab-sessions').hidden && document.querySelectorAll('#session-rail [data-action=\"select-session\"]').length >= 4", 8.0, "Sessions sidebar tab populated")
+        sess_state = cdp.eval("""(() => {
+          const tabBtn = document.querySelector('.sidebar .tab-btn[data-tab="sessions"]');
+          const tabBadge = document.getElementById('tab-badge-sessions');
+          const boardBadge = document.getElementById('subtab-badge-board');
+          return {
+            selected: tabBtn?.getAttribute('aria-selected') === 'true' && tabBtn?.classList.contains('active'),
+            liveOnlyChecked: !!document.getElementById('session-live-only')?.checked,
+            renderedCount: document.querySelectorAll('#session-rail [data-action="select-session"]').length,
+            tabBadgeHidden: !!tabBadge?.hidden,
+            tabBadgeText: (tabBadge?.textContent || '').trim(),
+            boardBadgeText: (boardBadge?.textContent || '').trim()
+          };
+        })()""")
+        assert sess_state["selected"], f"Sessions sidebar tab did not activate: {sess_state}"
+        assert not sess_state["liveOnlyChecked"] and sess_state["renderedCount"] >= 4, f"Sessions tab still hid ended/idle sessions: {sess_state}"
+        assert not sess_state["tabBadgeHidden"] and sess_state["tabBadgeText"] == sess_state["boardBadgeText"], f"Sessions sidebar badge mismatch: {sess_state}"
+        results.append(f"PASS  Sessions sidebar tab opened active with liveOnly=false, {sess_state['renderedCount']} sessions, and badge={sess_state['tabBadgeText']}")
+
+        cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"home\"]').click()")
+        _wait_for(cdp, "!document.getElementById('tab-home').hidden", 5.0, "Back on Live tab")
         cdp.eval("document.querySelector('[data-action=\"recent-work-all\"]').click()")
         _wait_for(cdp, "!document.getElementById('tab-sessions').hidden && document.querySelectorAll('#session-rail [data-action=\"select-session\"]').length >= 4", 8.0, "Sessions drill-down populated")
-        sess_state = cdp.eval("""(() => ({
-          liveOnlyChecked: !!document.getElementById('session-live-only')?.checked,
-          renderedCount: document.querySelectorAll('#session-rail [data-action="select-session"]').length
-        }))()""")
-        assert not sess_state["liveOnlyChecked"] and sess_state["renderedCount"] >= 4, f"Sessions drill-down still hid ended/idle sessions: {sess_state}"
-        results.append(f"PASS  View all sessions opened with liveOnly=false and {sess_state['renderedCount']} sessions visible")
+        results.append("PASS  View all sessions drill-down from Live opened Sessions tab")
 
-        # 4. Rules & Secrets tab: verify all subviews render cleanly
+        # 4. Rules & Secrets tab: defaults to Rules & permissions, verifies all subviews & human-first Recurring activity
         cdp.eval("document.querySelector('[data-tab=\"protection\"]').click()")
         _wait_for(cdp, "!document.getElementById('protection-nav').hidden", 5.0, "Rules & Secrets nav visible")
-        for view in ("rules", "sources", "audit", "traffic"):
+        default_rules = cdp.eval("!document.getElementById('protection-rules').hidden && document.getElementById('protection-traffic').hidden")
+        assert default_rules, "Rules & Secrets must default to Rules & permissions (not Traffic)"
+        for view in ("sources", "audit", "traffic", "rules"):
             cdp.eval(f"document.querySelector('[data-protection-view=\"{view}\"]').click()")
             _wait_for(cdp, f"!document.getElementById('protection-{view}').hidden", 5.0, f"Rules & Secrets subview {view}")
-        results.append("PASS  Rules & Secrets tab renders Traffic, Rules & permissions, Secret sources, and Audit cleanly")
+        cdp.eval("document.querySelector('[data-protection-view=\"traffic\"]').click()")
+        _wait_for(cdp, "document.querySelectorAll('#recurring-egress-container .egress-episode').length >= 1", 8.0, "Recurring activity episodes loaded")
+        traffic_state = cdp.eval("""(() => {
+          const text = document.getElementById('recurring-egress-container')?.innerText || '';
+          const fold = document.querySelector('#recurring-egress-container details.egress-carriers-fold');
+          const tech = [...document.querySelectorAll('#recurring-egress-container details.egress-tech')];
+          return {
+            hasCustom: text.includes('telemetry.custom-vendor.example'),
+            hasBoilerplate: text.includes('Not assessed yet. Connection timing alone does not establish intent.'),
+            hasCarriersFold: !!fold && fold.open === false && fold.textContent.includes('Cloud & CDN background traffic (2)'),
+            techClosed: tech.length >= 1 && tech.every(d => d.open === false)
+          };
+        })()""")
+        assert traffic_state["hasCustom"] and not traffic_state["hasBoilerplate"] and traffic_state["hasCarriersFold"] and traffic_state["techClosed"], f"Recurring activity UX check failed: {traffic_state}"
+
+        custom = "[data-egress-episode-id='ep-custom-vendor']"
+        carrier = "[data-egress-episode-id='ep-cloudflare-v6']"
+        cdp.eval(f"""(() => {{
+          document.querySelector('.egress-carriers-fold > summary').click();
+          document.querySelector("{custom} .egress-tech > summary").click();
+          const summary = document.querySelector("{carrier} .egress-tech > summary");
+          summary.click();
+          summary.focus();
+        }})()""")
+        with sqlite3.connect(db_path) as conn:
+            conn.execute("UPDATE egress_episodes SET count = count + 1")
+        # Trigger the console's regular full refresh without moving browser focus.
+        cdp.eval("document.getElementById('btn-retry-connection').click()")
+        _wait_for(cdp, f"document.querySelector(\"{custom} .egress-freq\").textContent.startsWith('9 calls') && document.querySelector(\"{carrier} .egress-freq\").textContent.startsWith('7 calls')", 8.0, "Updated episode counts")
+        assert cdp.eval(f"""document.querySelector('.egress-carriers-fold').open
+          && document.querySelector("{custom} .egress-tech").open
+          && document.querySelector("{carrier} .egress-tech").open
+          && document.activeElement === document.querySelector("{carrier} .egress-tech > summary")"""), "Recurring traffic refresh lost disclosure state or focus"
+        results.append("PASS  Recurring traffic refresh preserves primary and grouped details and keyboard focus")
+
+        cdp.eval(f"document.querySelector(\"{custom} [data-action='expect-egress'][data-kind='destination']\").click()")
+        _wait_for(cdp, "!document.getElementById('confirm-layer').hidden", 5.0, "Expect destination confirmation")
+        cdp.eval("document.getElementById('confirm-ok').click()")
+        _wait_for(cdp, f"!!document.querySelector(\"{custom} [data-action='view-egress-expectation']\")", 8.0, "Saved expectation loaded")
+        assert cdp.eval(f"""document.querySelector("{custom} .badge").textContent === 'Expected'
+          && document.querySelector("{custom} .egress-guidance").textContent.includes('suppresses repeat review prompts')"""), "Expected connection misstates the expectation rule"
+        results.append("PASS  Saved traffic expectation reports suppression of repeat review prompts")
+
+        cdp.eval("document.querySelector('[data-protection-view=\"rules\"]').click()")
+        _wait_for(cdp, "!document.getElementById('protection-rules').hidden", 5.0, "Rules & Secrets rules view")
+        results.append("PASS  Rules & Secrets defaults to Rules & permissions and renders human-first Recurring activity")
 
         cdp.eval("document.querySelector('[data-protection-view=\"rules\"]').click()")
         for width in (1280, 640):
@@ -571,7 +637,7 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
 def main() -> int:
     with LiveAppHarness() as harness:
         url = f"http://127.0.0.1:{harness.port}/dashboard/#ct={harness.console_token}"
-        results = run_checks(url, dummy_proc=harness._dummy_proc)
+        results = run_checks(url, db_path=harness.db_path, dummy_proc=harness._dummy_proc)
     for line in results:
         print(line)
     print(f"live-app gate: {len(results)} checks passed")
