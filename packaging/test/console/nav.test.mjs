@@ -96,8 +96,8 @@ test('new ids, sub-view hashes and unknown ids', () => {
   assert.equal(key('sessions/processes'), 'sessions/processes');
   assert.equal(key('sessions/nope'), 'sessions/board');
   assert.equal(key('policy/x'), 'protection/rules');
-  assert.equal(key('#protection'), 'protection/traffic');
-  assert.equal(key('#protection/nope'), 'protection/traffic');
+  assert.equal(key('#protection'), 'protection/rules');
+  assert.equal(key('#protection/nope'), 'protection/rules');
   for (const view of ['traffic', 'rules', 'sources', 'audit']) {
     const r = resolveConsoleRoute('protection/' + view);
     assert.equal(key(consoleRouteHash(r)), 'protection/' + view);

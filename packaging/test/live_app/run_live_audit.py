@@ -368,13 +368,31 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
         assert not sess_state["liveOnlyChecked"] and sess_state["renderedCount"] >= 4, f"Sessions drill-down still hid ended/idle sessions: {sess_state}"
         results.append(f"PASS  View all sessions opened with liveOnly=false and {sess_state['renderedCount']} sessions visible")
 
-        # 4. Rules & Secrets tab: verify all subviews render cleanly
+        # 4. Rules & Secrets tab: defaults to Rules & permissions, verifies all subviews & human-first Recurring activity
         cdp.eval("document.querySelector('[data-tab=\"protection\"]').click()")
         _wait_for(cdp, "!document.getElementById('protection-nav').hidden", 5.0, "Rules & Secrets nav visible")
-        for view in ("rules", "sources", "audit", "traffic"):
+        default_rules = cdp.eval("!document.getElementById('protection-rules').hidden && document.getElementById('protection-traffic').hidden")
+        assert default_rules, "Rules & Secrets must default to Rules & permissions (not Traffic)"
+        for view in ("sources", "audit", "traffic", "rules"):
             cdp.eval(f"document.querySelector('[data-protection-view=\"{view}\"]').click()")
             _wait_for(cdp, f"!document.getElementById('protection-{view}').hidden", 5.0, f"Rules & Secrets subview {view}")
-        results.append("PASS  Rules & Secrets tab renders Traffic, Rules & permissions, Secret sources, and Audit cleanly")
+        cdp.eval("document.querySelector('[data-protection-view=\"traffic\"]').click()")
+        _wait_for(cdp, "document.querySelectorAll('#recurring-egress-container .egress-episode').length >= 1", 8.0, "Recurring activity episodes loaded")
+        traffic_state = cdp.eval("""(() => {
+          const text = document.getElementById('recurring-egress-container')?.innerText || '';
+          const fold = document.querySelector('#recurring-egress-container details.egress-carriers-fold');
+          const tech = [...document.querySelectorAll('#recurring-egress-container details.egress-tech')];
+          return {
+            hasCustom: text.includes('telemetry.custom-vendor.example'),
+            hasBoilerplate: text.includes('Not assessed yet. Connection timing alone does not establish intent.'),
+            hasCarriersFold: !!fold && fold.open === false && fold.textContent.includes('Cloud & CDN background traffic (2)'),
+            techClosed: tech.length >= 1 && tech.every(d => d.open === false)
+          };
+        })()""")
+        assert traffic_state["hasCustom"] and not traffic_state["hasBoilerplate"] and traffic_state["hasCarriersFold"] and traffic_state["techClosed"], f"Recurring activity UX check failed: {traffic_state}"
+        cdp.eval("document.querySelector('[data-protection-view=\"rules\"]').click()")
+        _wait_for(cdp, "!document.getElementById('protection-rules').hidden", 5.0, "Rules & Secrets rules view")
+        results.append("PASS  Rules & Secrets defaults to Rules & permissions and renders human-first Recurring activity")
 
         cdp.eval("document.querySelector('[data-protection-view=\"rules\"]').click()")
         for width in (1280, 640):

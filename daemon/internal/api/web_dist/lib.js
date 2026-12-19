@@ -2224,7 +2224,7 @@ function resolveConsoleRoute(id) {
   if (head === 'sessions' && Object.prototype.hasOwnProperty.call(SESSIONS_SUB_ALIASES, rest)) {
     return { tab: 'system', sub: SESSIONS_SUB_ALIASES[rest], focus: '' };
   }
-  if (head === 'protection') return { tab: 'protection', sub: PROTECTION_SUBS.includes(rest) ? rest : 'traffic', focus: '' };
+  if (head === 'protection') return { tab: 'protection', sub: PROTECTION_SUBS.includes(rest) ? rest : 'rules', focus: '' };
   if (head === 'system') return { tab: 'system', sub: SYSTEM_SUBS.includes(rest) ? rest : 'worktrees', focus: '' };
   if (head === 'sessions') return { tab: 'sessions', sub: SESSIONS_SUBS.includes(rest) ? rest : 'board', focus: '' };
   return { tab: head, sub: '', focus: '' };
@@ -2232,7 +2232,7 @@ function resolveConsoleRoute(id) {
 
 // routeKey: the canonical route stored for tabs and saved views.
 function routeKey(r) {
-  return r.tab === 'system' ? 'system/' + (r.sub || 'worktrees') : r.tab === 'protection' ? 'protection/' + (r.sub || 'traffic') : r.tab === 'sessions' ? 'sessions/' + (r.sub || 'board') : r.tab;
+  return r.tab === 'system' ? 'system/' + (r.sub || 'worktrees') : r.tab === 'protection' ? 'protection/' + (r.sub || 'rules') : r.tab === 'sessions' ? 'sessions/' + (r.sub || 'board') : r.tab;
 }
 
 // consoleRouteHash: the address-bar form, "#sessions/<sub>" for a sub-view

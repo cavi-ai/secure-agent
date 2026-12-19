@@ -17,7 +17,7 @@ vm.runInNewContext(readFileSync(path.join(webDist, 'lib.js'), 'utf8'), ctx, { fi
 vm.runInContext(readFileSync(path.join(webDist, 'tab-egress.js'), 'utf8'), ctx, { filename: 'tab-egress.js' });
 const { groupUninspected, identityLabel } = ctx;
 
-test('recurring egress card separates observed cadence from advisor inference', () => {
+test('recurring egress card puts readable summary first and hides raw paths in details', () => {
   const html = ctx.egressEpisodeHTML({ id: 'episode-1', candidate: true, observed: {
     id: 'episode-1', host: 'api.example.com', port: 443, protocol: 'tcp', count: 5,
     first_seen: '2026-09-25T10:00:00Z', last_seen: '2026-09-25T12:00:00Z',
@@ -25,15 +25,26 @@ test('recurring egress card separates observed cadence from advisor inference', 
     session_ids: ['session-123456'], scope_complete: true,
     scope: { agent: 'claude', exe_path: '/Applications/Claude', harness: 'claude', workspace: '/work/repo' }
   }, advisor_inference: { possible_purpose: 'Periodic update check', confidence: 'medium' } });
-  assert.match(html, /Observed/);
+  assert.match(html, /Claude Code → api\.example\.com/);
   assert.match(html, /about every 30–31 min/);
   assert.match(html, /Advisor inference/);
   assert.match(html, /Periodic update check/);
   assert.match(html, /data-action="filter-session" data-session="session-123456"/);
+  assert.match(html, /<details class="egress-tech"><summary>Technical details<\/summary>/);
   assert.match(html, /First <time datetime="2026-09-25T10:00:00Z"/);
   assert.match(html, /Last <time datetime="2026-09-25T12:00:00Z"/);
   assert.match(html, /data-kind="destination"/);
   assert.match(html, /data-kind="scope"/);
+});
+
+test('egressFriendlyHost classifies AWS EC2, Cloudflare IPv6, Google Cloud, and leaves unknown hosts verbatim', () => {
+  assert.equal(ctx.egressFriendlyHost('ec2-34-225-159-174.compute-1.amazonaws.com').label, 'AWS (EC2)');
+  assert.equal(ctx.egressFriendlyHost('ec2-34-225-159-174.compute-1.amazonaws.com').isCarrier, true);
+  assert.equal(ctx.egressFriendlyHost('2606:4700::6810:822').label, 'Cloudflare');
+  assert.equal(ctx.egressFriendlyHost('2606:4700::6810:822').isCarrier, true);
+  assert.equal(ctx.egressFriendlyHost('2607:f8b0:4004:800::200e').label, 'Google Cloud');
+  assert.equal(ctx.egressFriendlyHost('telemetry.custom-vendor.example').isCarrier, false);
+  assert.equal(ctx.egressFriendlyHost('api.openai.com').label, 'OpenAI API');
 });
 
 test('ambiguous scope has an exact choice only; expected activity has no approval choices', () => {
@@ -42,7 +53,7 @@ test('ambiguous scope has an exact choice only; expected activity has no approva
   const candidate = ctx.egressEpisodeHTML({ id: 'e', candidate: true, observed });
   assert.match(candidate, /data-kind="destination"/);
   assert.doesNotMatch(candidate, /data-kind="scope"/);
-  assert.match(candidate, /activity scope is incomplete/);
+  assert.doesNotMatch(candidate, /Not assessed yet/);
   const expected = ctx.egressEpisodeHTML({ id: 'e', expected: true, expected_rule_id: 'rule-1', candidate: false, observed });
   assert.doesNotMatch(expected, /data-action="expect-egress"/);
   assert.match(expected, /data-action="revoke-expected-egress" data-id="rule-1"/);

@@ -307,6 +307,31 @@ worktrees:
             "INSERT INTO cleanup_log (ts, action, path, repo, bytes, detail) VALUES (?, ?, ?, ?, ?, ?)",
             [(_iso(now - timedelta(hours=3)), "remove:worktree", "/tmp/old-wt-1", str(self.repos_dir / "repo-alpha"), 52428800, "removed merged worktree")],
         )
+        now_ns = int(now.timestamp() * 1_000_000_000)
+        hour_ns = 3600 * 1_000_000_000
+        min_ns = 60 * 1_000_000_000
+        episodes = [
+            (
+                "ep-custom-vendor", "claude", "/usr/local/bin/claude", "claude", str(self.repos_dir / "repo-alpha"),
+                "telemetry.custom-vendor.example", "tcp", 443, 8, now_ns - 6 * hour_ns, now_ns - 10 * min_ns,
+                json.dumps([15 * min_ns, 20 * min_ns, 18 * min_ns, 22 * min_ns]), json.dumps(["sess-claude-01"]),
+            ),
+            (
+                "ep-aws-ec2", "cursor", "/Applications/Cursor.app/Contents/Resources/app/resources/helpers/node", "cursor", "/tmp/demo-frontend",
+                "ec2-34-225-159-174.compute-1.amazonaws.com", "tcp", 443, 71, now_ns - 20 * hour_ns, now_ns - 5 * min_ns,
+                json.dumps([28 * min_ns, 30 * min_ns, 31 * min_ns, 29 * min_ns]), json.dumps(["sess-cursor-03"]),
+            ),
+            (
+                "ep-cloudflare-v6", "openclaw", "/tmp/cache/corepack/pnpm-native", "openclaw", str(self.home_dir),
+                "2606:4700::6810:822", "tcp", 443, 6, now_ns - 12 * hour_ns, now_ns - 30 * min_ns,
+                json.dumps([10 * min_ns, 11 * min_ns, 9 * min_ns, 10 * min_ns]), json.dumps(["sess-opencode-04"]),
+            ),
+        ]
+        conn.executemany(
+            """INSERT INTO egress_episodes (id, agent, exe_path, harness, workspace, host, protocol, port, count, first_seen_ns, last_seen_ns, intervals_json, session_ids_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            episodes,
+        )
         conn.commit()
         conn.close()
 
