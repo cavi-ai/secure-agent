@@ -471,7 +471,7 @@ html.recent-work-navigation { overflow-anchor: none; }
 .session-daily-card:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; background: var(--brand-bg); }
 .session-daily-workspace { min-width: 0; }
 .session-daily-workspace strong, .session-daily-workspace small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-daily-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; min-width: 0; font-size: 12px; color: var(--tx-2); }
+.session-daily-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; min-width: 0; font-size: 12px; line-height: 1.25; color: var(--tx-2); }
 .session-daily-identity > span:not(.harness-chip):not(.session-daily-metrics):not(.session-daily-proxy) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-daily-metrics { color: var(--tx-3); font: 11px var(--mono); }
 .session-daily-proxy {
@@ -494,14 +494,14 @@ html.recent-work-navigation { overflow-anchor: none; }
 .session-daily-card time { color: var(--tx-2); font: 11px var(--mono); white-space: nowrap; }
 @container recent-work (max-width: 680px) {
   .session-daily-labels { display: none; }
-  .session-daily-card { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 8px 12px; min-height: 54px; }
-  .session-daily-card small { margin-top: 1px; font-size: 11px; line-height: 1.25; }
-  .session-daily-workspace { grid-column: 1; grid-row: 1; }
-  .session-daily-identity { grid-column: 1; grid-row: 2; font-size: 11px; }
+  .session-daily-card { grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 8px; padding: 4px 12px; min-height: 54px; }
+  .session-daily-card strong { line-height: 1.15; }
+  .session-daily-card small { margin-top: 1px; font-size: 11px; line-height: 1.1; }
+  .session-daily-identity { grid-column: 1 / -1; font-size: 11px; }
   .session-daily-metrics { font-size: 10.5px; }
   .session-daily-proxy { padding: 0 5px; font-size: 10px; line-height: 1.4; }
-  .session-daily-status { grid-column: 2; grid-row: 1; text-align: right; }
-  .session-daily-card time { grid-column: 2; grid-row: 2; text-align: right; }
+  .session-daily-status { grid-column: 2; grid-row: 1; line-height: 1.2; }
+  .session-daily-card time { grid-column: 3; grid-row: 1; text-align: right; }
 }
 
 .sd-current-head, .sd-findings-head { padding: 8px 0 4px; }

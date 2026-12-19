@@ -487,7 +487,8 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
           const kR = killEl?.getBoundingClientRect();
           const resR = resEl.getBoundingClientRect();
           const metricsUnclipped = !!mR && mR.width > 0 && mR.right <= idR.right + 1;
-          const proxyUnclipped = !!pR && pR.width >= 36 && pR.right <= idR.right + 1 && pR.right <= tR.left + 1;
+          const proxyUnclipped = !!pR && pR.width >= 36 && pR.right <= idR.right + 1
+            && (pR.right <= tR.left + 1 || pR.top >= tR.bottom - 1);
           const actionsOk = !!kR && kR.right <= rowR.right + 1 && resR.right <= rowR.right + 1 && (kR.bottom <= resR.top + 1 || kR.right <= resR.left + 1);
           return { status, metrics, proxy, firstHasKill, otherRowsHaveKill, maxCardHeight, metricsUnclipped, proxyUnclipped, actionsOk, idW: idR.width, mR, pR, tLeft: tR.left };
         })()"""
