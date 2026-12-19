@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -213,6 +214,29 @@ def _set_viewport(cdp: CDPClient, width: int, height: int) -> None:
     )
 
 
+def _stop_chrome(proc: subprocess.Popen, browser_ws: str | None) -> None:
+    try:
+        if proc.poll() is not None:
+            return
+        if browser_ws is None:
+            proc.terminate()
+        else:
+            try:
+                with closing(CDPClient(browser_ws)) as browser:
+                    browser.call("Browser.close")
+            except EOFError:
+                # Chrome can close the socket before replying.
+                pass
+            except OSError:
+                proc.terminate()
+    finally:
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
 def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen | None = None) -> list[str]:
     chrome = _find_chrome()
     user_data = tempfile.TemporaryDirectory(prefix="sa-live-chrome-")
@@ -235,6 +259,7 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         stderr=subprocess.DEVNULL,
     )
     cdp: CDPClient | None = None
+    browser_ws: str | None = None
     try:
         port_file = Path(user_data.name) / "DevToolsActivePort"
         deadline = time.time() + 10.0
@@ -242,7 +267,9 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
             time.sleep(0.1)
         if not port_file.exists():
             raise RuntimeError("Chrome did not write DevToolsActivePort")
-        debug_port = int(port_file.read_text().splitlines()[0].strip())
+        port, browser_path = port_file.read_text().splitlines()
+        debug_port = int(port)
+        browser_ws = f"ws://127.0.0.1:{debug_port}{browser_path}"
 
         with urllib.request.urlopen(f"http://127.0.0.1:{debug_port}/json/list", timeout=5) as r:
             targets = json.loads(r.read().decode("utf-8"))
@@ -620,18 +647,14 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         results.append("PASS  zero console errors and zero HTTP >= 400 responses")
         return results
     finally:
-        if cdp is not None:
-            try:
+        try:
+            if cdp is not None:
                 cdp.close()
-            except Exception:
-                pass
-        if proc.poll() is None:
-            proc.terminate()
+        finally:
             try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-        user_data.cleanup()
+                _stop_chrome(proc, browser_ws)
+            finally:
+                user_data.cleanup()
 
 
 def main() -> int:
