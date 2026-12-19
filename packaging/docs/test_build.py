@@ -166,7 +166,7 @@ class DocumentationTests(unittest.TestCase):
         text = (output / "readme.md").read_text()
         self.assertIn("[Next\nsession](docs/first-session.md#result)", text)
         self.assertIn("[Literal](docs/FIRST_SESSION.md)", text)
-        self.assertIn(f"https://git.cavi-ai.xyz/cavi-ai/secure-agent/src/commit/{'a' * 40}/source.go", text)
+        self.assertIn(f"https://github.com/cavi-ai/secure-agent/blob/{'a' * 40}/source.go", text)
         self.assertEqual((output / "assets/image.png").read_bytes(), b"fixture image")
         self.assertEqual((self.root / "docs/FIRST_SESSION.md").read_text(), "# Result\n\n[Back](../README.md)\n")
 

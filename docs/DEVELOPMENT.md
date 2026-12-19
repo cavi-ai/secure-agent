@@ -9,7 +9,7 @@ This guide is for building and testing the repository. To run the packaged app, 
 Prerequisites: macOS 14+, Go 1.27.4 or newer (as declared in `go.mod`), Python 3.12+, Node.js for console tests, and Xcode with a macOS 27 SDK and a Swift 6 toolchain. App packaging and local Swift builds/tests compile and link against the selected Xcode's macOS SDK through `packaging/swift_macos.sh`; an SDK other than macOS 27 fails the build. Packaging also checks that both executable architectures record a macOS 27 SDK and minimum macOS 14.0.
 
 ```bash
-git clone https://git.cavi-ai.xyz/cavi-ai/secure-agent.git
+git clone https://github.com/cavi-ai/secure-agent.git
 cd secure-agent
 make build      # Go binaries in bin/; Swift executable in menubar/.build/release/
 make app        # build the app bundle required by the bundle layout check
