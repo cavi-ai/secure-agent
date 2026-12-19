@@ -213,3 +213,32 @@ func TestEgressObservationDeadlineIsProductionOnly(t *testing.T) {
 		t.Fatalf("episodes = %+v, want one with count 1", eps)
 	}
 }
+
+func TestEgressObservationDeadlineLeavesWriterAvailable(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "events.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	holder, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback()
+
+	at := time.Now()
+	o := EgressObservation{Host: "api.example.com", Protocol: "tcp", Port: 443, At: at}
+	before := s.WriteGeneration()
+	if err := s.RecordEgressObservation(o); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("observation behind a held write lock: got %v, want DeadlineExceeded", err)
+	}
+	if s.WriteGeneration() != before {
+		t.Fatal("a canceled observation advanced the write generation")
+	}
+	if err := holder.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutEvent(event.Event{Kind: event.KindConnOpen, PID: 500, TS: at}); err != nil {
+		t.Fatalf("event write after the observation deadline: %v", err)
+	}
+}

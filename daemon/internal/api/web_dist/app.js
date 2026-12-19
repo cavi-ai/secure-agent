@@ -1054,7 +1054,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let protectionContext = null;
   let protectionContextGeneration = 0;
-  let activeProtection = 'traffic';
+  let activeProtection = 'rules';
   let activeTab = 'home';
   let activeSub = 'board';
   let activeSystemSub = 'worktrees';

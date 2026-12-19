@@ -9,11 +9,12 @@ vm.createContext(c);
 for (const file of ['lib.js', 'session-layout.js', 'session-workbench.js']) vm.runInContext(readFileSync(new URL(file, web), 'utf8'), c);
 const session = (id, status, at) => ({ id, status, harness: 'claude', repo: 'project', last_seen_at: at });
 
-test('recent work orders by recorded activity, uses durable IDs and bounds the loaded list', () => {
+test('recent work orders live before ended, then by recorded activity, and bounds the loaded list', () => {
   const sessions = Array.from({ length: 8 }, (_, i) => session('session-' + i, i % 2 ? 'ended' : 'active', `2026-10-16T12:0${i}:00Z`));
   const html = c.sessionDailyHTML(sessions, null);
-  assert.ok(html.indexOf('data-session="session-7"') < html.indexOf('data-session="session-6"'));
-  assert.doesNotMatch(html, /data-session="session-0"|data-session="session-1"/);
+  assert.ok(html.indexOf('data-session="session-6"') < html.indexOf('data-session="session-4"'));
+  assert.ok(html.indexOf('data-session="session-0"') < html.indexOf('data-session="session-7"'));
+  assert.doesNotMatch(html, /data-session="session-3"|data-session="session-1"/);
   assert.match(html, /8 loaded sessions/);
   assert.match(html, /Last observed/);
   assert.match(html, /<time datetime="2026-10-16T12:07:00Z"/);

@@ -674,34 +674,102 @@ function recentWorkActivity(s) {
   return {ms:0};
 }
 
+function recentWorkStatusRank(status) {
+  return status === 'active' ? 0 : status === 'idle' ? 1 : status === 'ended' ? 2 : 3;
+}
+
 function recentWorkSessions(sessions, search, order = []) {
   const rank = new Map(order.map((id, i) => [id, i]));
   return sessions.filter(s => ['active', 'idle', 'ended'].includes(s.status) && !harnessMeta(s.harness).infra && sessionMatchesText(s, search))
-    .sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
+    .sort((a, b) => recentWorkStatusRank(a.status) - recentWorkStatusRank(b.status)
+      || (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
       || recentWorkActivity(b).ms - recentWorkActivity(a).ms || a.id.localeCompare(b.id));
 }
 
-function recentWorkRowHTML(s) {
+function recentWorkMetrics(s, telemetry) {
+  const out = { rssBytes: 0, cpuPercent: null, uninspected: false, killPid: 0, killStarted: '' };
+  if (!s || (s.status !== 'active' && s.status !== 'idle')) return out;
+  const rootPid = Number(s.root_pid) || 0;
+  const agents = telemetry?.status?.agents || [];
+  // Both the session resolver and live scanner emit canonical RFC3339Nano.
+  // A PID alone cannot identify a process after it exits.
+  const root = rootPid > 0 && s.root_started_at && agents.find(a =>
+    Number(a?.pid) === rootPid && Number(a.root_pid || a.pid) === rootPid
+      && a.started_at === s.root_started_at && Number.isFinite(Date.parse(a.started_at)));
+  if (root) {
+    out.killPid = root.pid;
+    out.killStarted = root.started_at;
+  }
+
+  const resSession = rootPid > 0
+    ? (telemetry?.resources?.sessions || []).find(r => Number(r.root_pid) === rootPid)
+    : null;
+  if (resSession) {
+    out.rssBytes = Number(resSession.rss_bytes) || 0;
+    if (resSession.cpu_percent != null && Number.isFinite(Number(resSession.cpu_percent))) {
+      out.cpuPercent = Number(resSession.cpu_percent);
+    }
+  }
+  if (out.rssBytes <= 0) {
+    const tree = (telemetry?.status?.trees || []).find(t =>
+      t?.root && (t.root.session_id === s.id || (rootPid > 0 && Number(t.root.pid) === rootPid)));
+    if (tree) {
+      out.rssBytes = Number(tree.rss_bytes) || Number(tree.root?.rss_bytes) || 0;
+      const cpu = tree.cpu_percent ?? tree.root?.cpu_percent;
+      if (out.cpuPercent == null && cpu != null && Number.isFinite(Number(cpu))) out.cpuPercent = Number(cpu);
+    } else {
+      const matched = agents.filter(a =>
+        a && (a.session_id === s.id || (rootPid > 0 && (Number(a.pid) === rootPid || Number(a.root_pid) === rootPid))));
+      if (matched.length) {
+        let cpuSum = 0;
+        let hasCpu = false;
+        for (const a of matched) {
+          out.rssBytes += Number(a.rss_bytes) || 0;
+          if (a.cpu_percent != null && Number.isFinite(Number(a.cpu_percent))) {
+            cpuSum += Number(a.cpu_percent);
+            hasCpu = true;
+          }
+        }
+        if (out.cpuPercent == null && hasCpu) out.cpuPercent = cpuSum;
+      }
+    }
+  }
+
+  // Proxy findings may be refusals before forwarding. Only the endpoint feed
+  // establishes a session-attributed observation for this badge.
+  out.uninspected = (telemetry?.uninspected || []).some(endpoint => endpoint?.session_id === s.id);
+
+  return out;
+}
+
+function recentWorkRowHTML(s, telemetry = null) {
   const seen = recentWorkActivity(s);
   const name = s.repo || sessionTitle(s);
+  const m = recentWorkMetrics(s, telemetry);
+  const rss = m.rssBytes > 0 ? fmtRSS(m.rssBytes) : '';
+  const cpu = m.cpuPercent != null && Number(m.cpuPercent) > 0 ? fmtCPU(m.cpuPercent) + ' CPU' : '';
+  const metricText = [rss, cpu].filter(Boolean).join(' · ');
+  const killBtn = m.killPid > 0
+    ? html`<button type="button" class="btn btn-danger btn-sm session-daily-kill" data-action="kill" data-pid="${m.killPid}" data-started="${m.killStarted}" data-family="${s.harness || ''}" data-session="${s.id}" aria-label="Terminate ${name} · PID ${m.killPid}" title="Terminate process tree PID ${m.killPid}">Terminate</button>`
+    : '';
   return html`<div class="session-daily-row"><button type="button" class="session-daily-card" data-action="session-current" data-session="${s.id}" title="Session ${s.id}">
     <span class="session-daily-workspace"><strong>${name}</strong><small title="${s.branch || ''}">${s.branch || 'Branch not recorded'}</small></span>
-    <span class="session-daily-identity">${raw(harnessChipHTML(s.harness))}<span>${harnessMeta(s.harness).label}</span></span>
+    <span class="session-daily-identity">${raw(harnessChipHTML(s.harness))}<span>${harnessMeta(s.harness).label}</span>${metricText ? raw(html`<span class="session-daily-metrics">${metricText}</span>`) : ''}${m.uninspected ? raw('<span class="session-daily-proxy" data-proxy="uninspected">Uninspected</span>') : ''}</span>
     <span class="session-daily-status" data-status="${s.status}">${s.status}</span>
     <time datetime="${seen.at || ''}" title="${seen.at ? seen.label + ': ' + new Date(seen.at).toLocaleString() : 'Activity time unavailable'}">${seen.at ? eventTime(new Date(seen.at)) : '—'}</time>
-  </button><button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${s.id}" aria-label="Review results for ${name} · ${s.id}">Results<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>`;
+  </button><span class="session-daily-actions">${raw(killBtn)}<button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${s.id}" aria-label="Review results for ${name} · ${s.id}">Results<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></span></div>`;
 }
 
 function recentWorkFrameHTML(rows, total) {
   return html`<div class="session-daily-grid"><div class="session-daily-labels" aria-hidden="true"><span>Workspace</span><span>Agent</span><span>Status</span><span>Last activity</span></div><div class="session-daily-rows">${raw(rows)}</div></div><p class="recent-work-count">Showing ${Math.min(6,total)} of ${total} loaded sessions</p>`;
 }
 
-function sessionDailyHTML(sessions, coverage, search, order = []) {
+function sessionDailyHTML(sessions, coverage, search, order = [], telemetry = null) {
   if (!Array.isArray(sessions)) return '<p role="status">Session data unavailable.</p>';
   const recent = recentWorkSessions(sessions, search, order);
   if (!recent.length && String(search || '').trim()) return '<p role="status">No sessions match your search. <button type="button" class="link-btn" data-action="clear-global-search">Clear search</button></p>';
   if (!recent.length) return '<p>No sessions recorded in the loaded history.</p>';
-  return recentWorkFrameHTML(recent.slice(0,6).map(recentWorkRowHTML).join(''), recent.length);
+  return recentWorkFrameHTML(recent.slice(0,6).map(s => recentWorkRowHTML(s, telemetry)).join(''), recent.length);
 }
 
 function renderSessionDaily() {
@@ -723,7 +791,7 @@ function renderSessionDaily() {
     refresh.setAttribute('aria-label', refresh.title);
   }
   if (!shown.length) {
-    const markup = sessionDailyHTML(SA.t.sessions, null, search);
+    const markup = sessionDailyHTML(SA.t.sessions, null, search, [], SA.t);
     if (el._saHTML !== markup) el.innerHTML = markup;
     el._saHTML = markup;
     return;
@@ -732,8 +800,14 @@ function renderSessionDaily() {
   const target = focused?.dataset;
   if (!el.querySelector('.session-daily-rows')) el.innerHTML = recentWorkFrameHTML('',ordered.length);
   el._saHTML = null;
-  patchList(el.querySelector('.session-daily-rows'), shown, {key:s=>s.id, html:recentWorkRowHTML,
-    hash:s=>JSON.stringify([s.id,s.repo,s.branch,s.harness])});
+  patchList(el.querySelector('.session-daily-rows'), shown, {
+    key: s => s.id,
+    html: s => recentWorkRowHTML(s, SA.t),
+    hash: s => {
+      const m = recentWorkMetrics(s, SA.t);
+      return JSON.stringify([s.id, s.repo, s.branch, s.harness, s.status, s.root_pid, s.root_started_at, m.rssBytes, m.cpuPercent, m.uninspected, m.killPid, m.killStarted]);
+    },
+  });
   for (const [i,row] of Array.from(el.querySelector('.session-daily-rows').children).entries()) {
     const s = shown[i], seen = recentWorkActivity(s);
     const status = row.querySelector('.session-daily-status');
@@ -744,8 +818,12 @@ function renderSessionDaily() {
     time.title = seen.at ? seen.label + ': ' + new Date(seen.at).toLocaleString() : 'Activity time unavailable';
   }
   el.querySelector('.recent-work-count').textContent = `Showing ${shown.length} of ${ordered.length} loaded sessions`;
-  if (focused && !focused.isConnected && target?.action && target.session) Array.from(el.querySelectorAll('[data-action]'))
-    .find(node=>node.dataset.action===target.action && node.dataset.session===target.session)?.focus({preventScroll:true});
+  if (focused && document.activeElement !== focused && target?.action && target.session) {
+    const controls = Array.from(el.querySelectorAll('[data-session]')).filter(node => node.dataset.session === target.session);
+    const replacement = controls.find(node => node.dataset.action === target.action
+      && node.dataset.pid === target.pid && node.dataset.started === target.started);
+    (replacement || controls.find(node => node.dataset.action === 'session-current'))?.focus({preventScroll:true});
+  }
 }
 
 // Validate the fields consumed by the current-status view before replacing

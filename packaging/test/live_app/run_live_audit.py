@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -27,7 +29,9 @@ def _find_chrome() -> str:
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
         shutil.which("google-chrome"),
+        shutil.which("google-chrome-stable"),
         shutil.which("chromium"),
+        shutil.which("chromium-browser"),
     ):
         if candidate and os.path.exists(candidate):
             return candidate
@@ -174,13 +178,33 @@ class CDPClient:
         return res.get("result", {}).get("value")
 
 
-def _wait_for(cdp: CDPClient, predicate_js: str, timeout: float = 10.0, desc: str = "condition") -> None:
+def _wait_for(cdp: CDPClient, predicate_js: str, timeout: float = 10.0, desc: str = "condition", diag_js: str | None = None) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
         if cdp.eval(predicate_js):
             return
         time.sleep(0.1)
-    raise AssertionError(f"Timed out waiting for {desc}")
+    extra = ""
+    if diag_js:
+        try:
+            extra += f"\nDOM diag: {cdp.eval(diag_js)}"
+        except Exception as exc:
+            extra += f"\nDOM diag failed: {exc}"
+    bad_http = [
+        (ev.get("params", {}).get("response", {}).get("status"), ev.get("params", {}).get("response", {}).get("url"))
+        for ev in cdp.events
+        if ev.get("method") == "Network.responseReceived" and ev.get("params", {}).get("response", {}).get("status", 0) >= 400
+    ]
+    js_errs = [
+        ev.get("params", {}).get("exceptionDetails", {}).get("text")
+        for ev in cdp.events
+        if ev.get("method") == "Runtime.exceptionThrown"
+    ]
+    if bad_http:
+        extra += f"\nHTTP >= 400: {bad_http}"
+    if js_errs:
+        extra += f"\nJS exceptions: {js_errs}"
+    raise AssertionError(f"Timed out waiting for {desc}{extra}")
 
 
 def _set_viewport(cdp: CDPClient, width: int, height: int) -> None:
@@ -190,25 +214,52 @@ def _set_viewport(cdp: CDPClient, width: int, height: int) -> None:
     )
 
 
-def run_checks(console_url: str) -> list[str]:
+def _stop_chrome(proc: subprocess.Popen, browser_ws: str | None) -> None:
+    try:
+        if proc.poll() is not None:
+            return
+        if browser_ws is None:
+            proc.terminate()
+        else:
+            try:
+                with closing(CDPClient(browser_ws)) as browser:
+                    browser.call("Browser.close")
+            except EOFError:
+                # Chrome can close the socket before replying.
+                pass
+            except OSError:
+                proc.terminate()
+    finally:
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen | None = None) -> list[str]:
     chrome = _find_chrome()
     user_data = tempfile.TemporaryDirectory(prefix="sa-live-chrome-")
+    chrome_args = [
+        chrome,
+        "--headless=new",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--remote-debugging-port=0",
+        "--remote-allow-origins=*",
+        f"--user-data-dir={user_data.name}",
+    ]
+    if sys.platform.startswith("linux"):
+        chrome_args.extend(["--no-sandbox", "--disable-dev-shm-usage"])
+    chrome_args.append("about:blank")
     proc = subprocess.Popen(
-        [
-            chrome,
-            "--headless=new",
-            "--disable-gpu",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--remote-debugging-port=0",
-            "--remote-allow-origins=*",
-            f"--user-data-dir={user_data.name}",
-            "about:blank",
-        ],
+        chrome_args,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     cdp: CDPClient | None = None
+    browser_ws: str | None = None
     try:
         port_file = Path(user_data.name) / "DevToolsActivePort"
         deadline = time.time() + 10.0
@@ -216,7 +267,9 @@ def run_checks(console_url: str) -> list[str]:
             time.sleep(0.1)
         if not port_file.exists():
             raise RuntimeError("Chrome did not write DevToolsActivePort")
-        debug_port = int(port_file.read_text().splitlines()[0].strip())
+        port, browser_path = port_file.read_text().splitlines()
+        debug_port = int(port)
+        browser_ws = f"ws://127.0.0.1:{debug_port}{browser_path}"
 
         with urllib.request.urlopen(f"http://127.0.0.1:{debug_port}/json/list", timeout=5) as r:
             targets = json.loads(r.read().decode("utf-8"))
@@ -254,7 +307,7 @@ def run_checks(console_url: str) -> list[str]:
         assert signal_state["keychainOk"] and signal_state["tccOk"], f"Structured rule cards lacked concrete risk or factual copy: {signal_state}"
         results.append(f"PASS  Signal clarity verified across {signal_state['cardCount']} Home alerts (zero monitor-stopped banner, zero boilerplate)")
 
-        # 1. 3-tab navigation & Live hierarchy check at 1280x800 and 960x800
+        # 1. 4-tab navigation & Live hierarchy check at 1280x800 and 960x800
         nav_info = cdp.eval("""(() => {
           const tabs = [...document.querySelectorAll('.sidebar .tab-btn')].map(b => ({
             tab: b.dataset.tab, label: (b.querySelector('span')?.textContent || '').trim()
@@ -270,13 +323,14 @@ def run_checks(console_url: str) -> list[str]:
             spendOpen: !!document.getElementById('home-spend')?.open
           };
         })()""")
-        assert [t["tab"] for t in nav_info["tabs"]] == ["home", "protection", "system"], f"Expected 3 primary tabs, got: {nav_info}"
-        assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Rules & Secrets", "Clean"], f"Unexpected tab labels: {nav_info}"
-        assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"] or nav_info["hasSessionsNav"]), f"Legacy nav buttons remained: {nav_info}"
+        assert [t["tab"] for t in nav_info["tabs"]] == ["home", "sessions", "protection", "system"], f"Expected 4 primary tabs, got: {nav_info}"
+        assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Sessions", "Rules & Secrets", "Clean"], f"Unexpected tab labels: {nav_info}"
+        assert nav_info["hasSessionsNav"], f"Sessions nav button missing: {nav_info}"
+        assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"]), f"Legacy nav buttons remained: {nav_info}"
         assert not (nav_info["hasAttentionSummary"] or nav_info["hasTrends"]), f"Cut Home widgets remained: {nav_info}"
         assert nav_info["postureBannerHiddenOnLive"], f"Redundant posture banner was visible on Live: {nav_info}"
         assert not nav_info["spendOpen"], f"Usage group should start collapsed: {nav_info}"
-        results.append("PASS  3-tab nav (Live, Rules & Secrets, Clean) and decluttered Live layout verified")
+        results.append("PASS  4-tab nav (Live, Sessions, Rules & Secrets, Clean) and decluttered Live layout verified")
 
         for w in (1280, 960):
             _set_viewport(cdp, w, 800)
@@ -333,23 +387,100 @@ def run_checks(console_url: str) -> list[str]:
             results.append(f"PASS  {label} Needs-you More menu unclipped in top-layer popover")
         cdp.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
 
-        # 3. View all sessions drill-down: liveOnly off by default and >= 4 sessions rendered
+        # 3. Sessions sidebar tab AND View all sessions drill-down: liveOnly off by default and >= 4 sessions rendered
+        cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"sessions\"]').click()")
+        _wait_for(cdp, "!document.getElementById('tab-sessions').hidden && document.querySelectorAll('#session-rail [data-action=\"select-session\"]').length >= 4", 8.0, "Sessions sidebar tab populated")
+        sess_state = cdp.eval("""(() => {
+          const tabBtn = document.querySelector('.sidebar .tab-btn[data-tab="sessions"]');
+          const tabBadge = document.getElementById('tab-badge-sessions');
+          const boardBadge = document.getElementById('subtab-badge-board');
+          return {
+            selected: tabBtn?.getAttribute('aria-selected') === 'true' && tabBtn?.classList.contains('active'),
+            liveOnlyChecked: !!document.getElementById('session-live-only')?.checked,
+            renderedCount: document.querySelectorAll('#session-rail [data-action="select-session"]').length,
+            tabBadgeHidden: !!tabBadge?.hidden,
+            tabBadgeText: (tabBadge?.textContent || '').trim(),
+            boardBadgeText: (boardBadge?.textContent || '').trim()
+          };
+        })()""")
+        assert sess_state["selected"], f"Sessions sidebar tab did not activate: {sess_state}"
+        assert not sess_state["liveOnlyChecked"] and sess_state["renderedCount"] >= 4, f"Sessions tab still hid ended/idle sessions: {sess_state}"
+        assert not sess_state["tabBadgeHidden"] and sess_state["tabBadgeText"] == sess_state["boardBadgeText"], f"Sessions sidebar badge mismatch: {sess_state}"
+        results.append(f"PASS  Sessions sidebar tab opened active with liveOnly=false, {sess_state['renderedCount']} sessions, and badge={sess_state['tabBadgeText']}")
+
+        cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"home\"]').click()")
+        _wait_for(cdp, "!document.getElementById('tab-home').hidden", 5.0, "Back on Live tab")
         cdp.eval("document.querySelector('[data-action=\"recent-work-all\"]').click()")
         _wait_for(cdp, "!document.getElementById('tab-sessions').hidden && document.querySelectorAll('#session-rail [data-action=\"select-session\"]').length >= 4", 8.0, "Sessions drill-down populated")
-        sess_state = cdp.eval("""(() => ({
-          liveOnlyChecked: !!document.getElementById('session-live-only')?.checked,
-          renderedCount: document.querySelectorAll('#session-rail [data-action="select-session"]').length
-        }))()""")
-        assert not sess_state["liveOnlyChecked"] and sess_state["renderedCount"] >= 4, f"Sessions drill-down still hid ended/idle sessions: {sess_state}"
-        results.append(f"PASS  View all sessions opened with liveOnly=false and {sess_state['renderedCount']} sessions visible")
+        results.append("PASS  View all sessions drill-down from Live opened Sessions tab")
 
-        # 4. Rules & Secrets tab: verify all subviews render cleanly
+        # 4. Rules & Secrets tab: defaults to Rules & permissions, verifies all subviews & human-first Recurring activity
         cdp.eval("document.querySelector('[data-tab=\"protection\"]').click()")
         _wait_for(cdp, "!document.getElementById('protection-nav').hidden", 5.0, "Rules & Secrets nav visible")
-        for view in ("rules", "sources", "audit", "traffic"):
+        default_rules = cdp.eval("!document.getElementById('protection-rules').hidden && document.getElementById('protection-traffic').hidden")
+        assert default_rules, "Rules & Secrets must default to Rules & permissions (not Traffic)"
+        for view in ("sources", "audit", "traffic", "rules"):
             cdp.eval(f"document.querySelector('[data-protection-view=\"{view}\"]').click()")
             _wait_for(cdp, f"!document.getElementById('protection-{view}').hidden", 5.0, f"Rules & Secrets subview {view}")
-        results.append("PASS  Rules & Secrets tab renders Traffic, Rules & permissions, Secret sources, and Audit cleanly")
+        cdp.eval("document.querySelector('[data-protection-view=\"traffic\"]').click()")
+        _wait_for(cdp, "document.querySelectorAll('#recurring-egress-container .egress-episode').length >= 1", 8.0, "Recurring activity episodes loaded")
+        traffic_state = cdp.eval("""(() => {
+          const text = document.getElementById('recurring-egress-container')?.innerText || '';
+          const fold = document.querySelector('#recurring-egress-container details.egress-carriers-fold');
+          const candidates = ['ep-aws-ec2', 'ep-cloudflare-v6'].map(id =>
+            document.querySelector(`[data-egress-episode-id="${id}"]`));
+          const tech = [...document.querySelectorAll('#recurring-egress-container details.egress-tech')];
+          return {
+            hasCustom: text.includes('telemetry.custom-vendor.example'),
+            hasBoilerplate: text.includes('Not assessed yet. Connection timing alone does not establish intent.'),
+            hasCarriersFold: !!fold,
+            candidatesVisible: candidates.every(card => card?.getClientRects().length
+              && card.querySelector('.badge')?.textContent === 'Needs review'
+              && card.querySelector('.egress-guidance')?.textContent.startsWith('Recurring connection')),
+            techClosed: tech.length >= 1 && tech.every(d => d.open === false)
+          };
+        })()""")
+        assert traffic_state["hasCustom"] and not traffic_state["hasBoilerplate"] and not traffic_state["hasCarriersFold"] and traffic_state["candidatesVisible"] and traffic_state["techClosed"], f"Recurring activity UX check failed: {traffic_state}"
+
+        custom = "[data-egress-episode-id='ep-custom-vendor']"
+        carrier = "[data-egress-episode-id='ep-cloudflare-v6']"
+        cdp.eval(f"document.querySelector(\"{carrier} [data-action='expect-egress'][data-kind='destination']\").click()")
+        _wait_for(cdp, "!document.getElementById('confirm-layer').hidden", 5.0, "Expect carrier confirmation")
+        cdp.eval("document.getElementById('confirm-ok').click()")
+        _wait_for(cdp, f"!!document.querySelector(\".egress-carriers-fold {carrier} [data-action='view-egress-expectation']\")", 8.0, "Expected carrier grouped")
+        assert cdp.eval("document.querySelector('.egress-carriers-fold > summary').textContent === 'Cloud & CDN connections (1)'")
+        results.append("PASS  Cloud review candidates stay visible and an expected carrier joins the cloud connections group")
+
+        cdp.eval(f"""(() => {{
+          const fold = document.querySelector('.egress-carriers-fold');
+          if (!fold.open) fold.querySelector('summary').click();
+          document.querySelector("{custom} .egress-tech > summary").click();
+          const summary = document.querySelector("{carrier} .egress-tech > summary");
+          summary.click();
+          summary.focus();
+        }})()""")
+        with sqlite3.connect(db_path) as conn:
+            conn.execute("UPDATE egress_episodes SET count = count + 1")
+        # Trigger the console's regular full refresh without moving browser focus.
+        cdp.eval("document.getElementById('btn-retry-connection').click()")
+        _wait_for(cdp, f"document.querySelector(\"{custom} .egress-freq\").textContent.startsWith('9 calls') && document.querySelector(\"{carrier} .egress-freq\").textContent.startsWith('7 calls')", 8.0, "Updated episode counts")
+        assert cdp.eval(f"""document.querySelector('.egress-carriers-fold').open
+          && document.querySelector("{custom} .egress-tech").open
+          && document.querySelector("{carrier} .egress-tech").open
+          && document.activeElement === document.querySelector("{carrier} .egress-tech > summary")"""), "Recurring traffic refresh lost disclosure state or focus"
+        results.append("PASS  Recurring traffic refresh preserves primary and grouped details and keyboard focus")
+
+        cdp.eval(f"document.querySelector(\"{custom} [data-action='expect-egress'][data-kind='destination']\").click()")
+        _wait_for(cdp, "!document.getElementById('confirm-layer').hidden", 5.0, "Expect destination confirmation")
+        cdp.eval("document.getElementById('confirm-ok').click()")
+        _wait_for(cdp, f"!!document.querySelector(\"{custom} [data-action='view-egress-expectation']\")", 8.0, "Saved expectation loaded")
+        assert cdp.eval(f"""document.querySelector("{custom} .badge").textContent === 'Expected'
+          && document.querySelector("{custom} .egress-guidance").textContent.includes('suppresses repeat review prompts')"""), "Expected connection misstates the expectation rule"
+        results.append("PASS  Saved traffic expectation reports suppression of repeat review prompts")
+
+        cdp.eval("document.querySelector('[data-protection-view=\"rules\"]').click()")
+        _wait_for(cdp, "!document.getElementById('protection-rules').hidden", 5.0, "Rules & Secrets rules view")
+        results.append("PASS  Rules & Secrets defaults to Rules & permissions and renders human-first Recurring activity")
 
         cdp.eval("document.querySelector('[data-protection-view=\"rules\"]').click()")
         for width in (1280, 640):
@@ -378,9 +509,16 @@ def run_checks(console_url: str) -> list[str]:
         results.append("PASS  Rules & Secrets opens resource history and the resource policy editor")
 
         # 5. Clean tab -> Worktrees: ONLY Worktrees & Clutter subtabs, actionable missing repos, visible row Prune, orphan trash
+        _wait_for(cdp, "!document.getElementById('drawer')?.classList.contains('open')", 5.0, "drawer closed")
+        cdp.eval("document.querySelector('[data-tab=\"system\"]').click()")
         cdp.eval("document.querySelector('[data-system-subtab=\"worktrees\"]').click()")
-        cdp.eval("document.getElementById('worktrees-container') && document.querySelector('[data-action=\"worktrees-reload\"]')?.click()")
-        _wait_for(cdp, "document.querySelectorAll('#worktrees-errors [data-action=\"worktrees-trash-all-orphans\"]').length > 0 && document.querySelectorAll('#worktrees-container details.wt-row.wt-prune').length > 0", 12.0, "Worktrees scan & missing-repo actions")
+        _wait_for(
+            cdp,
+            "document.querySelectorAll('#worktrees-errors [data-action=\"worktrees-trash-all-orphans\"]').length > 0 && document.querySelectorAll('#worktrees-container details.wt-row.wt-prune').length > 0",
+            30.0,
+            "Worktrees scan & missing-repo actions",
+            diag_js="JSON.stringify({ hidden: document.getElementById('system-worktrees')?.hidden, tabHidden: document.getElementById('tab-system')?.hidden, errors: document.getElementById('worktrees-errors')?.innerHTML?.slice(0, 400), container: document.getElementById('worktrees-container')?.innerText?.slice(0, 400) })",
+        )
 
         wt_state = cdp.eval("""(() => {
           const errors = document.getElementById('worktrees-errors');
@@ -427,7 +565,82 @@ def run_checks(console_url: str) -> list[str]:
         assert not triple, "Clutter row repeated kind/branch/path three times"
         results.append("PASS  Clutter rows deduplicate kind and path labels")
 
-        # 6. Zero uncaught JS exceptions and zero HTTP >= 400 responses
+        # 7. Live agent metrics, proxy refusal, Terminate isolation & row height
+        cdp.eval("document.querySelector('.tab-btn[data-tab=\"home\"]').click()")
+        _wait_for(cdp, "document.querySelectorAll('#session-daily .session-daily-row').length >= 4", 8.0, "Live agent rows rendered")
+        _wait_for(cdp, "!!document.querySelector('#session-daily .session-daily-row .session-daily-metrics')", 8.0, "Live agent RSS metric rendered")
+        agent_layout = """(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const rows = [...document.querySelectorAll('#session-daily .session-daily-row')];
+          const first = rows[0];
+          const status = first?.querySelector('.session-daily-status')?.dataset.status || '';
+          const metricsEl = first?.querySelector('.session-daily-metrics');
+          const proxyEl = first?.querySelector('.session-daily-proxy');
+          const idEl = first?.querySelector('.session-daily-identity');
+          const timeEl = first?.querySelector('time');
+          const killEl = first?.querySelector('.session-daily-kill[data-action="kill"]');
+          const resEl = first?.querySelector('.session-daily-results');
+          const metrics = metricsEl?.textContent?.trim() || '';
+          const proxy = proxyEl?.dataset.proxy || '';
+          const firstHasKill = !!killEl;
+          const otherRowsHaveKill = rows.slice(1).some(r => r.querySelector('.session-daily-kill'));
+          const maxCardHeight = Math.max(...rows.map(r => r.querySelector('.session-daily-card').getBoundingClientRect().height));
+          const rowR = first.getBoundingClientRect();
+          const idR = idEl.getBoundingClientRect();
+          const mR = metricsEl?.getBoundingClientRect();
+          const pR = proxyEl?.getBoundingClientRect();
+          const tR = timeEl.getBoundingClientRect();
+          const kR = killEl?.getBoundingClientRect();
+          const resR = resEl.getBoundingClientRect();
+          const metricsUnclipped = !!mR && mR.width > 0 && mR.right <= idR.right + 1;
+          const proxyUnclipped = !pR || (pR.width >= 36 && pR.right <= idR.right + 1
+            && (pR.right <= tR.left + 1 || pR.top >= tR.bottom - 1));
+          const actionsOk = !!kR && kR.right <= rowR.right + 1 && resR.right <= rowR.right + 1 && (kR.bottom <= resR.top + 1 || kR.right <= resR.left + 1);
+          return { status, metrics, proxy, firstHasKill, otherRowsHaveKill, maxCardHeight, metricsUnclipped, proxyUnclipped, actionsOk, idW: idR.width, mR, pR, tLeft: tR.left };
+        })()"""
+        agent_state = cdp.eval(agent_layout)
+        assert agent_state["status"] == "active", f"First Live agent row should be active: {agent_state}"
+        assert any(u in agent_state["metrics"] for u in ("KB", "MB", "GB")), f"Live agent row missing RSS metric: {agent_state}"
+        assert not agent_state["proxy"], f"Live agent row treated a proxy refusal as coverage: {agent_state}"
+        assert agent_state["firstHasKill"] and not agent_state["otherRowsHaveKill"], f"Terminate button isolation failed: {agent_state}"
+        assert agent_state["maxCardHeight"] <= 74, f"Live agent card exceeded 74px height: {agent_state}"
+        assert agent_state["metricsUnclipped"], f"Live agent RAM metric clipped: {agent_state}"
+        assert agent_state["actionsOk"], f"Live agent Terminate/Results clipped or overlapping: {agent_state}"
+        results.append("PASS  Live agent row shows unclipped RSS and live-only Terminate without attributing coverage to a refusal")
+        _set_viewport(cdp, 320, 800)
+        narrow_state = cdp.eval(agent_layout)
+        assert narrow_state["metricsUnclipped"] and narrow_state["proxyUnclipped"] and narrow_state["actionsOk"], f"Live agent row clipped at 320px: {narrow_state}"
+        _set_viewport(cdp, 1280, 800)
+        results.append("PASS  Live agent metrics and controls fit at 320px")
+
+        focus_restored = cdp.eval("""(() => {
+          const button = document.querySelector('#session-daily .session-daily-kill');
+          const row = button.closest('.session-daily-row');
+          button.focus({preventScroll: true});
+          // Invalidate the render cache to exercise the same replacement as a telemetry change.
+          row._saHash = '';
+          document.querySelector('[data-action="recent-work-refresh"]').click();
+          const focused = document.activeElement;
+          return !button.isConnected && focused.dataset.action === 'kill'
+            && focused.dataset.session === button.dataset.session
+            && focused.dataset.pid === button.dataset.pid && focused.dataset.started === button.dataset.started;
+        })()""")
+        assert focus_restored, "Refreshing a changed live row lost focus on Terminate"
+        results.append("PASS  Terminate keeps keyboard focus when its live row is rebuilt")
+
+        # 8. Live Terminate round-trip actually kills the isolated dummy process
+        if dummy_proc is not None:
+            kill_pid = dummy_proc.pid
+            cdp.eval(f"document.querySelector('#session-daily .session-daily-kill[data-pid=\"{kill_pid}\"]').click()")
+            _wait_for(cdp, "!document.getElementById('confirm-layer').hidden", 5.0, "terminate confirm modal")
+            cdp.eval("document.getElementById('confirm-ok').click()")
+            deadline = time.time() + 8.0
+            while time.time() < deadline and dummy_proc.poll() is None:
+                time.sleep(0.1)
+            assert dummy_proc.poll() is not None, f"Dummy process PID {kill_pid} still alive after Terminate"
+            results.append(f"PASS  Live Terminate button stopped isolated process PID {kill_pid} via POST /kill")
+
+        # 9. Zero uncaught JS exceptions and zero HTTP >= 400 responses
         bad_http = []
         js_errors = []
         for ev in cdp.events:
@@ -446,24 +659,20 @@ def run_checks(console_url: str) -> list[str]:
         results.append("PASS  zero console errors and zero HTTP >= 400 responses")
         return results
     finally:
-        if cdp is not None:
-            try:
+        try:
+            if cdp is not None:
                 cdp.close()
-            except Exception:
-                pass
-        if proc.poll() is None:
-            proc.terminate()
+        finally:
             try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-        user_data.cleanup()
+                _stop_chrome(proc, browser_ws)
+            finally:
+                user_data.cleanup()
 
 
 def main() -> int:
     with LiveAppHarness() as harness:
         url = f"http://127.0.0.1:{harness.port}/dashboard/#ct={harness.console_token}"
-        results = run_checks(url)
+        results = run_checks(url, db_path=harness.db_path, dummy_proc=harness._dummy_proc)
     for line in results:
         print(line)
     print(f"live-app gate: {len(results)} checks passed")

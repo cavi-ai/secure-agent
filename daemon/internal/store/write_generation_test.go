@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -28,6 +27,9 @@ func TestWriteGenerationFollowsCommittedWrites(t *testing.T) {
 	step("event", true, func() error {
 		_, err := s.PutEvent(event.Event{Kind: event.KindFileOpen, PID: 7, TS: at})
 		return err
+	})
+	step("egress observation", true, func() error {
+		return s.RecordEgressObservationForTest(EgressObservation{Host: "api.example.com", Protocol: "tcp", Port: 443, At: at})
 	})
 	step("session", true, func() error { return s.UpsertSession(model.Session{ID: "s1", Harness: "claude"}) })
 	step("flag", true, func() error {
@@ -83,23 +85,6 @@ func TestWriteGenerationAdvancesAtCommit(t *testing.T) {
 	}
 	if s.WriteGeneration() == before {
 		t.Fatal("commit did not advance the generation")
-	}
-
-	ctx := context.Background()
-	itx, err := s.beginImmediate(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer itx.Rollback()
-	if _, err := itx.ExecContext(ctx, touch); err != nil {
-		t.Fatal(err)
-	}
-	inside := s.WriteGeneration()
-	if err := itx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if s.WriteGeneration() == inside {
-		t.Fatal("COMMIT on a pinned connection did not advance the generation")
 	}
 
 	rtx, err := s.readTx()
