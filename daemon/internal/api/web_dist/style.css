@@ -471,10 +471,9 @@ html.recent-work-navigation { overflow-anchor: none; }
 .session-daily-card:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; background: var(--brand-bg); }
 .session-daily-workspace { min-width: 0; }
 .session-daily-workspace strong, .session-daily-workspace small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-daily-identity { display: flex; align-items: center; flex-wrap: nowrap; gap: 5px; min-width: 0; overflow: hidden; font-size: 12px; color: var(--tx-2); }
-.session-daily-identity > span { white-space: nowrap; }
-.session-daily-identity > span:not(.harness-chip):not(.session-daily-metrics):not(.session-daily-proxy) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.session-daily-metrics { flex: 0 0 auto; color: var(--tx-3); font: 11px var(--mono); white-space: nowrap; }
+.session-daily-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; min-width: 0; font-size: 12px; color: var(--tx-2); }
+.session-daily-identity > span:not(.harness-chip):not(.session-daily-metrics):not(.session-daily-proxy) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-daily-metrics { color: var(--tx-3); font: 11px var(--mono); }
 .session-daily-proxy {
   display: inline-flex; align-items: center; flex: 0 0 auto;
   padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 600; white-space: nowrap;
@@ -498,7 +497,7 @@ html.recent-work-navigation { overflow-anchor: none; }
   .session-daily-card { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 8px 12px; min-height: 54px; }
   .session-daily-card small { margin-top: 1px; font-size: 11px; line-height: 1.25; }
   .session-daily-workspace { grid-column: 1; grid-row: 1; }
-  .session-daily-identity { grid-column: 1; grid-row: 2; font-size: 11px; gap: 5px; }
+  .session-daily-identity { grid-column: 1; grid-row: 2; font-size: 11px; }
   .session-daily-metrics { font-size: 10.5px; }
   .session-daily-proxy { padding: 0 5px; font-size: 10px; line-height: 1.4; }
   .session-daily-status { grid-column: 2; grid-row: 1; text-align: right; }

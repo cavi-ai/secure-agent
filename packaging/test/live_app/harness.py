@@ -311,6 +311,13 @@ worktrees:
         conn.close()
 
     def start(self) -> str:
+        try:
+            return self._start()
+        except BaseException:
+            self.stop()
+            raise
+
+    def _start(self) -> str:
         self.build_daemon()
         self.prepare_fixtures()
         dummy_src = self.root / "sa_live_dummy.go"
@@ -329,14 +336,13 @@ worktrees:
         dummy_started_at = self.init_schema()
         self.seed_db(dummy_started_at=dummy_started_at)
 
-        log_file = open(self.root / "daemon.log", "wb")
+        self._daemon_log_file = open(self.root / "daemon.log", "wb")
         self.proc = subprocess.Popen(
             [str(self.bin_path), "-config", str(self.config_path)],
             env=self._daemon_env(),
-            stdout=log_file,
+            stdout=self._daemon_log_file,
             stderr=subprocess.STDOUT,
         )
-        self._daemon_log_file = log_file
 
         deadline = time.time() + 15.0
         while time.time() < deadline:

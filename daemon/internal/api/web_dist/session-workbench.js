@@ -681,8 +681,8 @@ function recentWorkStatusRank(status) {
 function recentWorkSessions(sessions, search, order = []) {
   const rank = new Map(order.map((id, i) => [id, i]));
   return sessions.filter(s => ['active', 'idle', 'ended'].includes(s.status) && !harnessMeta(s.harness).infra && sessionMatchesText(s, search))
-    .sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
-      || recentWorkStatusRank(a.status) - recentWorkStatusRank(b.status)
+    .sort((a, b) => recentWorkStatusRank(a.status) - recentWorkStatusRank(b.status)
+      || (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
       || recentWorkActivity(b).ms - recentWorkActivity(a).ms || a.id.localeCompare(b.id));
 }
 
@@ -690,8 +690,16 @@ function recentWorkMetrics(s, telemetry) {
   const out = { rssBytes: 0, cpuPercent: null, proxy: null, killPid: 0, killStarted: '' };
   if (!s || (s.status !== 'active' && s.status !== 'idle')) return out;
   const rootPid = Number(s.root_pid) || 0;
-  let fallbackPid = 0;
-  let fallbackStarted = '';
+  const agents = telemetry?.status?.agents || [];
+  // Both the session resolver and live scanner emit canonical RFC3339Nano.
+  // A PID alone cannot identify a process after it exits.
+  const root = rootPid > 0 && s.root_started_at && agents.find(a =>
+    Number(a?.pid) === rootPid && Number(a.root_pid || a.pid) === rootPid
+      && a.started_at === s.root_started_at && Number.isFinite(Date.parse(a.started_at)));
+  if (root) {
+    out.killPid = root.pid;
+    out.killStarted = root.started_at;
+  }
 
   const resSession = rootPid > 0
     ? (telemetry?.resources?.sessions || []).find(r => Number(r.root_pid) === rootPid)
@@ -701,8 +709,6 @@ function recentWorkMetrics(s, telemetry) {
     if (resSession.cpu_percent != null && Number.isFinite(Number(resSession.cpu_percent))) {
       out.cpuPercent = Number(resSession.cpu_percent);
     }
-    fallbackPid = Number(resSession.root_pid) || 0;
-    fallbackStarted = resSession.root_started_at || '';
   }
   if (out.rssBytes <= 0) {
     const tree = (telemetry?.status?.agent_trees || []).find(t =>
@@ -711,10 +717,8 @@ function recentWorkMetrics(s, telemetry) {
       out.rssBytes = Number(tree.rss_bytes) || Number(tree.root?.rss_bytes) || 0;
       const cpu = tree.cpu_percent ?? tree.root?.cpu_percent;
       if (out.cpuPercent == null && cpu != null && Number.isFinite(Number(cpu))) out.cpuPercent = Number(cpu);
-      fallbackPid = fallbackPid || Number(tree.root?.pid) || 0;
-      fallbackStarted = fallbackStarted || tree.root?.started_at || '';
     } else {
-      const matched = (telemetry?.status?.agents || []).filter(a =>
+      const matched = agents.filter(a =>
         a && (a.session_id === s.id || (rootPid > 0 && (Number(a.pid) === rootPid || Number(a.root_pid) === rootPid))));
       if (matched.length) {
         let cpuSum = 0;
@@ -727,9 +731,6 @@ function recentWorkMetrics(s, telemetry) {
           }
         }
         if (out.cpuPercent == null && hasCpu) out.cpuPercent = cpuSum;
-        const root = matched.find(a => rootPid > 0 && Number(a.pid) === rootPid) || matched[0];
-        fallbackPid = fallbackPid || Number(root.pid) || 0;
-        fallbackStarted = fallbackStarted || root.started_at || '';
       }
     }
   }
@@ -737,12 +738,10 @@ function recentWorkMetrics(s, telemetry) {
   const matchesSession = row => row && (row.session_id === s.id || (rootPid > 0 && Number(row.pid) === rootPid));
   if ((telemetry?.events || []).some(e => e && e.kind === 9 && matchesSession(e))) {
     out.proxy = { state: 'routed', label: 'Routed' };
-  } else if ((telemetry?.uninspected?.endpoints || []).some(matchesSession)) {
+  } else if ((telemetry?.uninspected || []).some(endpoint => endpoint?.session_id === s.id)) {
     out.proxy = { state: 'uninspected', label: 'Uninspected' };
   }
 
-  out.killPid = rootPid || fallbackPid;
-  out.killStarted = s.root_started_at || fallbackStarted || '';
   return out;
 }
 
@@ -754,7 +753,7 @@ function recentWorkRowHTML(s, telemetry = null) {
   const cpu = m.cpuPercent != null && Number(m.cpuPercent) > 0 ? fmtCPU(m.cpuPercent) + ' CPU' : '';
   const metricText = [rss, cpu].filter(Boolean).join(' · ');
   const killBtn = m.killPid > 0
-    ? html`<button type="button" class="btn btn-danger btn-sm session-daily-kill" data-action="kill" data-pid="${m.killPid}" data-started="${m.killStarted}" data-family="${s.harness || ''}" aria-label="Terminate ${name} · PID ${m.killPid}" title="Terminate process tree PID ${m.killPid}">Terminate</button>`
+    ? html`<button type="button" class="btn btn-danger btn-sm session-daily-kill" data-action="kill" data-pid="${m.killPid}" data-started="${m.killStarted}" data-family="${s.harness || ''}" data-session="${s.id}" aria-label="Terminate ${name} · PID ${m.killPid}" title="Terminate process tree PID ${m.killPid}">Terminate</button>`
     : '';
   return html`<div class="session-daily-row"><button type="button" class="session-daily-card" data-action="session-current" data-session="${s.id}" title="Session ${s.id}">
     <span class="session-daily-workspace"><strong>${name}</strong><small title="${s.branch || ''}">${s.branch || 'Branch not recorded'}</small></span>
@@ -822,8 +821,12 @@ function renderSessionDaily() {
     time.title = seen.at ? seen.label + ': ' + new Date(seen.at).toLocaleString() : 'Activity time unavailable';
   }
   el.querySelector('.recent-work-count').textContent = `Showing ${shown.length} of ${ordered.length} loaded sessions`;
-  if (focused && !focused.isConnected && target?.action && target.session) Array.from(el.querySelectorAll('[data-action]'))
-    .find(node=>node.dataset.action===target.action && node.dataset.session===target.session)?.focus({preventScroll:true});
+  if (focused && document.activeElement !== focused && target?.action && target.session) {
+    const controls = Array.from(el.querySelectorAll('[data-session]')).filter(node => node.dataset.session === target.session);
+    const replacement = controls.find(node => node.dataset.action === target.action
+      && node.dataset.pid === target.pid && node.dataset.started === target.started);
+    (replacement || controls.find(node => node.dataset.action === 'session-current'))?.focus({preventScroll:true});
+  }
 }
 
 // Validate the fields consumed by the current-status view before replacing

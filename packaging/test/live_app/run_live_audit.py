@@ -463,7 +463,8 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
         cdp.eval("document.querySelector('.tab-btn[data-tab=\"home\"]').click()")
         _wait_for(cdp, "document.querySelectorAll('#session-daily .session-daily-row').length >= 4", 8.0, "Live agent rows rendered")
         _wait_for(cdp, "!!document.querySelector('#session-daily .session-daily-row .session-daily-metrics')", 8.0, "Live agent RSS metric rendered")
-        agent_state = cdp.eval("""(() => {
+        agent_layout = """(async () => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const rows = [...document.querySelectorAll('#session-daily .session-daily-row')];
           const first = rows[0];
           const status = first?.querySelector('.session-daily-status')?.dataset.status || '';
@@ -476,7 +477,7 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
           const metrics = metricsEl?.textContent?.trim() || '';
           const proxy = proxyEl?.dataset.proxy || '';
           const firstHasKill = !!killEl;
-          const endedHasKill = rows.some(r => r.querySelector('.session-daily-status')?.dataset.status === 'ended' && r.querySelector('.session-daily-kill'));
+          const otherRowsHaveKill = rows.slice(1).some(r => r.querySelector('.session-daily-kill'));
           const maxCardHeight = Math.max(...rows.map(r => r.querySelector('.session-daily-card').getBoundingClientRect().height));
           const rowR = first.getBoundingClientRect();
           const idR = idEl.getBoundingClientRect();
@@ -488,17 +489,38 @@ def run_checks(console_url: str, dummy_proc: subprocess.Popen | None = None) -> 
           const metricsUnclipped = !!mR && mR.width > 0 && mR.right <= idR.right + 1;
           const proxyUnclipped = !!pR && pR.width >= 36 && pR.right <= idR.right + 1 && pR.right <= tR.left + 1;
           const actionsOk = !!kR && kR.right <= rowR.right + 1 && resR.right <= rowR.right + 1 && (kR.bottom <= resR.top + 1 || kR.right <= resR.left + 1);
-          return { status, metrics, proxy, firstHasKill, endedHasKill, maxCardHeight, metricsUnclipped, proxyUnclipped, actionsOk, idW: idR.width, mR, pR, tLeft: tR.left };
-        })()""")
+          return { status, metrics, proxy, firstHasKill, otherRowsHaveKill, maxCardHeight, metricsUnclipped, proxyUnclipped, actionsOk, idW: idR.width, mR, pR, tLeft: tR.left };
+        })()"""
+        agent_state = cdp.eval(agent_layout)
         assert agent_state["status"] == "active", f"First Live agent row should be active: {agent_state}"
         assert any(u in agent_state["metrics"] for u in ("KB", "MB", "GB")), f"Live agent row missing RSS metric: {agent_state}"
         assert agent_state["proxy"] == "routed", f"Live agent row missing Routed proxy badge: {agent_state}"
-        assert agent_state["firstHasKill"] and not agent_state["endedHasKill"], f"Terminate button isolation failed: {agent_state}"
+        assert agent_state["firstHasKill"] and not agent_state["otherRowsHaveKill"], f"Terminate button isolation failed: {agent_state}"
         assert agent_state["maxCardHeight"] <= 74, f"Live agent card exceeded 74px height: {agent_state}"
         assert agent_state["metricsUnclipped"], f"Live agent RAM metric clipped: {agent_state}"
         assert agent_state["proxyUnclipped"], f"Live agent Routed pill clipped or overlaps time: {agent_state}"
         assert agent_state["actionsOk"], f"Live agent Terminate/Results clipped or overlapping: {agent_state}"
         results.append("PASS  Live agent row shows unclipped RSS, Routed badge, stacked live-only Terminate, and <= 74px height")
+        _set_viewport(cdp, 320, 800)
+        narrow_state = cdp.eval(agent_layout)
+        assert narrow_state["metricsUnclipped"] and narrow_state["proxyUnclipped"] and narrow_state["actionsOk"], f"Live agent row clipped at 320px: {narrow_state}"
+        _set_viewport(cdp, 1280, 800)
+        results.append("PASS  Live agent metrics, Routed badge, and controls fit at 320px")
+
+        focus_restored = cdp.eval("""(() => {
+          const button = document.querySelector('#session-daily .session-daily-kill');
+          const row = button.closest('.session-daily-row');
+          button.focus({preventScroll: true});
+          // Invalidate the render cache to exercise the same replacement as a telemetry change.
+          row._saHash = '';
+          document.querySelector('[data-action="recent-work-refresh"]').click();
+          const focused = document.activeElement;
+          return !button.isConnected && focused.dataset.action === 'kill'
+            && focused.dataset.session === button.dataset.session
+            && focused.dataset.pid === button.dataset.pid && focused.dataset.started === button.dataset.started;
+        })()""")
+        assert focus_restored, "Refreshing a changed live row lost focus on Terminate"
+        results.append("PASS  Terminate keeps keyboard focus when its live row is rebuilt")
 
         # 8. Live Terminate round-trip actually kills the isolated dummy process
         if dummy_proc is not None:
