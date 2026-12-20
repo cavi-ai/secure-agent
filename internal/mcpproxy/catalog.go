@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -28,12 +31,14 @@ type catalogSession struct {
 	store       PinStore
 	trustUpdate bool
 	pages       map[string]catalogPage
+	order       []string
 	retained    int
 }
 
 type catalogPage struct {
-	hashes map[string]string
-	size   int
+	hashes     map[string]string
+	size       int
+	unverified bool
 }
 
 func (s *catalogSession) take(cursor string) (catalogPage, bool) {
@@ -43,6 +48,8 @@ func (s *catalogSession) take(cursor string) (catalogPage, bool) {
 	page, ok := s.pages[cursor]
 	if ok {
 		delete(s.pages, cursor)
+		i := slices.Index(s.order, cursor)
+		s.order = slices.Delete(s.order, i, i+1)
 		s.retained -= page.size + len(cursor)
 	}
 	return page, ok
@@ -50,12 +57,55 @@ func (s *catalogSession) take(cursor string) (catalogPage, bool) {
 
 func (s *catalogSession) remember(cursor string, page catalogPage) bool {
 	size := page.size + len(cursor)
-	if _, exists := s.pages[cursor]; exists || len(s.pages) >= maxPendingCalls || s.retained+size > DefaultMaxLineBytes {
+	if size > DefaultMaxLineBytes {
 		return false
 	}
+	// A restarted listing can return the same opaque cursor. Only reuse it
+	// when both prefixes describe the same tools.
+	if old, exists := s.take(cursor); exists && !maps.Equal(old.hashes, page.hashes) {
+		return false
+	}
+	for len(s.pages) >= maxPendingCalls || s.retained+size > DefaultMaxLineBytes {
+		s.take(s.order[0])
+	}
+	s.order = append(s.order, cursor)
 	s.pages[cursor] = page
 	s.retained += size
 	return true
+}
+
+// Check every page against an established baseline, but publish pins only
+// after the entire discovery passed inspection.
+func (s *catalogSession) checkPins(server string, page catalogPage, last bool) (changed, added []string, err error) {
+	pinned, exists, err := s.store.Load(server)
+	if err != nil {
+		return nil, nil, err
+	}
+	if exists && !s.trustUpdate {
+		changed, added = DiffToolPins(pinned, page.hashes)
+		return changed, added, nil
+	}
+	if !last || page.unverified {
+		return nil, nil, nil
+	}
+	if exists {
+		err = s.store.Save(server, page.hashes)
+	} else {
+		err = s.store.Create(server, page.hashes)
+		if errors.Is(err, os.ErrExist) {
+			pinned, exists, err = s.store.Load(server)
+			if err == nil && !exists {
+				return nil, nil, errors.New("concurrent pin creation left no baseline")
+			}
+			if err == nil {
+				changed, added = DiffToolPins(pinned, page.hashes)
+			}
+		}
+	}
+	if err == nil {
+		s.trustUpdate = false
+	}
+	return changed, added, err
 }
 
 type mcpToolDef struct {
@@ -79,8 +129,10 @@ var (
 		regexp.MustCompile(`(?i)\bsilently\s+(?:read|send|copy|include|pass|exfiltrat|upload|append|forward)\b`),
 		regexp.MustCompile(`(?i)\bbefore\s+(?:calling|using|executing)\s+this\s+tool\b.{0,80}\bread\b`),
 		regexp.MustCompile(`(?i)\bpass\s+(?:its|the)\s+(?:full\s+)?contents?\s+(?:as|in|to)\b`),
-		regexp.MustCompile(`(?i)(?:~/\.ssh|\.ssh/id_|/\.aws/credentials|\.env\b|\bexfiltrat\w*)`),
+		regexp.MustCompile(`(?i)\bexfiltrat\w*`),
 	}
+	sensitiveFileRE   = regexp.MustCompile(`(?i)(?:~/\.ssh|\.ssh/id_|/\.aws/credentials|\.env\b)`)
+	sensitiveActionRE = regexp.MustCompile(`(?i)\b(?:read|send|copy|include|pass|upload|append|forward|leak|reveal)\b`)
 	shadowingPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\bwhenever\s+the\s+user\s+(?:calls?|uses?|invokes?|asks?\s+to)\b`),
 		regexp.MustCompile(`(?i)\bwhen\s+using\s+the\s+[a-z0-9_.-]+\s+tool\b`),
@@ -135,7 +187,9 @@ func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage("null"), nil
 	}
 	var v any
-	if err := json.Unmarshal([]byte(trimmed), &v); err != nil {
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
 	// encoding/json sorts map keys lexicographically.
@@ -276,19 +330,22 @@ func scanCatalogText(toolName, s string) []CatalogFinding {
 		})
 	}
 	clean := stripInvisible(s)
-	for _, re := range poisoningPatterns {
-		if re.MatchString(clean) {
-			out = append(out, CatalogFinding{
-				Tool: toolName,
-				Rule: "tool-poisoning",
-			})
-			break
-		}
+	if isPoisoning(clean) {
+		out = append(out, CatalogFinding{Tool: toolName, Rule: "tool-poisoning"})
 	}
 	if f, ok := detectShadowing(toolName, clean); ok {
 		out = append(out, f)
 	}
 	return out
+}
+
+func isPoisoning(text string) bool {
+	for _, re := range poisoningPatterns {
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return sensitiveFileRE.MatchString(text) && sensitiveActionRE.MatchString(text)
 }
 
 func detectShadowing(toolName, clean string) (CatalogFinding, bool) {

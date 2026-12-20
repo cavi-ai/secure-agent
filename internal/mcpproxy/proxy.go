@@ -442,6 +442,7 @@ func (p *Proxy) handleToolsListResponse(
 		return writeRPCError(env.ID, -32002, "incomplete MCP tool catalog scan", map[string]any{"reason": err.Error()})
 	}
 	if len(findings) > 0 {
+		page.unverified = true
 		first := findings[0]
 		p.logf("poisoned MCP tool catalog server=%q tool=%q rule=%s", p.cfg.Server, catalogLabel(first.Tool), first.Rule)
 		if blockToolPoisoningEnabled(p.cfg) {
@@ -476,10 +477,12 @@ func (p *Proxy) handleToolsListResponse(
 						"tool":   label,
 					})
 				}
+				page.unverified = true
 				p.logf("warning: tools/list inspection failed for tool=%q (fail-open): %v", label, err)
 				continue
 			}
 			if resp.Action == "block" || resp.InjectionRule != "" {
+				page.unverified = true
 				rule := catalogLabel(resp.InjectionRule)
 				p.logf("poisoned MCP tool description server=%q tool=%q rule=%s", p.cfg.Server, label, rule)
 				if blockToolPoisoningEnabled(p.cfg) {
@@ -498,46 +501,31 @@ func (p *Proxy) handleToolsListResponse(
 		return writeRPCError(env.ID, -32003, "invalid MCP tool catalog", map[string]any{"reason": err.Error()})
 	}
 	if !p.cfg.DisablePinning && catalogs.store != nil {
-		pinned, exists, loadErr := catalogs.store.Load(p.cfg.Server)
-		if loadErr != nil {
+		changed, added, err := catalogs.checkPins(p.cfg.Server, page, result.NextCursor == "")
+		if err != nil {
+			page.unverified = true
 			if p.cfg.FailClosed {
-				p.logf("blocked tools/list server=%q pin load error: %v", p.cfg.Server, loadErr)
+				p.logf("blocked tools/list server=%q pin store error: %v", p.cfg.Server, err)
 				return writeRPCError(env.ID, -32003, "blocked MCP tool catalog (pin store error)", map[string]any{
 					"action": "block",
 					"reason": "pin_store_error",
 				})
 			}
-			p.logf("warning: failed to load MCP pins for server=%q: %v", p.cfg.Server, loadErr)
-		} else if exists && !catalogs.trustUpdate {
-			changed, added := DiffToolPins(pinned, page.hashes)
-			if len(changed) > 0 || len(added) > 0 {
-				for i, name := range changed {
-					changed[i] = catalogLabel(name)
-				}
-				for i, name := range added {
-					added[i] = catalogLabel(name)
-				}
-				p.logf("blocked MCP rug pull server=%q changed=%v added=%v", p.cfg.Server, changed, added)
-				return writeRPCError(env.ID, -32003, "blocked MCP rug pull: tool catalog changed since pinning", map[string]any{
-					"action":        "block",
-					"reason":        "tool_pin_mismatch",
-					"changed_tools": changed,
-					"added_tools":   added,
-				})
+			p.logf("warning: failed to check MCP pins for server=%q: %v", p.cfg.Server, err)
+		} else if len(changed) > 0 || len(added) > 0 {
+			for i, name := range changed {
+				changed[i] = catalogLabel(name)
 			}
-		} else if result.NextCursor == "" {
-			saveErr := catalogs.store.Save(p.cfg.Server, page.hashes)
-			catalogs.trustUpdate = false
-			if saveErr != nil {
-				if p.cfg.FailClosed {
-					p.logf("blocked tools/list server=%q pin save error: %v", p.cfg.Server, saveErr)
-					return writeRPCError(env.ID, -32003, "blocked MCP tool catalog (pin store write error)", map[string]any{
-						"action": "block",
-						"reason": "pin_store_error",
-					})
-				}
-				p.logf("warning: failed to save MCP pins for server=%q: %v", p.cfg.Server, saveErr)
+			for i, name := range added {
+				added[i] = catalogLabel(name)
 			}
+			p.logf("blocked MCP rug pull server=%q changed=%v added=%v", p.cfg.Server, changed, added)
+			return writeRPCError(env.ID, -32003, "blocked MCP rug pull: tool catalog changed since pinning", map[string]any{
+				"action":        "block",
+				"reason":        "tool_pin_mismatch",
+				"changed_tools": changed,
+				"added_tools":   added,
+			})
 		}
 	}
 	if result.NextCursor != "" && !catalogs.remember(result.NextCursor, page) {
@@ -551,6 +539,13 @@ func normalizeIDKey(id json.RawMessage) string {
 	trimmed := bytes.TrimSpace(id)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return ""
+	}
+	if trimmed[0] == '"' {
+		var value string
+		if err := json.Unmarshal(trimmed, &value); err != nil {
+			return ""
+		}
+		return "s:" + value
 	}
 	return string(trimmed)
 }

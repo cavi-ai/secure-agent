@@ -15,6 +15,8 @@ import (
 // PinStore persists per-server SHA-256 TOFU pins for MCP tool definitions.
 type PinStore interface {
 	Load(server string) (pins map[string]string, exists bool, err error)
+	// Create publishes the first baseline or returns an error matching os.ErrExist.
+	Create(server string, pins map[string]string) error
 	Save(server string, pins map[string]string) error
 }
 
@@ -39,6 +41,17 @@ func (m *MemoryPinStore) Load(server string) (map[string]string, bool, error) {
 		return nil, false, nil
 	}
 	return cloneStringMap(src), true, nil
+}
+
+// Create establishes a baseline without replacing an existing one.
+func (m *MemoryPinStore) Create(server string, pins map[string]string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.servers[server]; exists {
+		return os.ErrExist
+	}
+	m.servers[server] = cloneStringMap(pins)
+	return nil
 }
 
 // Save stores a copy of pins for server.
@@ -128,8 +141,17 @@ func (f *FilePinStore) Load(server string) (map[string]string, bool, error) {
 	return rec.Tools, true, nil
 }
 
+// Create publishes a fully written pin file only if the destination is absent.
+func (f *FilePinStore) Create(server string, pins map[string]string) error {
+	return f.write(server, pins, false)
+}
+
 // Save writes pins for server atomically with 0600 permissions inside a 0700 directory.
 func (f *FilePinStore) Save(server string, pins map[string]string) error {
+	return f.write(server, pins, true)
+}
+
+func (f *FilePinStore) write(server string, pins map[string]string, replace bool) error {
 	path, err := f.pinPath(server)
 	if err != nil {
 		return err
@@ -172,6 +194,11 @@ func (f *FilePinStore) Save(server string, pins map[string]string) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	if !replace {
+		// Linking within the same directory is atomic and never clobbers the
+		// baseline another proxy may have published after our initial Load.
+		return os.Link(tmpPath, path)
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err
