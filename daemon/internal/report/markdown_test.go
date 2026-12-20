@@ -6,9 +6,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/integrity"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/store"
 )
+
+func TestIntegrityMarkdown(t *testing.T) {
+	record := integrity.IntegrityRecord{Decision: "review", Advisory: "reported_success",
+		Hosted:     &integrity.Hosted{Provider: "github", Jobs: []integrity.Job{{Name: "unit", Result: "failed"}}},
+		Signals:    []integrity.Signal{{Kind: "assertions_removed", Side: "base", Line: 3, Count: 1, FileID: "abcd"}},
+		LocalPaths: map[string]string{"abcd": "private.py"}}
+	got := SessionMarkdown(store.SessionReport{Integrity: &integrity.Projection{Records: []integrity.IntegrityRecord{record}}})
+	for _, text := range []string{"reported success", "assertions removed", "base line 3", "github", "failed"} {
+		if !strings.Contains(got, text) {
+			t.Fatal(text)
+		}
+	}
+	if strings.Contains(got, "private.py") {
+		t.Fatal("local filename escaped")
+	}
+}
 
 func TestRenderSessionMarkdownTruncates(t *testing.T) {
 	start := time.Date(2026, 9, 1, 10, 0, 0, 0, time.Local)

@@ -41,7 +41,8 @@ def _init_repo(path: Path) -> None:
     _run_git(path, "config", "user.name", "LiveAudit")
     _run_git(path, "config", "commit.gpgsign", "false")
     (path / "README.md").write_text("# audit fixture repo\n", encoding="utf-8")
-    _run_git(path, "add", "README.md")
+    (path / "test_value.py").write_text("def test_value():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+    _run_git(path, "add", "README.md", "test_value.py")
     _run_git(path, "commit", "-m", "initial commit")
 
 

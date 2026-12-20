@@ -370,6 +370,29 @@ export interface Event {
   call_id?: string;
 }
 
+export interface Signal {
+  kind: string;
+  file_id: string;
+  line: number;
+  side: string;
+  count: number;
+}
+
+export interface Job {
+  name: string;
+  result: string;
+  run_id?: number;
+}
+
+export interface Hosted {
+  scope: string;
+  provider: string;
+  head: string;
+  checked_at: string;
+  jobs: Job[] | null;
+  gap?: string;
+}
+
 export interface Candidate {
   kind: string;
   id: string;
@@ -394,6 +417,9 @@ export interface Check {
 }
 
 export interface IntegrityRecord {
+  advisory?: string;
+  signals?: Signal[];
+  hosted?: Hosted;
   id: string;
   revision: number;
   observed_at: string;
@@ -740,6 +766,7 @@ export interface SessionReport {
   turns: number;
   tool_calls: number;
   model_calls: number;
+  model_provider?: string;
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;

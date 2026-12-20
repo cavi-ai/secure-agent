@@ -20,15 +20,20 @@ var label = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.@-]{0,95}$")
 var invalid = errors.New("invalid project integrity evidence")
 
 type Policy struct {
-	Project   string        `json:"project_id"`
-	Worktree  string        `json:"worktree_id"`
-	Root      string        `json:"root"`
-	ID        string        `json:"policy_id"`
-	Claims    bool          `json:"claims"`
-	PublicKey []byte        `json:"public_key"`
-	Journal   string        `json:"journal"`
-	Protected []string      `json:"protected"`
-	Required  []Requirement `json:"required"`
+	names           map[string]string
+	LocalClassifier bool `json:"local_classifier,omitempty"`
+	base            string
+	Observe         bool          `json:"observe,omitempty"`
+	CI              *Provider     `json:"ci,omitempty"`
+	Project         string        `json:"project_id"`
+	Worktree        string        `json:"worktree_id"`
+	Root            string        `json:"root"`
+	ID              string        `json:"policy_id"`
+	Claims          bool          `json:"claims"`
+	PublicKey       []byte        `json:"public_key"`
+	Journal         string        `json:"journal"`
+	Protected       []string      `json:"protected"`
+	Required        []Requirement `json:"required"`
 }
 type Requirement struct {
 	ID           string   `json:"id"`
@@ -75,8 +80,11 @@ func policies(path string) ([]Policy, error) {
 		return nil, invalid
 	}
 	for i, p := range ps {
+		if p.LocalClassifier && !p.Claims {
+			return nil, invalid
+		}
 		root, err := filepath.EvalSymlinks(p.Root)
-		if err != nil || root != p.Root || !filepath.IsAbs(root) || root == "/" || !label.MatchString(p.Project) || !label.MatchString(p.Worktree) || !label.MatchString(p.ID) || len(p.PublicKey) != ed25519.PublicKeySize || len(p.Required) == 0 || len(p.Required) > 64 || len(p.Protected) > 512 {
+		if err != nil || root != p.Root || !filepath.IsAbs(root) || root == "/" || !label.MatchString(p.Project) || !label.MatchString(p.Worktree) || !label.MatchString(p.ID) || len(p.Required) > 64 || len(p.Protected) > 512 {
 			return nil, invalid
 		}
 		for _, other := range ps[:i] {
@@ -84,7 +92,18 @@ func policies(path string) ([]Policy, error) {
 				return nil, invalid
 			}
 		}
-		for _, file := range []string{path, p.Journal} {
+		files := []string{path}
+		if p.Observe {
+			if len(p.Required) != 0 || len(p.PublicKey) != 0 || p.Journal != "" || p.CI != nil && !p.CI.valid() {
+				return nil, invalid
+			}
+		} else {
+			if len(p.PublicKey) != ed25519.PublicKeySize || len(p.Required) == 0 || p.CI != nil {
+				return nil, invalid
+			}
+			files = append(files, p.Journal)
+		}
+		for _, file := range files {
 			parent, err := filepath.EvalSymlinks(filepath.Dir(file))
 			if err != nil || !filepath.IsAbs(file) || filepath.Clean(file) != file || parent != filepath.Dir(file) {
 				return nil, invalid

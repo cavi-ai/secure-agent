@@ -1491,6 +1491,26 @@ func startTranscriptCollectors(d collectorDeps, run func(string, func(context.Co
 		if d.integrity.ClaimsEnabled() {
 			ts.OnClaim = d.integrity.Claim
 			ts.AcceptsClaim = d.integrity.AcceptsClaim
+			// Keep inference off the scanner's checkpoint path. At most one
+			// advisory request is in flight and no final text is queued.
+			busy := make(chan struct{}, 1)
+			ts.OnUnbound = func(id, text string, at time.Time) {
+				if d.advisorStk == nil || !d.integrity.UsesClassifier(id) {
+					return
+				}
+				select {
+				case busy <- struct{}{}:
+				default:
+					return
+				}
+				go func() {
+					defer func() { <-busy }()
+					result := d.advisorStk.Load().Sub.ClassifyDiscussion(c, "integrity", text)
+					if result.Available && result.Confidence >= 0.9 && (result.Choice == "reported_success" || result.Choice == "reported_failure") && d.integrity.UsesClassifier(id) {
+						d.integrity.Claim(id, integrity.Claim{At: at, Advisory: "inferred_" + result.Choice})
+					}
+				}()
+			}
 		}
 		ts.OnHookAccepted = st.NoteHookAccepted
 		ts.OnHookRejected = st.NoteHookRejected
