@@ -338,3 +338,72 @@ func TestGateMaxAgeOverride(t *testing.T) {
 		t.Fatalf("30m old record with 1h MaxAge should block, got %+v", v)
 	}
 }
+
+func TestCapabilityProfileReadOnlyBlocksUntaintedEgress(t *testing.T) {
+	f := newFixture(t)
+	write(t, f.gate.CwdOverridesPath, `[{"cwd_prefix":"/work/app","rules":{},"capability_profile":"read-only","allowed_egress_hosts":["github.com"]}]`)
+
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net:443"); !v.Blocked() || !strings.Contains(v.Detail, "read-only") {
+		t.Fatalf("read-only must block unlisted untainted egress, got %+v", v)
+	}
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "github.com:443"); v.Blocked() {
+		t.Fatalf("read-only must allow exact allowed host, got %+v", v)
+	}
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "api.github.com:443"); v.Blocked() {
+		t.Fatalf("read-only must allow subdomain of allowed host, got %+v", v)
+	}
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "evilgithub.com:443"); !v.Blocked() {
+		t.Fatalf("read-only must enforce DNS boundary against suffix spoof, got %+v", v)
+	}
+}
+
+func TestCapabilityProfileLocalDevBlocksTaintedAndUnlistedEgress(t *testing.T) {
+	t.Run("untainted allowed without list, tainted blocked under monitor", func(t *testing.T) {
+		f := newFixture(t)
+		write(t, f.gate.ModesPath, `{"untrusted-egress":"monitor"}`)
+		write(t, f.gate.CwdOverridesPath, `[{"cwd_prefix":"/work/app","rules":{},"capability_profile":"local-dev"}]`)
+
+		if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net:443"); v.Blocked() {
+			t.Fatalf("untainted local-dev without host list should allow, got %+v", v)
+		}
+		f.taint(t, "sess-1", `{"source":"web: https://untrusted.example"}`)
+		if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net:443"); !v.Blocked() {
+			t.Fatalf("tainted local-dev must deny external egress even in monitor mode, got %+v", v)
+		}
+	})
+
+	t.Run("allowed_egress_hosts enforced even untainted", func(t *testing.T) {
+		f := newFixture(t)
+		write(t, f.gate.CwdOverridesPath, `[{"cwd_prefix":"/work/app","rules":{},"capability_profile":"local-dev","allowed_egress_hosts":["registry.npmjs.org"]}]`)
+
+		if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "registry.npmjs.org:443"); v.Blocked() {
+			t.Fatalf("allowed host should pass, got %+v", v)
+		}
+		if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "evil.example:443"); !v.Blocked() {
+			t.Fatalf("unlisted host should be blocked even untainted, got %+v", v)
+		}
+	})
+}
+
+func TestCapabilityProfileReleaseFollowsStandardRules(t *testing.T) {
+	f := newFixture(t)
+	write(t, f.gate.ModesPath, `{"untrusted-egress":"monitor"}`)
+	write(t, f.gate.CwdOverridesPath, `[{"cwd_prefix":"/work/app","rules":{},"capability_profile":"release"}]`)
+
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net:443"); v.Blocked() {
+		t.Fatalf("untainted release should allow, got %+v", v)
+	}
+	f.taint(t, "sess-1", `{"source":"web: https://untrusted.example"}`)
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net:443"); v.Blocked() || v.Mode != "monitor" {
+		t.Fatalf("tainted release under monitor should follow standard monitor mode, got %+v", v)
+	}
+}
+
+func TestCapabilityProfileUnknownFailsClosed(t *testing.T) {
+	f := newFixture(t)
+	write(t, f.gate.CwdOverridesPath, `[{"cwd_prefix":"/work/app","rules":{},"capability_profile":"root"}]`)
+
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "paste.example.net:443"); !v.Blocked() {
+		t.Fatalf("unknown capability_profile must fail closed, got %+v", v)
+	}
+}
