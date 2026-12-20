@@ -10,6 +10,24 @@ import (
 type Provider = integrity.Provider
 type Record = integrity.IntegrityRecord
 type Handoff = integrity.Handoff
+type PullRequest = integrity.PullRequest
+type PullReview = integrity.PullReview
+
+func BindPull(ctx context.Context, repo string, number int, verified Handoff) (PullRequest, error) {
+	return integrity.BindPull(ctx, repo, number, verified)
+}
+
+func InspectPull(ctx context.Context, dir string, provider *Provider, number int) (Record, string, *PullReview, error) {
+	p, err := integrity.Discover(ctx, dir, provider, false)
+	if err != nil {
+		return Record{}, "", nil, err
+	}
+	record, review, err := integrity.InspectPull(ctx, p, number)
+	if err != nil {
+		return Record{}, "", nil, err
+	}
+	return record, p.Root, &review, nil
+}
 
 func NormalizeNotice(body []byte) ([]byte, error) { return integrity.NormalizeNotice(body) }
 func ValidSession(id string) bool                 { return integrity.ValidSession(id) }

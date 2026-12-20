@@ -77,6 +77,10 @@ func Enroll(p Policy) error {
 }
 
 func Inspect(ctx context.Context, p Policy, base string) (IntegrityRecord, error) {
+	return inspect(ctx, p, base, nil)
+}
+
+func inspect(ctx context.Context, p Policy, base string, review *PullReview) (IntegrityRecord, error) {
 	p.names = make(map[string]string)
 	if base != "" {
 		rev, err := git(ctx, p.Root, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
@@ -84,7 +88,11 @@ func Inspect(ctx context.Context, p Policy, base string) (IntegrityRecord, error
 			return IntegrityRecord{}, errors.New("base commit unavailable")
 		}
 		// A branch behind main did not delete files introduced upstream.
-		ancestor, err := git(ctx, p.Root, "merge-base", "HEAD", strings.TrimSpace(string(rev)))
+		tip := "HEAD"
+		if review != nil {
+			tip = review.Head
+		}
+		ancestor, err := git(ctx, p.Root, "merge-base", tip, strings.TrimSpace(string(rev)))
 		if err != nil {
 			return IntegrityRecord{}, errors.New("no common base commit")
 		}
@@ -97,10 +105,18 @@ func Inspect(ctx context.Context, p Policy, base string) (IntegrityRecord, error
 	if p.base == "" {
 		p.base = s.Head
 	}
+	if review != nil && (!s.clean() || s.Head != review.Head) {
+		return IntegrityRecord{}, errors.New("review requires a clean checkout of the exact GitHub pull request head")
+	}
 	state := State{Base: Snapshot{Head: p.base}, Current: s}
 	now := time.Now().UTC()
 	if p.CI != nil {
 		state.Hosted = p.CI.fetch(ctx, s, now)
+		if review != nil {
+			if err := review.collect(ctx, *p.CI, state.Hosted); err != nil {
+				return IntegrityRecord{}, err
+			}
+		}
 		next, err := scan(ctx, p)
 		if err != nil || next.Digest != s.Digest {
 			return IntegrityRecord{}, errors.New("checkout changed while reading CI")

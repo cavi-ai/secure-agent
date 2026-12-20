@@ -17,6 +17,20 @@ secure-agent integrity --forgejo https://ci.example.org/example/sample --check u
 
 Only the selected service receives the repository and commit ID. Requests use anonymous HTTPS, reject redirects and ignore Git remotes. GitHub checks must come from GitHub Actions. Forgejo reports commit statuses by context. A missing, ambiguous or inaccessible result leaves a gap. A passed job alone cannot prove which tests ran. The daemon refreshes hosted evidence while monitoring and marks results stale after two minutes.
 
+## Compare a GitHub pull request
+
+From a clean checkout of the pull request head, select the base repository, PR number and job names.
+
+```sh
+secure-agent integrity --github example/sample --pr 17 --check unit --check lint
+```
+
+Both revisions must be available locally. The command reads the pull request before and after collecting results and stops if the revisions or PR state change. It leaves the checkout untouched. Use a one-time review without `--base` or `--enroll`. Closed and merged requests can still be inspected.
+
+The workspace comparison starts at the common ancestor. The job comparison uses the base branch tip and the PR head reported by GitHub. A job can fail only on the head, fail on both commits, recover or pass on both. A skip, missing job or incomplete result leaves the comparison inconclusive. A name match alone cannot establish that the same tests ran or explain the cause of a failure.
+
+The CLI links to matching GitHub Actions jobs when available. With `--json` or `--archive`, `github_pull_request` includes the repository, PR number, revisions, state, comparison time and job links. The review uses anonymous API access. Hosted job comparisons cannot verify a handoff.
+
 ## Monitor sessions
 
 Run `secure-agent integrity --enroll` once in the checkout. Include the hosted job options above to save them or omit them to stay local. Add `--claims` to compare final messages. Enrollment creates a private observation policy at `~/.config/secure-agent/integrity.json` and preserves any existing file. To choose another absolute path, set `SECURE_AGENT_INTEGRITY_POLICY` for both the CLI and daemon. Restart the daemon after enrollment or a policy change. Monitoring stays off without a policy. The CLI uses the options on each invocation for one-time checks.
@@ -114,6 +128,8 @@ secure-agent integrity verify --policy /etc/secure-agent/policy.json \
 ```
 
 The verifier reads current session outcomes over the socket and rechecks the signed receipts and archive against the selected policy. It requires a clean exact commit, one complete verified record, a matching checkpoint and current results for every requirement. Success prints the record ID, revision, candidate, checkpoint, earliest expiry and assurance as JSON. A nonzero exit holds the handoff. Neither cached output nor an unsigned `--archive` report is input to verification. The signed evidence covers the CI run. Session observations still depend on the trusted daemon.
+
+To bind verification to an active GitHub review, add `--github example/sample --pr 17` to the verification command. Keep `--head` pinned to the commit you expect. After checking the signed archive, the verifier requires GitHub to report an open, non-draft pull request in that repository with the same head. A moved head, missing response or expired receipt stops verification. The JSON summary includes the observed PR identity. Recheck before acting because a later push can change the head.
 
 ## Interpret the decision
 
