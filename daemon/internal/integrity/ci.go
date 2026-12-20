@@ -24,6 +24,8 @@ type Job struct {
 	Name   string `json:"name"`
 	Result string `json:"result"`
 	RunID  int64  `json:"run_id,omitempty"`
+	// Only explicit CLI pull request reviews expose repository links.
+	link string
 }
 type Hosted struct {
 	Scope    string    `json:"scope"`
@@ -35,7 +37,7 @@ type Hosted struct {
 }
 
 var repoName = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$`)
-var jobName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _./():+@=-]{0,119}$`)
+var jobName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _./(),:+@=-]{0,119}$`)
 
 func (p Provider) valid() bool {
 	if !repoName.MatchString(p.Repo) || len(p.Jobs) == 0 || len(p.Jobs) > 32 {
@@ -73,34 +75,39 @@ func (p Provider) fetch(ctx context.Context, s Snapshot, now time.Time) *Hosted 
 	if p.Kind == "forgejo" {
 		endpoint = p.Origin + "/api/v1" + path + "/status?limit=100"
 	}
+	b, gap := readHosted(ctx, endpoint)
+	if gap != "" {
+		h.Gap = gap
+		return h
+	}
+	h.Jobs, h.Gap = p.jobs(b, s.Head)
+	return h
+}
+
+func readHosted(ctx context.Context, endpoint string) ([]byte, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		h.Gap = "ci_invalid_policy"
-		return h
+		return nil, "ci_invalid_policy"
 	}
 	req.Header.Set("Accept", "application/json")
 	client := http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		h.Gap = "ci_unavailable"
 		if errors.Is(err, context.DeadlineExceeded) {
-			h.Gap = "ci_timeout"
+			return nil, "ci_timeout"
 		}
-		return h
+		return nil, "ci_unavailable"
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		h.Gap = "ci_http_" + strconv.Itoa(resp.StatusCode)
-		return h
+		return nil, "ci_http_" + strconv.Itoa(resp.StatusCode)
 	}
 	const maxBody = 4 << 20
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil || len(b) > maxBody {
-		h.Gap = "ci_incomplete"
-		return h
+		return nil, "ci_incomplete"
 	}
-	h.Jobs, h.Gap = p.jobs(b, s.Head)
-	return h
+	return b, ""
 }
 
 // Do not use a repository-wide aggregate or select between duplicate names.
@@ -112,6 +119,7 @@ func (p Provider) jobs(b []byte, head string) ([]Job, string) {
 		Context    string `json:"context"`
 		Status     string `json:"status"`
 		Conclusion string `json:"conclusion"`
+		Link       string `json:"html_url"`
 		App        struct {
 			ID int64 `json:"id"`
 		} `json:"app"`
@@ -147,6 +155,7 @@ func (p Provider) jobs(b []byte, head string) ([]Job, string) {
 				if run.Head != head || run.App.ID != 15368 {
 					return out, "ci_identity_mismatch"
 				}
+				job.link = githubJobLink(p.Repo, run.Link, run.ID)
 				state = "pending"
 				if run.Status == "completed" {
 					state = run.Conclusion
@@ -198,12 +207,17 @@ func (r *IntegrityRecord) observeJobs(p Policy, state State, now time.Time) {
 		return
 	}
 	for _, job := range h.Jobs {
+		code := "ci_" + job.Result
 		switch job.Result {
 		case "passed":
 		case "failed", "skipped":
-			r.Reasons = append(r.Reasons, "ci_"+job.Result)
+			if !slices.Contains(r.Reasons, code) {
+				r.Reasons = append(r.Reasons, code)
+			}
 		default:
-			r.Gaps = append(r.Gaps, "ci_"+job.Result)
+			if !slices.Contains(r.Gaps, code) {
+				r.Gaps = append(r.Gaps, code)
+			}
 		}
 	}
 	// Hosted jobs do not carry a signed test manifest. Preserve the v1

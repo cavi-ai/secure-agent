@@ -1,10 +1,27 @@
 package main
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestIntegrityPullFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"--pr", "0"},
+		{"--pr", "2", "--check", "unit"},
+		{"--github", "example/sample", "--pr", "2", "--check", "unit", "--enroll"},
+		{"--github", "example/sample", "--pr", "2", "--check", "unit", "--base", "HEAD"},
+		{"verify", "--session", "s", "--policy", "/policy", "--worktree", "main", "--head", "head", "--pr", "2"},
+		{"verify", "--session", "s", "--policy", "/policy", "--worktree", "main", "--head", "head", "--github", "example/sample"},
+	} {
+		var out bytes.Buffer
+		if err := runIntegrity(nil, args, &out); err == nil || out.Len() != 0 {
+			t.Fatalf("unsafe flags accepted %v", args)
+		}
+	}
+}
 
 func TestIntegrityHistory(t *testing.T) {
 	row := sessionRow{ID: "session", Harness: "claude", Workspace: "/sample"}

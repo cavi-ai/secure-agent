@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,10 +21,11 @@ import (
 )
 
 type integrityReport struct {
-	Version  int            `json:"schema_version"`
-	Record   project.Record `json:"record"`
-	History  *historyReport `json:"history,omitempty"`
-	Enrolled bool           `json:"enrolled"`
+	Pull     *project.PullReview `json:"github_pull_request,omitempty"`
+	Version  int                 `json:"schema_version"`
+	Record   project.Record      `json:"record"`
+	History  *historyReport      `json:"history,omitempty"`
+	Enrolled bool                `json:"enrolled"`
 }
 type historyReport struct {
 	Partial    bool                                `json:"partial"`
@@ -52,6 +54,19 @@ type harnessCounts struct {
 	Errors     int `json:"tool_errors"`
 }
 
+func pullFlag(flags *flag.FlagSet) *int {
+	number := 0
+	flags.Func("pr", "GitHub pull request number", func(value string) error {
+		n, err := strconv.Atoi(value)
+		if err != nil || n <= 0 || number != 0 {
+			return errors.New("expected one positive pull request number")
+		}
+		number = n
+		return nil
+	})
+	return &number
+}
+
 func runIntegrity(client *http.Client, args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "verify" {
 		return verifyHandoff(client, args[1:], out)
@@ -64,6 +79,7 @@ func runIntegrity(client *http.Client, args []string, out io.Writer) error {
 	asJSON := flags.Bool("json", false, "print a structured report")
 	archive := flags.String("archive", "", "create a private JSON evidence file outside the checkout")
 	github := flags.String("github", "", "GitHub owner/repository")
+	pull := pullFlag(flags)
 	forgejo := flags.String("forgejo", "", "HTTPS Forgejo repository URL")
 	var jobs []string
 	flags.Func("check", "exact required CI job name (repeatable)", func(value string) error { jobs = append(jobs, value); return nil })
@@ -89,17 +105,31 @@ func runIntegrity(client *http.Client, args []string, out io.Writer) error {
 	if (provider != nil) != (len(jobs) > 0) {
 		return errors.New("select one provider and at least one --check")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	timeout := 20 * time.Second
+	if *pull != 0 {
+		if *github == "" || *base != "" || *enroll {
+			return errors.New("--pr requires --github and --check and cannot be combined with --base or --enroll")
+		}
+		timeout = time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	record, root, err := project.Inspect(ctx, dir, *base, provider, *claims, *enroll)
+	var root string
+	var record project.Record
+	var review *project.PullReview
+	if *pull != 0 {
+		record, root, review, err = project.InspectPull(ctx, dir, provider, *pull)
+	} else {
+		record, root, err = project.Inspect(ctx, dir, *base, provider, *claims, *enroll)
+	}
 	if err != nil {
 		return err
 	}
-	report := integrityReport{Version: 1, Record: record, Enrolled: *enroll}
+	report := integrityReport{Version: 1, Record: record, Enrolled: *enroll, Pull: review}
 	if *history > 0 {
 		report.History = projectHistory(ctx, client, root, *history)
 	}
@@ -136,7 +166,9 @@ func runIntegrity(client *http.Client, args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "%s · %s · %s (%d)\n", terminalSafe(record.LocalPaths[item.FileID]), location, strings.ReplaceAll(item.Kind, "_", " "), item.Count)
 	}
-	if h := record.Hosted; h != nil {
+	if review != nil {
+		printPullReview(out, *review)
+	} else if h := record.Hosted; h != nil {
 		for _, job := range h.Jobs {
 			fmt.Fprintf(out, "%s · %s · %s\n", h.Provider, job.Name, job.Result)
 		}
@@ -156,6 +188,28 @@ func runIntegrity(client *http.Client, args []string, out io.Writer) error {
 	return nil
 }
 
+func printPullReview(out io.Writer, r project.PullReview) {
+	state := r.State
+	if r.Merged {
+		state = "merged"
+	} else if r.Draft {
+		state += " draft"
+	}
+	fmt.Fprintf(out, "GitHub %s#%d · %s · base tip %s\n", r.Repo, r.Number, state, r.Base)
+	if r.BaseGap != "" {
+		fmt.Fprintln(out, "Base checks · "+strings.ReplaceAll(r.BaseGap, "_", " "))
+	}
+	for _, job := range r.Changes {
+		fmt.Fprintf(out, "%s · %s → %s · %s\n", job.Name, job.Base, job.Head, strings.ReplaceAll(job.Change, "_", " "))
+		if job.BaseURL != "" {
+			fmt.Fprintln(out, "  Base", job.BaseURL)
+		}
+		if job.HeadURL != "" {
+			fmt.Fprintln(out, "  Head", job.HeadURL)
+		}
+	}
+}
+
 // Always resolve the current record over the configured daemon socket.
 // A delivery is only a revision floor. It never supplies the decision.
 func verifyHandoff(client *http.Client, args []string, out io.Writer) error {
@@ -165,11 +219,16 @@ func verifyHandoff(client *http.Client, args []string, out io.Writer) error {
 	id := flags.String("session", "", "exact session ID")
 	head := flags.String("head", "", "expected full commit ID")
 	minimum := flags.Int("min-revision", 1, "lowest acceptable record revision")
+	github := flags.String("github", "", "expected GitHub owner/repository")
+	pull := pullFlag(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || !filepath.IsAbs(*path) || *worktree == "" || !project.ValidSession(*id) || *head == "" || *minimum < 1 {
 		return errors.New("expected --policy, --worktree, --session, --head and an optional positive --min-revision")
+	}
+	if (*github != "") != (*pull != 0) {
+		return errors.New("use --github and --pr together for pull request verification")
 	}
 	local := *client
 	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -184,7 +243,17 @@ func verifyHandoff(client *http.Client, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(result)
+	if *pull == 0 {
+		return json.NewEncoder(out).Encode(result)
+	}
+	pr, err := project.BindPull(context.Background(), *github, *pull, result)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(struct {
+		project.Handoff
+		Pull project.PullRequest `json:"github_pull_request"`
+	}{result, pr})
 }
 
 // Scope by canonical checkout as well as repository label. Only aggregate
