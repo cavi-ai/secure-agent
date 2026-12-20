@@ -10,7 +10,8 @@ PLUGIN = ROOT / "plugin"
 HOOKS = PLUGIN / "hooks"
 HOSTS = ("claude", "codex", "cursor", "antigravity", "openclaw", "hermes", "opencode")
 RUNTIME = (
-    "secret_guard.py", "guard_rules.py", "daemon_client.py", "harness_guard.py", "activity_log.py",
+    "secret_guard.py", "guard_rules.py", "daemon_client.py", "capability_policy.py",
+    "instruction_scanner.py", "harness_guard.py", "activity_log.py",
     "injection_scan.py", "guard-rules.json",
 )
 ADAPTERS = {
