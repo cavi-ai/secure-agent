@@ -407,6 +407,24 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         assert not sess_state["liveOnlyChecked"] and sess_state["renderedCount"] >= 4, f"Sessions tab still hid ended/idle sessions: {sess_state}"
         assert not sess_state["tabBadgeHidden"] and sess_state["tabBadgeText"] == sess_state["boardBadgeText"], f"Sessions sidebar badge mismatch: {sess_state}"
         results.append(f"PASS  Sessions sidebar tab opened active with liveOnly=false, {sess_state['renderedCount']} sessions, and badge={sess_state['tabBadgeText']}")
+        cdp.eval("""document.querySelector('#session-rail [data-id="sess-claude-01"][data-action="select-session"]').click()""")
+        _wait_for(cdp, """!!document.querySelector('#session-detail [data-view="results"]')""", 5.0, "Session results control")
+        cdp.eval("""document.querySelector('#session-detail [data-view="results"]').click()""")
+        _wait_for(cdp, """document.querySelector('#session-detail [data-session-part^="integrity:"]')?.textContent.includes('Independent evidence unavailable')""", 8.0, "Incomplete integrity evidence")
+        integrity = cdp.eval("""(() => {
+          const panel = document.querySelector('#session-detail [data-session-part^="integrity:"]');
+          panel.querySelector('summary').click();
+          return panel.querySelector('details').open && panel.innerText.includes('Unverified')
+            && panel.innerText.includes('suite-v1') && panel.scrollWidth <= panel.clientWidth + 1;
+        })()""")
+        assert integrity, "Missing CI evidence must open as unverified with the correct suite"
+        _set_viewport(cdp, 375, 800)
+        assert cdp.eval("""(() => {
+          const panel = document.querySelector('#session-detail [data-session-part^="integrity:"]');
+          return panel.clientWidth > 0 && panel.scrollWidth <= panel.clientWidth + 1 && panel.querySelector('details').open;
+        })()"""), "Project evidence clipped or closed on a narrow viewport"
+        _set_viewport(cdp, 1280, 800)
+        results.append("PASS  Project integrity identifies missing CI evidence and opens check details")
 
         cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"home\"]').click()")
         _wait_for(cdp, "!document.getElementById('tab-home').hidden", 5.0, "Back on Live tab")

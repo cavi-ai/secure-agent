@@ -16,6 +16,17 @@ import (
 	"time"
 )
 
+func TestIntegritySubscriptionRequiresOptIn(t *testing.T) {
+	cfg := WebhookConfig{URL: "https://collector.example.invalid", Secret: "test"}
+	if NewSink(cfg, "node", "version", "").Subscribed(EventIntegrity) {
+		t.Fatal("implicit integrity delivery")
+	}
+	cfg.Events = []string{"integrity"}
+	if !EventIntegrity.Valid() || !NewSink(cfg, "node", "version", "").Subscribed(EventIntegrity) {
+		t.Fatal("explicit subscription missing")
+	}
+}
+
 func TestSinkSignsAndDelivers(t *testing.T) {
 	var gotSig, gotBody string
 	var gotNode string

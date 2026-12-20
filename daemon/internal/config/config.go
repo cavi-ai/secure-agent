@@ -172,7 +172,7 @@ type ContextConfig struct {
 type WebhookConfig struct {
 	URL    string   `yaml:"url"`
 	Secret string   `yaml:"secret"`
-	Events []string `yaml:"events"` // flag | incident | guard | session | trace; empty = all
+	Events []string `yaml:"events"` // integrity requires opt-in; empty includes the other event kinds
 }
 
 // FleetConfig configures downstream fleet-oversight delivery.

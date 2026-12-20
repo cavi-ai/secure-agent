@@ -32,6 +32,7 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/fleet"
 	"github.com/cavi-ai/secure-agent/daemon/internal/guard"
 	"github.com/cavi-ai/secure-agent/daemon/internal/inference"
+	"github.com/cavi-ai/secure-agent/daemon/internal/integrity"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/otlp"
 	"github.com/cavi-ai/secure-agent/daemon/internal/proxy"
@@ -79,6 +80,7 @@ type Components struct {
 	apiListener    net.Listener
 	apiErrors      chan error
 	fleetPub       *fleet.Publisher
+	integrity      *integrity.Monitor
 	otlp           *otlp.Exporter
 	advisor        *advisorStackHolder
 
@@ -147,11 +149,12 @@ func Build(parent context.Context, cfg config.Config, opts Options) (*Components
 // buildState carries the values Build's stages share: each stage reads what
 // earlier stages stored and stores what later stages read.
 type buildState struct {
-	cfg   config.Config
-	opts  Options
-	uiPID int32
-	ctx   context.Context
-	c     *Components
+	integrity *integrity.Monitor
+	cfg       config.Config
+	opts      Options
+	uiPID     int32
+	ctx       context.Context
+	c         *Components
 
 	st       *store.Store
 	listener net.Listener
@@ -373,10 +376,24 @@ func (s *buildState) buildFleet() {
 	fleetPub, fleetCfgLive, otlpExp := buildFleetAndOTLP(cfg)
 	c.fleetPub = fleetPub
 	c.otlp = otlpExp
+	s.integrity = integrity.Start(s.ctx, s.st, func(n integrity.Notice) { fleetPub.Publish(fleet.EventIntegrity, n) })
+	c.integrity = s.integrity
+	if c.integrity != nil {
+		sessions, err := s.st.ListSessions(store.SessionFilter{Limit: 128})
+		if err != nil {
+			log.Print("project integrity: startup sessions unavailable")
+		}
+		for _, sess := range sessions {
+			if sess.Status != model.SessionEnded {
+				c.integrity.Observe(sess)
+			}
+		}
+	}
 
 	// Session changes reach every consumer: the console delta stream, the
 	// fleet wire (cross-node sessions), and OTLP (trace backends).
 	resolver.OnSessionChange = func(sess model.Session) {
+		s.integrity.Observe(sess)
 		deltaHub.Publish(api.Delta{Type: "session", Data: sess})
 		fleetPub.Publish(fleet.EventSession, sess)
 		otlpExp.SessionSpan(sess)
@@ -656,6 +673,7 @@ func (s *buildState) buildAPI() {
 			SysAgent:  sysAgent,
 		},
 	})
+	apiServer.Integrity = s.integrity
 	s.askEgress = func(ctx context.Context, v taint.Verdict) bool {
 		return apiServer.ProxyEgressDecision(ctx, v.PID, v.SessionID, v.Host, v.Detail, v.Mode).Verdict == "allow"
 	}
@@ -729,7 +747,8 @@ func (s *buildState) serveAPI() {
 // channel it stores.
 func (s *buildState) launchCollectors() {
 	s.c.collectorsDone = startCollectors(s.ctx, collectorDeps{
-		sup: s.sup, supReg: s.supReg, cfg: s.cfg, b: s.b, st: s.st, tagger: s.tagger, resolver: s.resolver,
+		integrity: s.integrity,
+		sup:       s.sup, supReg: s.supReg, cfg: s.cfg, b: s.b, st: s.st, tagger: s.tagger, resolver: s.resolver,
 		advisorStk: s.advisorStk, proxyServer: s.proxyServer, fwEngine: s.fw.Engine, hermes: s.hermes,
 		spool: s.spool, fileTelemetryOn: s.fileTelemetryOn, localInference: s.localInference, askEgress: s.askEgress,
 	})
@@ -793,6 +812,7 @@ func (c *Components) Shutdown() {
 		if c.cancel != nil {
 			c.cancel() // stop collectors, API, and the tagger loop
 		}
+		c.integrity.Wait()
 		if c.advisor != nil {
 			c.advisor.Close()
 		}
@@ -1326,6 +1346,7 @@ func makeResourceExecutor(apiServer *api.API, tagger *agents.Tagger, procSource 
 
 // collectorDeps are the values the supervised collectors read.
 type collectorDeps struct {
+	integrity       *integrity.Monitor
 	sup             *supervise.Supervisor
 	supReg          *supervise.Registry
 	cfg             config.Config
@@ -1467,6 +1488,10 @@ func startTranscriptCollectors(d collectorDeps, run func(string, func(context.Co
 	st.TrackHookIngestion()
 	run("transcript", func(c context.Context) error {
 		ts := collect.NewTranscriptScanner(b, transcriptTailTargets(home, cfg.JSONLPath))
+		if d.integrity.ClaimsEnabled() {
+			ts.OnClaim = d.integrity.Claim
+			ts.AcceptsClaim = d.integrity.AcceptsClaim
+		}
 		ts.OnHookAccepted = st.NoteHookAccepted
 		ts.OnHookRejected = st.NoteHookRejected
 		ts.OnHookForwarder = st.NoteHookForwarder

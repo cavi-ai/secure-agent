@@ -45,6 +45,21 @@ func SessionMarkdown(rep store.SessionReport) string {
 	fmt.Fprintf(&b, "# %s · %s — %s → %s (%s)\n", mdText(orDash(sess.Harness)), mdText(where),
 		sess.StartedAt.Local().Format("2006-01-02 15:04"), ended, fmtSeconds(rep.DurationS))
 	fmt.Fprintf(&b, "Session %s · %s · identity: %s\n", mdCode(sess.ID), mdText(orDash(sess.Status)), mdText(orDash(sess.Confidence)))
+	if p := rep.Integrity; p != nil {
+		b.WriteString("\n## Project integrity\n")
+		if p.Partial {
+			b.WriteString("\nEvidence incomplete.\n")
+		}
+		for _, r := range p.Records {
+			fmt.Fprintf(&b, "\n%s · %s · %s · revision %d\n", mdCode(r.Project), mdCode(r.Candidate.ID), mdText(r.Decision), r.Revision)
+			for _, reason := range append(append([]string{}, r.Reasons...), r.Gaps...) {
+				fmt.Fprintf(&b, "- %s\n", mdText(strings.ReplaceAll(reason, "_", " ")))
+			}
+			for _, c := range r.Checks {
+				fmt.Fprintf(&b, "- %s · %s · %d/%d passed, %d failed, %d skipped · run %s attempt %d · claim %s\n", mdCode(c.ID), mdText(c.Result), c.Passed, c.Required, c.Failed, c.Skipped, mdCode(c.Run), c.Attempt, mdText(c.Claim))
+			}
+		}
+	}
 
 	toolErrors := 0
 	for _, t := range rep.Tools {

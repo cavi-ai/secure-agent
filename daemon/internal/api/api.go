@@ -32,6 +32,7 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/guard"
 	"github.com/cavi-ai/secure-agent/daemon/internal/hostid"
 	"github.com/cavi-ai/secure-agent/daemon/internal/inference"
+	"github.com/cavi-ai/secure-agent/daemon/internal/integrity"
 	"github.com/cavi-ai/secure-agent/daemon/internal/intel"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/modelservice"
@@ -60,6 +61,7 @@ type Status posture.Status
 type StatusFunc func() Status
 
 type API struct {
+	Integrity          *integrity.Monitor
 	managedModelStatus func() *localservice.ManagedRuntime
 	modelServices      *modelservice.Manager
 	localInference     *inference.Monitor

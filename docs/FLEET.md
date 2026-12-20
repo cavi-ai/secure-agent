@@ -8,6 +8,8 @@ The reference collector is an HTTP listener, bound to loopback by default. For r
 
 The fleet contract is two sides: each node pushes signed webhooks, and a collector rolls them up.
 
+Subscribe explicitly to `integrity` to receive [project integrity](PROJECT_INTEGRITY.md) changes. An empty event list excludes these notifications. Each signed payload carries the record `id`, `session_id` and `revision`. Deduplicate by node, ID and revision, then read the current session outcomes through an authorized connection. After a gap, refresh the affected sessions. Notifications carry no test names or transcript text and grant no approval.
+
 **Node side** — one command enrolls this machine into a collector:
 
 ```bash
