@@ -32,6 +32,7 @@ type Policy struct {
 	Claims          bool          `json:"claims"`
 	PublicKey       []byte        `json:"public_key"`
 	Journal         string        `json:"journal"`
+	Archive         string        `json:"receipt_archive,omitempty"`
 	Protected       []string      `json:"protected"`
 	Required        []Requirement `json:"required"`
 }
@@ -94,7 +95,7 @@ func policies(path string) ([]Policy, error) {
 		}
 		files := []string{path}
 		if p.Observe {
-			if len(p.Required) != 0 || len(p.PublicKey) != 0 || p.Journal != "" || p.CI != nil && !p.CI.valid() {
+			if len(p.Required) != 0 || len(p.PublicKey) != 0 || p.Journal != "" || p.Archive != "" || p.CI != nil && !p.CI.valid() {
 				return nil, invalid
 			}
 		} else {
@@ -102,6 +103,17 @@ func policies(path string) ([]Policy, error) {
 				return nil, invalid
 			}
 			files = append(files, p.Journal)
+			if p.Archive != "" {
+				if p.Archive == path {
+					return nil, invalid
+				}
+				for _, other := range ps {
+					if p.Archive == other.Journal {
+						return nil, invalid
+					}
+				}
+				files = append(files, p.Archive)
+			}
 		}
 		for _, file := range files {
 			parent, err := filepath.EvalSymlinks(filepath.Dir(file))
@@ -171,7 +183,11 @@ func receipts(p Policy, known string, now time.Time) ([]Receipt, string, error) 
 	if err != nil {
 		return nil, known, err
 	}
-	return validateJournal(p, known, now, data)
+	runs, tip, err := validateJournal(p, known, now, data)
+	if err == nil && p.Archive != "" && !archiveMatches(p, data) {
+		return runs, tip, errArchive
+	}
+	return runs, tip, err
 }
 
 func validateJournal(p Policy, known string, now time.Time, data []byte) ([]Receipt, string, error) {

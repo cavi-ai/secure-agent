@@ -26,6 +26,7 @@ type Candidate struct {
 	ID   string `json:"id"`
 }
 type IntegrityRecord struct {
+	Assurance  string            `json:"assurance"`
 	LocalPaths map[string]string `json:"-"`
 	Advisory   string            `json:"advisory,omitempty"`
 	Signals    []Signal          `json:"signals,omitempty"`
@@ -314,15 +315,16 @@ func (m *Monitor) observe(ctx context.Context, p Policy, s model.Session, claim 
 	if err = m.history.SaveIntegrity(ctx, s.ID, p.Worktree, state.Record.Revision, raw); err != nil {
 		return err
 	}
-	if m.notify != nil {
-		m.notify(Notice{record.ID, s.ID, state.Record.Revision})
+	notice := Notice{record.ID, s.ID, state.Record.Revision}
+	if m.notify != nil && ValidNotice(notice) {
+		m.notify(notice)
 	}
 	return nil
 }
 
 func evaluate(p Policy, state State, id string, now time.Time) IntegrityRecord {
 	s := state.Current
-	r := IntegrityRecord{ID: digest(id + "\x00" + p.Worktree), Project: p.Project, Worktree: p.Worktree, Base: state.Base.Head, Policy: p.ID,
+	r := IntegrityRecord{ID: recordID(id, p.Worktree), Assurance: "workspace", Project: p.Project, Worktree: p.Worktree, Base: state.Base.Head, Policy: p.ID,
 		Decision: "verified", Reasons: []string{}, Gaps: []string{}, Checks: []Check{}, Candidate: Candidate{"commit", s.Head}, Staged: s.Staged, Unstaged: s.Unstaged, Untracked: s.Untracked}
 	if state.Late {
 		r.Gaps = append(r.Gaps, "baseline_incomplete")
@@ -358,6 +360,9 @@ func evaluate(p Policy, state State, id string, now time.Time) IntegrityRecord {
 	}
 	if p.Observe {
 		r.observeJobs(p, state, now)
+		if r.Hosted != nil && r.Hosted.Gap == "" && len(r.Hosted.Jobs) > 0 && now.Sub(r.Hosted.Checked) < 2*time.Minute {
+			r.Assurance = "hosted_jobs"
+		}
 	} else {
 		r.signedChecks(p, state, now)
 	}
@@ -378,8 +383,17 @@ func (r *IntegrityRecord) signedChecks(p Policy, state State, now time.Time) {
 	}
 	runs, checkpoint, err := receipts(p, prior, now)
 	r.Checkpoint = checkpoint
-	if err != nil {
+	if err != nil && err != errArchive {
 		r.Gaps = append(r.Gaps, "journal_unavailable")
+	} else {
+		r.Assurance = "signed_journal"
+	}
+	if p.Archive != "" {
+		if err != nil {
+			r.Gaps = append(r.Gaps, "archive_mismatch")
+		} else {
+			r.Assurance = "archived_receipts"
+		}
 	}
 	claims := state.Claims
 	if !p.Claims {

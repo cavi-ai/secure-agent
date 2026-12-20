@@ -114,6 +114,7 @@ class LiveAppHarness:
         policy = [{
             "root": str(alpha.resolve()), "project_id": "alpha", "worktree_id": "primary",
             "policy_id": "checks-v1", "journal": str((self.root / "ci.jsonl").resolve()),
+            "receipt_archive": str((self.root / "archive.jsonl").resolve()),
             "public_key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
             "required": [{"id": "unit", "definition_id": "suite-v1",
                           "environment_id": "runner", "tests": ["first", "second"]}],

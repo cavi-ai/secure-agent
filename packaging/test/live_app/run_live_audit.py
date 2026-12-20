@@ -415,6 +415,7 @@ def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: 
           const panel = document.querySelector('#session-detail [data-session-part^="integrity:"]');
           panel.querySelector('summary').click();
           return panel.querySelector('details').open && panel.innerText.includes('Unverified')
+            && panel.innerText.includes('Receipt archive unavailable or out of sync')
             && panel.innerText.includes('suite-v1') && panel.scrollWidth <= panel.clientWidth + 1;
         })()""")
         assert integrity, "Missing CI evidence must open as unverified with the correct suite"

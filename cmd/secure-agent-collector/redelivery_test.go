@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,6 +35,29 @@ func assertDeliveryCount(t *testing.T, store *Store, want int) {
 	}
 	if got := rollup[0].Flags; got != want {
 		t.Errorf("rollup flags = %d, want %d", got, want)
+	}
+}
+
+func TestIntegrityNoticeDelivery(t *testing.T) {
+	c, srv := testCollector(t, map[string]string{"n1": "s"})
+	env := seqEnv("n1", "boot", 3)
+	env.Kind = "integrity"
+	env.TS = time.Now().UTC().Format(time.RFC3339Nano)
+	prefix := `{"id":"` + strings.Repeat("a", 64) + `","session_id":"session","revision":`
+	env.Payload = json.RawMessage(prefix + "3}")
+	postDelivery(t, srv, env, http.StatusOK)
+	postDelivery(t, srv, env, http.StatusOK)
+	env.Seq = 1
+	env.Payload = json.RawMessage(prefix + "1}")
+	postDelivery(t, srv, env, http.StatusOK)
+	env.Seq = 4
+	for _, bad := range []string{prefix + "0}", prefix + `4,"transcript":"private"}`, strings.Replace(prefix+"4}", "session\"", "../session\"", 1)} {
+		env.Payload = json.RawMessage(bad)
+		postDelivery(t, srv, env, http.StatusBadRequest)
+	}
+	events := c.store.Query("n1", map[string]bool{"integrity": true}, 10)
+	if len(events) != 2 {
+		t.Fatalf("duplicate or malformed notice persisted: %+v", events)
 	}
 }
 

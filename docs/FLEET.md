@@ -8,7 +8,9 @@ The reference collector is an HTTP listener, bound to loopback by default. For r
 
 The fleet contract is two sides: each node pushes signed webhooks, and a collector rolls them up.
 
-Subscribe explicitly to `integrity` to receive [project integrity](PROJECT_INTEGRITY.md) changes. An empty event list excludes these notifications. Each signed payload carries the record `id`, `session_id` and `revision`. Deduplicate by node, ID and revision, then read the current session outcomes through an authorized connection. After a gap, refresh the affected sessions. Notifications carry no test names or transcript text and grant no approval.
+Subscribe explicitly to `integrity` to receive [project integrity](PROJECT_INTEGRITY.md) changes. An empty event list excludes these notifications. The collector checks the signature and accepts only a record `id`, opaque `session_id` and positive `revision` in the payload. Notices carry no test names, transcript or decision.
+
+For each node and record ID, keep the highest revision seen. Deduplicate repeated revisions. On a new notice, use the node's authorized socket and run [handoff verification](PROJECT_INTEGRITY.md#verify-a-downstream-handoff) with that revision as the minimum. Match the returned ID and retain the newer revision if the response has already advanced. Never restore an older result on a late delivery. After a sequence gap, restart or read failure, refresh all tracked sessions on that node. Read again immediately before acting, even if no notice arrived.
 
 **Node side** — one command enrolls this machine into a collector:
 
@@ -26,7 +28,7 @@ fleet:
   webhooks:
     - url: "https://collector.internal:9445/hooks/secure-agent"
       secret: "<shared-secret>"
-      events: [flag, incident, guard]   # empty = all
+      events: [flag, incident, guard]   # add integrity to opt in
 ```
 
 Every flag, incident, and guard decision is POSTed as an envelope:

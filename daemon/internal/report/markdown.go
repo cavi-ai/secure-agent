@@ -52,6 +52,9 @@ func SessionMarkdown(rep store.SessionReport) string {
 		}
 		for _, r := range p.Records {
 			fmt.Fprintf(&b, "\n%s · %s · %s · revision %d\n", mdCode(r.Project), mdCode(r.Candidate.ID), mdText(r.Decision), r.Revision)
+			if r.Assurance != "" {
+				fmt.Fprintf(&b, "- Evidence · %s\n", mdText(strings.ReplaceAll(r.Assurance, "_", " ")))
+			}
 			for _, reason := range append(append([]string{}, r.Reasons...), r.Gaps...) {
 				fmt.Fprintf(&b, "- %s\n", mdText(strings.ReplaceAll(reason, "_", " ")))
 			}

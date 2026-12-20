@@ -417,6 +417,7 @@ export interface Check {
 }
 
 export interface IntegrityRecord {
+  assurance: string;
   advisory?: string;
   signals?: Signal[];
   hosted?: Hosted;

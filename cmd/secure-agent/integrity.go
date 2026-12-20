@@ -53,6 +53,9 @@ type harnessCounts struct {
 }
 
 func runIntegrity(client *http.Client, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "verify" {
+		return verifyHandoff(client, args[1:], out)
+	}
 	flags := flag.NewFlagSet("integrity", flag.ContinueOnError)
 	base := flags.String("base", "", "local comparison commit or ref (defaults to HEAD)")
 	history := flags.Int("history", 0, "include up to 50 sessions from this checkout")
@@ -124,7 +127,7 @@ func runIntegrity(client *http.Client, args []string, out io.Writer) error {
 	if *asJSON {
 		return json.NewEncoder(out).Encode(report)
 	}
-	fmt.Fprintf(out, "%s · %s %s · %s\n", record.Project, record.Candidate.Kind, record.Candidate.ID, record.Decision)
+	fmt.Fprintf(out, "%s · %s %s · %s · %s\n", record.Project, record.Candidate.Kind, record.Candidate.ID, record.Decision, strings.ReplaceAll(record.Assurance, "_", " "))
 	fmt.Fprintf(out, "Base %s · %d staged · %d unstaged · %d untracked\n", record.Base, record.Staged, record.Unstaged, record.Untracked)
 	for _, item := range record.Signals {
 		location := item.Side
@@ -151,6 +154,37 @@ func runIntegrity(client *http.Client, args []string, out io.Writer) error {
 		fmt.Fprintln(out, "Enrollment saved for the next daemon start.")
 	}
 	return nil
+}
+
+// Always resolve the current record over the configured daemon socket.
+// A delivery is only a revision floor. It never supplies the decision.
+func verifyHandoff(client *http.Client, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("integrity verify", flag.ContinueOnError)
+	path := flags.String("policy", "", "absolute receiver-controlled policy file")
+	worktree := flags.String("worktree", "", "expected worktree ID")
+	id := flags.String("session", "", "exact session ID")
+	head := flags.String("head", "", "expected full commit ID")
+	minimum := flags.Int("min-revision", 1, "lowest acceptable record revision")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || !filepath.IsAbs(*path) || *worktree == "" || !project.ValidSession(*id) || *head == "" || *minimum < 1 {
+		return errors.New("expected --policy, --worktree, --session, --head and an optional positive --min-revision")
+	}
+	local := *client
+	local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	code, body, err := sessionRequest(&local, sessionOutcomesURL(*id))
+	if err != nil {
+		return errors.New("session outcomes unavailable")
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("session outcomes returned HTTP %d", code)
+	}
+	result, err := project.VerifyCurrent([]byte(body), *path, *worktree, *id, *head, *minimum)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(result)
 }
 
 // Scope by canonical checkout as well as repository label. Only aggregate

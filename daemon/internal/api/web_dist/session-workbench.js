@@ -1082,6 +1082,7 @@ function projectIntegrityHTML(value, state) {
     capture_incomplete: 'Workspace capture incomplete',
     baseline_incomplete: 'Starting state incomplete',
     journal_unavailable: 'Independent evidence unavailable',
+    archive_mismatch: 'Receipt archive unavailable or out of sync',
     local_changes: 'Local changes need verification',
     check_missing: 'No matching run',
     check_incomplete: 'Required results missing',

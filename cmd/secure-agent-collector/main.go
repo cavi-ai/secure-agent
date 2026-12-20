@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cavi-ai/secure-agent/daemon/project"
 )
 
 // Envelope mirrors the fleet webhook body (daemon/internal/fleet).
@@ -351,6 +353,13 @@ func (c *Collector) handleHook(w http.ResponseWriter, r *http.Request) {
 	if !knownKinds[env.Kind] {
 		http.Error(w, "unknown kind", http.StatusBadRequest)
 		return
+	}
+	if env.Kind == "integrity" {
+		env.Payload, err = project.NormalizeNotice(env.Payload)
+		if err != nil {
+			http.Error(w, "invalid integrity notice", http.StatusBadRequest)
+			return
+		}
 	}
 
 	if err := c.store.Append(env); err != nil {
