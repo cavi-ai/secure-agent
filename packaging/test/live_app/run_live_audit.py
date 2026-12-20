@@ -521,9 +521,13 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
 
         iso_ok = cdp.eval("""(() => {
           const panel = document.getElementById('protection-isolation-panel');
-          const text = panel?.textContent || '';
+          const rows = [...(panel?.querySelectorAll('.mute-row') || [])];
           return !!panel && panel.getClientRects().length > 0
-            && text.includes('secure-agent run') && text.includes('secure-agent mcp-proxy');
+            && rows.length === 2
+            && rows[0].querySelector('code').textContent === 'secure-agent run --sandbox -- claude'
+            && rows[1].querySelector('code').textContent.startsWith('secure-agent mcp-proxy ')
+            && rows.every(row => row.querySelector('[data-action="agent-copy"]')?.dataset.text
+                 === row.querySelector('code').textContent);
         })()""")
         assert iso_ok, "Session sandbox & MCP proxy panel must be visible inside Rules & Secrets"
         results.append("PASS  Session sandbox and MCP proxy commands are visible inside Rules & Secrets")

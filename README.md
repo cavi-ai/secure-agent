@@ -86,7 +86,7 @@ Screenshots use synthetic demonstration data.
 
 ## Understand the coverage
 
-Open **Sessions** or **Rules & Secrets** in the console to review each running session's file guard, recorded activity, and traffic inspection evidence. Select a session to inspect its observations, or expand **Other detections** for processes without a linked session. **Review issues** explains monitoring gaps; unsupported capabilities and quiet sessions are shown separately from failures.
+In the menu bar app's **Monitoring** settings, choose **Open Monitoring** to review each running session’s file guard, recorded activity, and traffic inspection evidence. Select a session to inspect its observations, or expand **Other detections** for processes without a linked session. **Review issues** explains monitoring gaps. Unsupported capabilities and quiet sessions are shown separately from failures.
 
 File guarding, system observation and payload inspection are separate capabilities. Claude Code, Cursor, Codex, OpenClaw, Antigravity, Hermes and OpenCode v2 have supported guard hooks; other harnesses have varying process and transcript coverage. See the [harness coverage table](docs/ARCHITECTURE.md#collectors).
 
