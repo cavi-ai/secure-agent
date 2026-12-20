@@ -12,6 +12,7 @@ New to Secure Agent? Start with [Getting started](GETTING_STARTED.md), then foll
 | [Your first observed session](FIRST_SESSION.md) | Run a small task, identify its evidence and export a report |
 | [Troubleshooting](TROUBLESHOOTING.md) | Diagnose unavailable daemons, permissions, hooks, routing, stale data and fleet authentication |
 | [Console and CLI](USAGE.md) | Review findings, export sessions, inspect resource use, manage worktrees and cleanup |
+| [Project integrity](PROJECT_INTEGRITY.md) | Compare session changes with signed CI results and review conflicting claims |
 | [Hook history](HOOKS.md) | Inspect hook completions and forward host events through the shared metadata contract |
 | [File and egress protection](PROTECTION.md) | Configure guard modes, register fingerprints, route traffic and review enforcement limits |
 | [Local model protection](LOCAL_MODELS.md) | Set up private MLX analysis, monitor local inference, configure Ollama gateways and review server hardening |
