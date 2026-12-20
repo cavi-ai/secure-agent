@@ -485,7 +485,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Review session observations and monitoring issues in the console.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("Open Sessions") { state.openDashboard(tab: "sessions") }
+                    Button("Open Monitoring") { state.openDashboard(tab: "monitoring") }
                         .disabled(state.dashboardUnavailableReason != nil)
                     if let reason = state.dashboardUnavailableReason {
                         Text(reason).font(.caption).foregroundStyle(.secondary)
@@ -840,7 +840,7 @@ struct SettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
 
-            Button("Open Live review queue") { state.openDashboard(tab: "home") }
+            Button("Open Agent review queue") { state.openDashboard(tab: "agent/queue") }
                 .disabled(state.dashboardUnavailableReason != nil)
         }
     }

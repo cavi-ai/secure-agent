@@ -706,7 +706,7 @@ struct ConsoleView: View {
                     isPresented: $confirmEnableAgentConsole,
                     titleVisibility: .visible
                 ) {
-                    Button("Turn on & open Agent") { state.enableConsoleAndOpen(tab: "agent") }
+                    Button("Turn on & open Agent") { state.enableConsoleAndOpen(tab: "agent/chat") }
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text("The console runs on loopback and enables monitor-mode inspection of agent traffic.")
@@ -782,7 +782,7 @@ struct ConsoleView: View {
 
     private func openAgentTapped() {
         if state.dashboardUnavailableReason == nil {
-            state.openDashboard(tab: "home")
+            state.openDashboard(tab: "agent/chat")
         } else if state.connected {
             // Reuse the console's explicit opt-in rather than silently
             // enabling the inspection proxy behind the user's back.

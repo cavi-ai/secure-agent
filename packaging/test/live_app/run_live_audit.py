@@ -669,6 +669,25 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
             assert dummy_proc.poll() is not None, f"Dummy process PID {kill_pid} still alive after Terminate"
             results.append(f"PASS  Live Terminate button stopped isolated process PID {kill_pid} via POST /kill")
 
+        # Follow the menubar's credential handoffs in the already-open console.
+        _set_viewport(cdp, 720, 800)
+        cdp.call("Page.navigate", {"url": console_url + "&tab=agent%2Fqueue"})
+        queue_visible = ("location.hash === '#agent/queue' && document.querySelector('#session-ended').hidden"
+                         " && document.querySelector('#agent-recommendations').getClientRects().length > 0"
+                         " && !document.querySelector('#agent-recommendations .loading')")
+        _wait_for(cdp, queue_visible, desc="Agent review queue")
+        previous_document = cdp.eval("performance.timeOrigin")
+        cdp.call("Page.reload")
+        _wait_for(cdp, f"performance.timeOrigin > {previous_document} && {queue_visible}", desc="Agent review queue after reload")
+        cdp.call("Page.navigate", {"url": console_url + "&tab=agent%2Fchat"})
+        _wait_for(cdp, "location.hash === '#agent/chat' && document.querySelector('#session-ended').hidden"
+                       " && document.querySelector('#agent-side').hidden"
+                       " && document.querySelector('#agent-composer').getClientRects().length > 0", desc="Agent chat after review queue")
+        cdp.call("Page.navigate", {"url": console_url + "&tab=monitoring"})
+        _wait_for(cdp, "location.hash === '#monitoring' && document.querySelector('#session-ended').hidden"
+                       " && document.querySelector('#monitoring-summary').getClientRects().length > 0", desc="Monitoring coverage")
+        results.append("PASS  Menubar handoffs open the review queue, Agent chat and Monitoring")
+
         # 9. Zero uncaught JS exceptions and zero HTTP >= 400 responses
         bad_http = []
         js_errors = []
