@@ -370,6 +370,54 @@ export interface Event {
   call_id?: string;
 }
 
+export interface Candidate {
+  kind: string;
+  id: string;
+}
+
+export interface Check {
+  id: string;
+  definition_id: string;
+  environment_id: string;
+  run_id?: string;
+  attempt?: number;
+  source: string;
+  result: string;
+  freshness: string;
+  required: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  affected_tests?: string[];
+  claim: string;
+  expires_at?: string;
+}
+
+export interface IntegrityRecord {
+  id: string;
+  revision: number;
+  observed_at: string;
+  project_id: string;
+  worktree_id: string;
+  base: string;
+  candidate: Candidate;
+  policy_id: string;
+  decision: string;
+  reasons: string[] | null;
+  gaps: string[] | null;
+  checks: Check[] | null;
+  checkpoint?: string;
+  staged: number;
+  unstaged: number;
+  untracked: number;
+}
+
+export interface Projection {
+  schema_version: number;
+  partial: boolean;
+  records: IntegrityRecord[] | null;
+}
+
 export interface ReportSourceEvidence {
   available: boolean;
   at_limit: boolean;
@@ -679,6 +727,7 @@ export interface Flag {
 }
 
 export interface SessionReport {
+  project_integrity?: Projection;
   evidence?: ReportEvidence;
   reviews: ReviewRecord[] | null;
   incidents: IncidentReport[] | null;
@@ -915,6 +964,7 @@ export interface SessionFollowUp {
 }
 
 export interface SessionOutcomes {
+  project_integrity?: Projection;
   session_id: string;
   observed_at: string;
   history: SessionOutcomeHistory;

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/event"
+	"github.com/cavi-ai/secure-agent/daemon/internal/integrity"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 )
 
@@ -46,6 +47,7 @@ type ReportLine struct {
 // its timeline. It carries names, paths, hosts, model ids, rule ids and
 // counts — never content.
 type SessionReport struct {
+	Integrity              *integrity.Projection       `json:"project_integrity,omitempty"`
 	Evidence               *ReportEvidence             `json:"evidence,omitempty"`
 	Reviews                []model.ReviewRecord        `json:"reviews"`
 	Incidents              []model.IncidentReport      `json:"incidents"`

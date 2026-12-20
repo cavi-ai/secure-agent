@@ -19,6 +19,7 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/bus"
 	"github.com/cavi-ai/secure-agent/daemon/internal/event"
 	"github.com/cavi-ai/secure-agent/daemon/internal/firewall"
+	"github.com/cavi-ai/secure-agent/daemon/internal/integrity"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/redact"
 	"github.com/cavi-ai/secure-agent/daemon/internal/testvalue"
@@ -50,8 +51,10 @@ type TextScanner interface {
 }
 
 type TranscriptScanner struct {
-	bus   *bus.Bus
-	paths []string
+	OnClaim      func(string, integrity.Claim)
+	AcceptsClaim func(string) bool
+	bus          *bus.Bus
+	paths        []string
 
 	// One parsed line per blocked file, owned by the single tail loop. Parser
 	// state and hit dedupe advance only once; the source checkpoint advances
@@ -873,6 +876,14 @@ func (ts *TranscriptScanner) eventsForLine(p, line string, lineStart, offset int
 		return []event.Event{e}
 	}
 	r := ts.trace.Parse(p, line, lineStart, source)
+	if ts.OnClaim != nil && ts.AcceptsClaim != nil && strings.Contains(line, "required tests") {
+		id := ts.trace.Session(p)
+		if ts.AcceptsClaim(id) {
+			if claim, ok := finalClaim(harnessForPath(p), id, line); ok {
+				ts.OnClaim(id, claim)
+			}
+		}
+	}
 	if r.Parsed {
 		s := r.Session
 		if s.ID != "" {

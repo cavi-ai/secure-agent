@@ -28,6 +28,24 @@ function canonicalFollowUpData() {
   };
 }
 
+test('integrity exposes skipped tests and never reuses stale passes', () => {
+  const data = canonicalFollowUpData();
+  assert.doesNotMatch(ctx.sessionOutcomesHTML(data), /Project integrity/);
+  const check = {id:'unit', run_id:'CI42', attempt:2, definition_id:'unit-v2', environment_id:'runner', result:'incomplete', required:214, passed:202, skipped:12, affected_tests:['case<1>'], claim:'contradicted'};
+  const record = {id:'rec', project_id:'example', candidate:{kind:'commit',id:'a83f420'}, policy_id:'checks-v1', decision:'review', checks:[check], reasons:['required_tests_skipped']};
+  record.gaps = [];
+  check.source = 'trusted_ci';
+  data.project_integrity = {schema_version:1, partial:false, records:[record]};
+  const result = ctx.sessionOutcomesHTML(data);
+  for (const text of ['Review required','12 skipped','case&lt;1&gt;', 'Run CI42 · attempt 2', 'conflicts']) assert.ok(result.includes(text), text);
+  Object.assign(check,{passed:214, skipped:0, result:'passed', freshness:'current', expires_at:'2099-01-01T00:00:00Z', claim:'supported', affected_tests:[]});
+  Object.assign(record,{decision:'verified',reasons:[]});
+  assert.match(ctx.sessionOutcomesHTML(data), /Required checks passed/);
+  assert.doesNotMatch(ctx.sessionOutcomesHTML(data,{error:true}), /Required checks passed/);
+  data.project_integrity.partial = true;
+  assert.doesNotMatch(ctx.sessionOutcomesHTML(data), /Required checks passed/);
+});
+
 test('follow-up uses the daemon selection for available sources', () => {
   const data = canonicalFollowUpData();
   assert.equal(ctx.validSessionOutcomes(data, 'own'), true);

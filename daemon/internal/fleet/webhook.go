@@ -36,7 +36,8 @@ const (
 	// hundreds per hour, and the publisher's in-flight cap drops overflow
 	// rather than letting a trace flood starve flag/incident delivery. The
 	// collector's gap detector makes the loss honest.
-	EventTrace EventKind = "trace"
+	EventTrace     EventKind = "trace"
+	EventIntegrity EventKind = "integrity"
 	// EventStatus is the periodic heartbeat/posture envelope. It is NOT a
 	// subscribable event kind: it flows to every sink regardless of the
 	// configured events filter, because liveness that can be filtered out is
@@ -47,7 +48,7 @@ const (
 // Valid reports whether k is a known subscription kind.
 func (k EventKind) Valid() bool {
 	switch k {
-	case EventFlag, EventIncident, EventGuard, EventSession, EventTrace:
+	case EventFlag, EventIncident, EventGuard, EventSession, EventTrace, EventIntegrity:
 		return true
 	}
 	return false
@@ -138,7 +139,7 @@ func (s *Sink) Subscribed(k EventKind) bool {
 		return true
 	}
 	if len(s.kinds) == 0 {
-		return true
+		return k != EventIntegrity
 	}
 	return s.kinds[string(k)]
 }

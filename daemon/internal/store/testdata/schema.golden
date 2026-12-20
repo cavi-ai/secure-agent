@@ -64,6 +64,7 @@ table operator_labels: agent TEXT notnull=0 default=; created_at TEXT notnull=0 
 table resource_episodes: captured_at TEXT notnull=1 default=; episode_json TEXT notnull=1 default=; id INTEGER notnull=0 default=; session_id TEXT notnull=0 default=; session_key TEXT notnull=1 default=; severity TEXT notnull=1 default=
 table rollup_hourly: bucket TEXT notnull=1 default=; count INT notnull=1 default=; kind TEXT notnull=1 default=
 table scan_cache: body BLOB notnull=1 default=; name TEXT notnull=0 default=; saved_at TEXT notnull=1 default=
+table session_integrity: evidence BLOB notnull=1 default=; revision INTEGER notnull=1 default=; session_id TEXT notnull=1 default=; worktree TEXT notnull=1 default=
 table sessions: branch TEXT notnull=0 default=; confidence TEXT notnull=0 default=; ended_at TEXT notnull=0 default=; harness TEXT notnull=0 default=; id TEXT notnull=0 default=; last_seen_at TEXT notnull=0 default=; origin TEXT notnull=0 default=; parent_id TEXT notnull=0 default=; repo TEXT notnull=0 default=; root_pid INTEGER notnull=0 default=; root_started_at TEXT notnull=0 default=; started_at TEXT notnull=0 default=; status TEXT notnull=0 default=; workspace TEXT notnull=0 default=
 table shell_reviews: at TEXT notnull=1 default=; id INTEGER notnull=0 default=; result_json TEXT notnull=1 default=
 table sysagent_memory: body TEXT notnull=1 default=; id INTEGER notnull=0 default=; meta TEXT notnull=1 default='{}'; ts TEXT notnull=1 default=

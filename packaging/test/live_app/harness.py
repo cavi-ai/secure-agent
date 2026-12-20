@@ -109,6 +109,15 @@ class LiveAppHarness:
 
         alpha = self.repos_dir / "repo-alpha"
         _init_repo(alpha)
+        # Enrolled checkout without a CI journal must never show a pass.
+        policy = [{
+            "root": str(alpha.resolve()), "project_id": "alpha", "worktree_id": "primary",
+            "policy_id": "checks-v1", "journal": str((self.root / "ci.jsonl").resolve()),
+            "public_key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+            "required": [{"id": "unit", "definition_id": "suite-v1",
+                          "environment_id": "runner", "tests": ["first", "second"]}],
+        }]
+        (self.root / "integrity.json").write_text(json.dumps(policy), encoding="utf-8")
 
         wt_safe = self.worktrees_dir / "alpha-merged-safe"
         _run_git(alpha, "branch", "feat/merged-safe")
@@ -169,6 +178,7 @@ worktrees:
     def _daemon_env(self) -> dict[str, str]:
         env = os.environ.copy()
         env["HOME"] = str(self.home_dir)
+        env["SECURE_AGENT_INTEGRITY_POLICY"] = str((self.root / "integrity.json").resolve())
         for key in ("HERMES_HOME", "HERMES_STATE_DIR", "OPENCLAW_HOME", "OPENCLAW_STATE_DIR"):
             env.pop(key, None)
         return env

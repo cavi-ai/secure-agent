@@ -1066,6 +1066,51 @@ function sessionFollowUpHTML(data, state = {}) {
   </section>`;
 }
 
+function projectIntegrityHTML(value, state) {
+  if (value == null) return '';
+  if (value.schema_version !== 1 || typeof value.partial !== 'boolean' || !Array.isArray(value.records) || !value.records.length ||
+      !value.records.every(r => typeof r?.candidate?.id === 'string' && Array.isArray(r.checks) &&
+        Array.isArray(r.reasons) && Array.isArray(r.gaps) && r.checks.every(c => c && (!c.affected_tests || Array.isArray(c.affected_tests))))) {
+    return '<p data-session-part="integrity" role="status">Project evidence unavailable</p>';
+  }
+  const reasons = {
+    claim_contradicted: 'Reported result conflicts with this run',
+    protected_files_changed: 'Protected files changed',
+    check_expired: 'Verification expired',
+    capture_incomplete: 'Workspace capture incomplete',
+    baseline_incomplete: 'Starting state incomplete',
+    journal_unavailable: 'Independent evidence unavailable',
+    local_changes: 'Local changes need verification',
+    check_missing: 'No matching run',
+    check_incomplete: 'Required results missing',
+    invalid_test_ids: 'Test identities conflict',
+    refresh_pending: 'Changes since verification',
+    required_tests_skipped: 'Required tests skipped',
+    check_failed: 'Check failed',
+  };
+  return value.records.map(record => {
+    const checks = record.checks;
+    const issues = [...new Set([...record.reasons, ...record.gaps])];
+    const stale = state.error || state.loading || checks.some(c => c.expires_at && Date.parse(c.expires_at) <= Date.now());
+    const verified = !stale && !value.partial && record.decision === 'verified' && !issues.length && checks.length &&
+      checks.every(c => c.source === 'trusted_ci' && c.result === 'passed' && c.freshness === 'current' && Date.parse(c.expires_at) > Date.now());
+    const title = stale ? 'Refresh required' : record.decision === 'review' ? 'Review required' : verified ? 'Required checks passed' : 'Unverified';
+    const rows = checks.map(c => html`<details data-session-part="integrity-check:${record.id}:${c.id}">
+      <summary>${c.id} · ${c.result === 'missing' ? 'No current result' : `${c.passed} of ${c.required} passed`}${c.failed ? ` · ${c.failed} failed` : ''}${c.skipped ? ` · ${c.skipped} skipped` : ''}</summary>
+      <p>${c.definition_id} · ${c.environment_id}</p>
+      ${raw(c.run_id ? html`<p>Run ${c.run_id} · attempt ${c.attempt}</p>` : '')}
+      ${raw(c.claim === 'contradicted' ? '<p>Reported result conflicts with this attempt</p>' : '')}
+      ${raw(c.affected_tests?.length ? html`<ul>${raw(c.affected_tests.map(id => html`<li>${id}</li>`).join(''))}</ul>` : '')}
+    </details>`).join('');
+    return html`<section class="sd-follow-up" data-session-part="integrity:${record.id}">
+      <h4>Project integrity · ${title}</h4>
+      <p>${record.project_id} · ${record.candidate.kind} ${record.candidate.id.slice(0, 12)} · ${record.policy_id}</p>
+      ${raw(issues.length ? html`<p>${issues.map(key => reasons[key] || 'Incomplete evidence').join(' · ')}</p>` : '')}
+      ${raw(rows)}
+    </section>`;
+  }).join('');
+}
+
 function sessionOutcomesHTML(data, state) {
   state = state || {};
   const retry = '<button type="button" class="link-btn" data-action="session-outcomes-retry">Retry results</button>';
@@ -1111,7 +1156,7 @@ function sessionOutcomesHTML(data, state) {
   const history = rows.map(row => {
     return html`<article class="sd-outcome" data-session-part="${row.key}" data-row-id="${row.key}"><h5>${row.title}</h5>${raw(localTimestampHTML(row.at))}${raw(row.html)}</article>`;
   }).join('');
-  return sessionFollowUpHTML(data, state) + head + html`<div data-session-part="outcomes-limits">${raw(limits)}${raw(Object.values(h.evidence).some(source => !source.available) ? retry : '')}${raw(!rows.length && !limits ? '<p>No saved decisions or results in the retained history. This is not a safety verdict.</p>' : '')}</div>` + history;
+  return projectIntegrityHTML(data.project_integrity, state) + sessionFollowUpHTML(data, state) + head + html`<div data-session-part="outcomes-limits">${raw(limits)}${raw(Object.values(h.evidence).some(source => !source.available) ? retry : '')}${raw(!rows.length && !limits ? '<p>No saved decisions or results in the retained history. This is not a safety verdict.</p>' : '')}</div>` + history;
 }
 
 function sessionDetailHTML(sess, events, trees, state = window.SA) {

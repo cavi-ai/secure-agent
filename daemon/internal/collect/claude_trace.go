@@ -39,10 +39,11 @@ type claudeRecord struct {
 	IsMeta      *bool `json:"isMeta"`
 	IsSidechain *bool `json:"isSidechain"`
 	Message     struct {
-		ID      string          `json:"id"` // API message id; repeated on every record of one call
-		Model   string          `json:"model"`
-		Usage   *claudeUsage    `json:"usage"`
-		Content json.RawMessage `json:"content"`
+		StopReason string          `json:"stop_reason"`
+		ID         string          `json:"id"` // API message id; repeated on every record of one call
+		Model      string          `json:"model"`
+		Usage      *claudeUsage    `json:"usage"`
+		Content    json.RawMessage `json:"content"`
 	} `json:"message"`
 }
 

@@ -43,7 +43,7 @@ type Envelope struct {
 // and "trace" carry the P1/P2 spine (opt-in per sink).
 var knownKinds = map[string]bool{
 	"flag": true, "incident": true, "guard": true, "status": true,
-	"session": true, "trace": true,
+	"session": true, "trace": true, "integrity": true,
 }
 
 // Config is the collector's runtime configuration.
