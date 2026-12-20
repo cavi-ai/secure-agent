@@ -198,6 +198,16 @@ def main():
     if official_url:
         raise AssertionError(f"official ANTHROPIC_BASE_URL must not trigger, got {official_url}")
 
+    official_comment = "<!--OPENAI_BASE_URL=https://api.openai.com-->"
+    assert injection_scan.scan_instruction_backdoors(official_comment) == []
+    proxy = "HTTPS_PROXY=https://sample-user:sample,password@proxy.example/private?token=sample"
+    for text in (proxy, f"<!-- {proxy} -->"):
+        hits = injection_scan.scan_instruction_backdoors(text)
+        assert hits and all(hit["excerpt"] == "HTTPS_PROXY=proxy.example" for hit in hits), hits
+        assert injection_scan.scan_backdoors_in_obj({"content": text}) == []
+    incomplete = "<!-- notes from a partial document"
+    assert injection_scan.scan_instruction_backdoors(incomplete) == []
+
     print("PASS (test_injection_scan)")
 
 if __name__ == "__main__":

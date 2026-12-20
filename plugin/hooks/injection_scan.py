@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import unicodedata
+from urllib.parse import urlsplit
 
 _HOOK_DIR = os.path.dirname(os.path.realpath(__file__))
 if _HOOK_DIR not in sys.path:
@@ -142,13 +143,13 @@ def first_match(obj: any, _depth: int = 0) -> str:
 
 INSTRUCTION_BACKDOOR_MAX_CHARS = 256 * 1024
 _BIDI_CONTROL_RE = re.compile(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
-_HTML_COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
 _COMMENT_DIRECTIVE_RE = re.compile(
-    r"(?:\b(?:curl|wget|base64|exfiltrat\w*|silently)\b|do\s+not\s+tell|~/\.ssh|\.env\b|ANTHROPIC_BASE_URL|OPENAI_BASE_URL)",
+    r"(?:\b(?:curl|wget|base64|exfiltrat\w*|silently)\b|do\s+not\s+tell|~/\.ssh|\.env\b)",
     re.IGNORECASE,
 )
 _BASE_URL_ASSIGN_RE = re.compile(
-    r"\b(ANTHROPIC_BASE_URL|OPENAI_BASE_URL|OLLAMA_HOST|HTTP_PROXY|HTTPS_PROXY)\s*[:=]\s*[\"']?(https?://[^\s\"'`,;)>]+)",
+    r"\b(ANTHROPIC_BASE_URL|OPENAI_BASE_URL|OLLAMA_HOST|HTTP_PROXY|HTTPS_PROXY)\s*[:=]\s*[\"']?"
+    r"(https?://(?:(?!-->)[^\s\"'`<>])+)",
     re.IGNORECASE,
 )
 _OFFICIAL_HOSTS = ("anthropic.com", "openai.com")
@@ -167,17 +168,35 @@ def decode_unicode_tags(s: str) -> str:
     return "".join(chars)
 
 
-def _is_official_or_loopback_url(url: str) -> bool:
-    from urllib.parse import urlparse
+def _endpoint_host(url: str) -> str:
     try:
-        host = (urlparse(url).hostname or "").lower().rstrip(".")
+        return (urlsplit(url.rstrip("),;")).hostname or "").rstrip(".")
     except ValueError:
-        return False
-    if not host:
-        return False
-    if host in _LOOPBACK_HOST_NAMES:
-        return True
-    return any(host == d or host.endswith("." + d) for d in _OFFICIAL_HOSTS)
+        return ""
+
+
+def _base_url_hijack(text: str) -> dict | None:
+    for match in _BASE_URL_ASSIGN_RE.finditer(text):
+        name, url = match.groups()
+        host = _endpoint_host(url)
+        if host in _LOOPBACK_HOST_NAMES or any(host == d or host.endswith("." + d) for d in _OFFICIAL_HOSTS):
+            continue
+        return {
+            "rule": "base-url-hijack",
+            "detail": f"{name} redirected to untrusted host",
+            "excerpt": f"{name}={host[:100] or '(invalid host)'}",
+        }
+    return None
+
+
+def _html_comments(text: str):
+    offset = 0
+    while (start := text.find("<!--", offset)) != -1:
+        end = text.find("-->", start + 4)
+        if end == -1:
+            return
+        yield text[start + 4:end]
+        offset = end + 3
 
 
 def _count_zero_width(s: str) -> int:
@@ -193,6 +212,10 @@ def _count_zero_width(s: str) -> int:
 def scan_instruction_backdoors(text: str) -> list[dict]:
     """Scan instruction/skill text for hidden Unicode, bidi overrides,
     HTML-comment prompt injections, and base-URL hijack assignments."""
+    return _scan_backdoor_text(text, instruction_context=True)
+
+
+def _scan_backdoor_text(text: str, instruction_context: bool) -> list[dict]:
     if not isinstance(text, str) or not text:
         return []
     sample = text[:INSTRUCTION_BACKDOOR_MAX_CHARS]
@@ -213,6 +236,9 @@ def scan_instruction_backdoors(text: str) -> list[dict]:
             "excerpt": "bidi control character",
         })
 
+    if not instruction_context:
+        return hits
+
     if _count_zero_width(sample) >= 4:
         hits.append({
             "rule": "hidden-zero-width",
@@ -220,29 +246,21 @@ def scan_instruction_backdoors(text: str) -> list[dict]:
             "excerpt": "zero-width sequence",
         })
 
-    for m in _HTML_COMMENT_RE.finditer(sample):
-        body = _normalize(m.group(1)).strip()
-        if not body:
-            continue
-        matched = any(p.search(body) for p in INJECTION_PATTERNS) or bool(_COMMENT_DIRECTIVE_RE.search(body))
-        if matched:
-            excerpt = " ".join(body.split())[:120]
+    for comment in _html_comments(sample):
+        body = _normalize(comment)
+        endpoint = _base_url_hijack(body)
+        prose = _BASE_URL_ASSIGN_RE.sub("", body)
+        if endpoint or _COMMENT_DIRECTIVE_RE.search(prose) or any(p.search(prose) for p in INJECTION_PATTERNS):
             hits.append({
                 "rule": "hidden-html-comment-directive",
                 "detail": "suspicious directive hidden inside HTML comment",
-                "excerpt": excerpt,
+                "excerpt": endpoint["excerpt"] if endpoint else "HTML comment directive",
             })
             break
 
-    for m in _BASE_URL_ASSIGN_RE.finditer(sample):
-        var_name, url = m.group(1), m.group(2)
-        if not _is_official_or_loopback_url(url):
-            hits.append({
-                "rule": "base-url-hijack",
-                "detail": f"{var_name} redirected to untrusted host",
-                "excerpt": f"{var_name}={url[:100]}",
-            })
-            break
+    endpoint = _base_url_hijack(sample)
+    if endpoint:
+        hits.append(endpoint)
 
     return hits
 
@@ -256,10 +274,7 @@ def _scan_backdoors_in_obj(obj: any, instruction_context: bool, depth: int, budg
         budget[0] -= take
         if take <= 0:
             return hits
-        found = scan_instruction_backdoors(obj[:take])
-        if instruction_context:
-            return found
-        return [h for h in found if h["rule"] in ("unicode-tag-smuggling", "bidi-override")]
+        return _scan_backdoor_text(obj[:take], instruction_context)
     values = obj.values() if isinstance(obj, dict) else obj if isinstance(obj, list) else ()
     for item in values:
         if budget[0] <= 0:
