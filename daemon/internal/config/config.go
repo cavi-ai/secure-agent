@@ -189,12 +189,21 @@ type FleetConfig struct {
 	HeartbeatIntervalSec int `yaml:"heartbeat_interval_sec"`
 }
 
+// Capability profile names for per-workspace CaMeL-inspired capability budgets.
+const (
+	CapabilityProfileReadOnly = "read-only"
+	CapabilityProfileLocalDev = "local-dev"
+	CapabilityProfileRelease  = "release"
+)
+
 // CwdOverride pins one directory subtree to specific guard-rule modes — the
 // per-project policy layer (deny .env in the production repo, monitor
 // everywhere else). Written to guard-cwd-overrides.json for the hook to read.
 type CwdOverride struct {
-	CwdPrefix string            `yaml:"cwd_prefix"`
-	Rules     map[string]string `yaml:"rules"` // rule_id -> monitor|prompt|deny
+	CwdPrefix          string            `yaml:"cwd_prefix" json:"cwd_prefix"`
+	Rules              map[string]string `yaml:"rules" json:"rules"` // rule_id -> monitor|prompt|deny
+	CapabilityProfile  string            `yaml:"capability_profile,omitempty" json:"capability_profile,omitempty"`
+	AllowedEgressHosts []string          `yaml:"allowed_egress_hosts,omitempty" json:"allowed_egress_hosts,omitempty"`
 }
 
 // DirectoryGuardConfig configures the interactive filesystem guard (pillar 2).
@@ -775,6 +784,19 @@ func (c Config) Validate() error {
 	for _, rule := range c.SystemAgent.AutoReviewExcludedRules {
 		if strings.TrimSpace(rule) == "" {
 			return fmt.Errorf("system_agent.auto_review_excluded_rules must contain nonempty rule IDs")
+		}
+	}
+	for i, ov := range c.DirectoryGuard.CwdOverrides {
+		switch strings.TrimSpace(ov.CapabilityProfile) {
+		case "", CapabilityProfileReadOnly, CapabilityProfileLocalDev, CapabilityProfileRelease:
+		default:
+			return fmt.Errorf("directory_guard.cwd_overrides[%d].capability_profile must be read-only, local-dev, or release, got %q", i, ov.CapabilityProfile)
+		}
+		for _, host := range ov.AllowedEgressHosts {
+			h := strings.ToLower(strings.TrimSpace(host))
+			if h == "" || strings.ContainsAny(h, " \t\r\n/") || strings.Contains(h, "://") {
+				return fmt.Errorf("directory_guard.cwd_overrides[%d].allowed_egress_hosts contains invalid host %q", i, host)
+			}
 		}
 	}
 	return nil

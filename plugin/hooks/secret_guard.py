@@ -632,7 +632,7 @@ def _cwd_overrides() -> list:
     cached = _CONFIG_CACHE.get(("cwd", path))
     if cached is not None and cached[0] == sig:
         return cached[1]
-    sentinel = [{"cwd_prefix": os.sep, "rules": {"*": "deny"}}]
+    sentinel = [{"cwd_prefix": os.sep, "rules": {"*": "deny"}, "capability_profile": "read-only"}]
     data = _load_json_file(path, sentinel)
     if data is None:
         _CONFIG_CACHE[("cwd", path)] = (sig, [])
@@ -669,20 +669,58 @@ def _resolve_mode(rid: str, shipped: str, cwd_modes: dict, overrides: dict) -> s
     return overrides.get(rid, shipped)
 
 
-def _cwd_mode_map() -> dict:
-    """First per-cwd overlay whose prefix contains the request cwd ({} if none)."""
+CAPABILITY_PROFILES = ("read-only", "local-dev", "release")
+
+
+def _cwd_overlay_entry() -> dict | None:
+    """First per-cwd overlay whose prefix contains the request cwd (None if none).
+    Fails closed on corrupt entries, unknown capability_profile, or invalid
+    allowed_egress_hosts."""
     cwd = _cwd_for_request().lower()
+    corrupt = {"rules": {"*": "deny"}, "capability_profile": "read-only", "allowed_egress_hosts": []}
     for entry in _cwd_overrides():
         if not isinstance(entry, dict) or not isinstance(entry.get("rules"), dict):
             try:
                 audit("deny", "guard-config-corrupt", "guard-cwd-overrides.json", "config")
             except Exception:
                 pass
-            return {"*": "deny"}
+            return corrupt
         prefix = norm(str(entry.get("cwd_prefix", ""))).lower()
-        if _path_under(cwd, prefix):
-            return {str(k): str(v) for k, v in entry["rules"].items()}
-    return {}
+        if not _path_under(cwd, prefix):
+            continue
+        raw_profile = entry.get("capability_profile")
+        if raw_profile is None:
+            profile = ""
+        elif isinstance(raw_profile, str) and raw_profile.strip() in ("", *CAPABILITY_PROFILES):
+            profile = raw_profile.strip()
+        else:
+            try:
+                audit("deny", "guard-config-corrupt", "guard-cwd-overrides.json", "config")
+            except Exception:
+                pass
+            return corrupt
+        raw_hosts = entry.get("allowed_egress_hosts")
+        hosts: list[str] = []
+        if raw_hosts is not None:
+            if not isinstance(raw_hosts, list) or not all(isinstance(h, str) and h.strip() for h in raw_hosts):
+                try:
+                    audit("deny", "guard-config-corrupt", "guard-cwd-overrides.json", "config")
+                except Exception:
+                    pass
+                return corrupt
+            hosts = [h.strip().lower().strip("[]") for h in raw_hosts]
+        return {
+            "rules": {str(k): str(v) for k, v in entry["rules"].items()},
+            "capability_profile": profile,
+            "allowed_egress_hosts": hosts,
+        }
+    return None
+
+
+def _cwd_mode_map() -> dict:
+    """First per-cwd overlay whose prefix contains the request cwd ({} if none)."""
+    entry = _cwd_overlay_entry()
+    return entry["rules"] if entry else {}
 
 
 def match_rule(path: str, rules=None):
@@ -1868,6 +1906,177 @@ def _category_mode(category: str, category_modes: dict, rule_mode: str) -> str:
     return rule_mode
 
 
+_OUTPUT_REDIRECT_RE = re.compile(r"(?:^|[\s;&|()])(?:\d|&)?>>?\|?\s*([^\s;|&()]+)")
+_MUTATING_CMDS = frozenset({
+    "rm", "mv", "cp", "mkdir", "rmdir", "touch", "chmod", "chown", "chflags",
+    "ln", "tee", "truncate", "dd", "install", "patch",
+})
+_GIT_MUTATING_SUBS = frozenset({
+    "commit", "push", "reset", "checkout", "clean", "apply", "rebase", "merge",
+    "cherry-pick", "stash", "tag", "rm", "mv", "am", "revert",
+})
+_GH_MUTATING_ACTIONS = frozenset({"create", "edit", "merge", "close", "comment", "delete"})
+
+
+def _host_matches_any(host: str, allowed_hosts: list[str]) -> bool:
+    h = host.strip().lower().strip("[]")
+    if not h or not allowed_hosts:
+        return False
+    for raw in allowed_hosts:
+        a = raw.strip().lower().strip("[]")
+        if a and (h == a or h.endswith("." + a)):
+            return True
+    return False
+
+
+def _extract_target_hosts(tool: str, tool_input: dict, command: str) -> list[str]:
+    hosts: list[str] = []
+    if command and tool in ("Bash", "Shell", ""):
+        for argv, raw in segments(command):
+            sink = _segment_egress(argv, raw)
+            if not sink or _sink_category(sink) != "network-send":
+                continue
+            name = cmd_name(argv)
+            if name in FETCH_CLIENTS:
+                candidates = [_url_host(t if "://" in t else f"http://{t}")
+                              for t in _fetch_targets(name, argv)]
+            elif name in SOCKET_CLIENTS:
+                candidates = _socket_hosts(argv)
+            elif name == "open":
+                candidates = [_url_host(url) for url in argv[1:]
+                              if url.startswith(("http://", "https://")) and url_carries_data(url)]
+            else:
+                return []
+            if not candidates or not all(candidates):
+                return []
+            hosts.extend(h for h in candidates if not _is_loopback(h))
+        return hosts
+    for key in URL_KEYS:
+        url = tool_input.get(key)
+        if isinstance(url, str) and url_carries_data(url):
+            host = _url_host(url)
+            if not host:
+                return []
+            hosts.append(host)
+    return hosts
+
+
+def _host_allowed_by_profile(tool: str, tool_input: dict, command: str,
+                             allowed_hosts: list[str]) -> bool:
+    if not allowed_hosts:
+        return False
+    hosts = _extract_target_hosts(tool, tool_input, command)
+    if not hosts:
+        return False
+    return all(_host_matches_any(h, allowed_hosts) for h in hosts)
+
+
+def _shell_command_is_mutating(command: str) -> bool:
+    if WRITE_VERB_RE.search(command):
+        return True
+    for m in _OUTPUT_REDIRECT_RE.finditer(command):
+        dest = m.group(1).strip("'\"")
+        if dest and dest != "/dev/null" and not dest.startswith("&"):
+            return True
+    for argv, _raw, _pipeline in _segments_with_pipeline(command):
+        if not argv:
+            continue
+        name = cmd_name(argv)
+        if name in _MUTATING_CMDS:
+            return True
+        if name in ("sed", "perl"):
+            if any(a == "-i" or a.startswith("-i") or a == "--in-place" or a.startswith("--in-place=") for a in argv[1:]):
+                return True
+        if name == "git":
+            sub = _git_subcommand(argv)
+            if sub:
+                if sub[0] in _GIT_MUTATING_SUBS:
+                    return True
+                if sub[0] == "branch" and any(a in ("-d", "-D", "-m", "-M") for a in sub[1:]):
+                    return True
+        if name == "gh":
+            sub, action = _gh_sub(argv)
+            if sub in ("pr", "issue", "release", "repo") and action in _GH_MUTATING_ACTIONS:
+                return True
+        if name in ("npm", "pnpm", "yarn", "cargo"):
+            first_arg = next((a for a in argv[1:] if not a.startswith("-")), "")
+            if first_arg == "publish":
+                return True
+        if name == "twine":
+            first_arg = next((a for a in argv[1:] if not a.startswith("-")), "")
+            if first_arg == "upload":
+                return True
+    return False
+
+
+def gate_capability_profile(tool: str, tool_input: dict, command: str, file_path: str,
+                            event: str) -> "Verdict | None":
+    """Enforce CaMeL-inspired per-workspace capability budgets below the LLM."""
+    entry = _cwd_overlay_entry()
+    if not entry:
+        return None
+    profile = entry["capability_profile"]
+    allowed_hosts = entry.get("allowed_egress_hosts") or []
+    if not profile and not allowed_hosts:
+        return None
+    target = egress_target(tool, tool_input, command)
+    cats = egress_categories(tool, tool_input, command)
+    if allowed_hosts and "network-send" in cats and not _host_allowed_by_profile(tool, tool_input, command, allowed_hosts):
+        return Verdict(
+            "deny",
+            f"capability-profile:{profile}" if profile else "allowed-egress-hosts",
+            f"Blocked: outbound send ({target}) outside allowed_egress_hosts.",
+            "DENIED by Secure Agent: the outbound host is outside allowed_egress_hosts for this workspace.",
+            subject=command or target,
+        )
+
+    if profile == "read-only":
+        if tool in {"Write", "Edit", "MultiEdit", "NotebookEdit"}:
+            return Verdict(
+                "deny",
+                "capability-profile:read-only",
+                f"Blocked: {tool} is denied in read-only workspace.",
+                "DENIED by Secure Agent (capability-profile:read-only): this workspace has a read-only capability budget. Propose changes to the user instead of modifying files.",
+                subject=file_path or tool,
+            )
+        if command and _shell_command_is_mutating(command):
+            return Verdict(
+                "deny",
+                "capability-profile:read-only",
+                "Blocked: mutating shell command denied in read-only workspace.",
+                "DENIED by Secure Agent (capability-profile:read-only): this workspace has a read-only capability budget that blocks file writes, git mutations, and publishing.",
+                subject=command,
+            )
+        if target:
+            if (any(c in ("git-push", "gh-write") or c.startswith("mcp:") for c in cats)
+                    or not _host_allowed_by_profile(tool, tool_input, command, allowed_hosts)):
+                return Verdict(
+                    "deny",
+                    "capability-profile:read-only",
+                    f"Blocked: outbound action ({target}) denied in read-only workspace.",
+                    f"DENIED by Secure Agent (capability-profile:read-only): outbound send ({target}) exceeds this workspace's read-only capability budget.",
+                    subject=command or target,
+                )
+    elif profile == "local-dev":
+        if any(c in ("git-push", "gh-write") or c.startswith("mcp:") for c in cats):
+            return Verdict(
+                "deny",
+                "capability-profile:local-dev",
+                f"Blocked: external publish/send ({target}) denied in local-dev workspace.",
+                "DENIED by Secure Agent (capability-profile:local-dev): this workspace's capability budget allows local edits only and blocks git push, GitHub writes, and MCP sends.",
+                subject=command or target,
+            )
+        if "network-send" in cats and not allowed_hosts and taint_of(_PAYLOAD) is not None:
+            return Verdict(
+                "deny",
+                "capability-profile:local-dev",
+                f"Blocked: outbound send ({target}) denied in local-dev workspace.",
+                f"DENIED by Secure Agent (capability-profile:local-dev): outbound send ({target}) exceeds this workspace's capability budget.",
+                subject=command or target,
+            )
+    return None
+
+
 def gate_untrusted_egress(tool: str, tool_input: dict, command: str, event: str) -> "Verdict | None":
     """Apply the untrusted-egress mode to a sink in a tainted session. Returns
     None when the call may proceed silently, or a terminal Verdict otherwise."""
@@ -2990,6 +3199,9 @@ def _check(data: dict) -> int:
         image_verdict = gate_image_text(tool, tool_input if isinstance(tool_input, dict) else {}, event)
         if image_verdict is not None:
             apply_verdict(image_verdict, command or file_path, event)
+        cap_verdict = gate_capability_profile(tool, tool_input if isinstance(tool_input, dict) else {}, command, file_path, event)
+        if cap_verdict is not None:
+            apply_verdict(cap_verdict, command or file_path, event)
         egress_verdict = gate_untrusted_egress(tool, tool_input if isinstance(tool_input, dict) else {}, command, event)
         if egress_verdict is not None:
             apply_verdict(egress_verdict, command or file_path, event)
