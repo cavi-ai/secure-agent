@@ -368,6 +368,14 @@ func New(d Deps) *API {
 		openPath:        d.System.OpenPath,
 		stopIntent:      d.StopIntent,
 	}
+	var cleanupStore store.WorkspaceCleanupStore
+	var policyStore store.PolicyStore
+	var auditStore store.AuditWriter
+	if d.Store != nil {
+		cleanupStore = d.Store
+		policyStore = d.Store
+		auditStore = d.Store
+	}
 	a.firewallHandlers = firewallHandlers{
 		fwEngine:      d.Firewall.Engine,
 		fwModes:       d.Firewall.Modes,
@@ -375,13 +383,13 @@ func New(d Deps) *API {
 		fwIngest:      d.Firewall.Ingest,
 		fwSources:     d.Firewall.Sources,
 		fwBaseSources: d.Firewall.BaseSources,
-		store:         d.Store,
+		store:         auditStore,
 		writeMu:       &a.policyWriteMu,
 	}
 	a.guardHandlers.guardBroker = d.Guard.Broker
 	a.guardHandlers.guardIdentity = d.Guard.Identity
 	a.guardHandlers.guardAdvisor = d.Guard.Advisor
-	a.guardHandlers.store = d.Store
+	a.guardHandlers.store = policyStore
 	a.guardHandlers.fleetSinks = d.Telemetry.FleetSink
 	a.guardHandlers.emitEvent = a.publishGuardEvent
 	a.guardHandlers.saveLabel = a.recordLabel
@@ -401,7 +409,7 @@ func New(d Deps) *API {
 	a.worktreeHandlers.worktreeAdvisor = d.Advisors.Worktree
 	a.worktreeHandlers.asker = d.Workspace.Asker
 	a.worktreeHandlers.worktrees = d.Workspace.Worktrees
-	a.worktreeHandlers.store = d.Store
+	a.worktreeHandlers.store = cleanupStore
 	a.worktreeHandlers.openPath = a.openPath
 	a.sysAgentHandlers.classifierStatus = d.Workspace.ClassifierStatus
 	a.sysAgentHandlers.classifyDiscussion = d.Workspace.ClassifyDiscussion

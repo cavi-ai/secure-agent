@@ -134,7 +134,7 @@ type guardHandlers struct {
 	guardSeq      uint64
 	guardRepeats  guardRepeats
 
-	store      *store.Store
+	store      store.PolicyStore
 	peerChk    PeerChecker
 	fleetSinks GuardEventSink
 
