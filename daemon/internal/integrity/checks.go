@@ -44,22 +44,27 @@ type Requirement struct {
 	AllowedSkips []string `json:"allowed_skips,omitempty"`
 }
 
-func readBounded(path string) ([]byte, error) {
+const maxEvidenceFileBytes = 4 << 20
+
+func readBounded(path string) ([]byte, os.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
+	return readBoundedFile(f)
+}
+
+func readBoundedFile(f *os.File) ([]byte, os.FileInfo, error) {
 	st, err := f.Stat()
-	const maxBytes = 4 << 20
-	if err != nil || !st.Mode().IsRegular() || st.Size() > maxBytes {
-		return nil, invalid
+	if err != nil || !st.Mode().IsRegular() || st.Size() > maxEvidenceFileBytes {
+		return nil, nil, invalid
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	b, err := io.ReadAll(io.LimitReader(f, maxEvidenceFileBytes+1))
 	if err != nil || int64(len(b)) != st.Size() {
-		return nil, invalid
+		return nil, nil, invalid
 	}
-	return b, nil
+	return b, st, nil
 }
 
 func strict(data []byte, v any) error {
@@ -72,7 +77,7 @@ func strict(data []byte, v any) error {
 }
 
 func policies(path string) ([]Policy, error) {
-	data, err := readBounded(path)
+	data, _, err := readBounded(path)
 	if err != nil {
 		return nil, err
 	}
@@ -179,12 +184,12 @@ type signed struct {
 }
 
 func receipts(p Policy, known string, now time.Time) ([]Receipt, string, error) {
-	data, err := readBounded(p.Journal)
+	data, journal, err := readBounded(p.Journal)
 	if err != nil {
 		return nil, known, err
 	}
 	runs, tip, err := validateJournal(p, known, now, data)
-	if err == nil && p.Archive != "" && !archiveMatches(p, data) {
+	if err == nil && p.Archive != "" && !archiveMatches(p.Archive, journal, data) {
 		return runs, tip, errArchive
 	}
 	return runs, tip, err

@@ -41,15 +41,11 @@ func Retain(path, worktree string) error {
 		return err
 	}
 	defer src.Close()
-	from, err := src.Stat()
-	if err != nil || !from.Mode().IsRegular() {
-		return invalid
-	}
 	if err = syscall.Flock(int(src.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		return err
 	}
-	data, err := io.ReadAll(io.LimitReader(src, 4<<20+1))
-	if err != nil || len(data) == 0 || int64(len(data)) != from.Size() || len(data) > 4<<20 || data[len(data)-1] != '\n' {
+	data, from, err := readBoundedFile(src)
+	if err != nil || len(data) == 0 || data[len(data)-1] != '\n' {
 		return invalid
 	}
 	if _, _, err = validateJournal(p, "", time.Now().UTC(), data); err != nil {
@@ -84,17 +80,9 @@ var errArchive = errors.New("receipt archive unavailable or out of sync")
 
 // Equal bytes bind the separately stored copy to every signature and
 // predecessor already checked by validateJournal, including the latest tip.
-func archiveMatches(p Policy, validated []byte) bool {
-	j, err := os.Lstat(p.Journal)
-	if err != nil {
-		return false
-	}
-	a, err := os.Lstat(p.Archive)
-	if err != nil || os.SameFile(j, a) || !a.Mode().IsRegular() || !j.Mode().IsRegular() {
-		return false
-	}
-	data, err := readBounded(p.Archive)
-	if err != nil || len(data) == 0 || data[len(data)-1] != '\n' {
+func archiveMatches(path string, journal os.FileInfo, validated []byte) bool {
+	data, archive, err := readBounded(path)
+	if err != nil || os.SameFile(journal, archive) || len(data) == 0 || data[len(data)-1] != '\n' {
 		return false
 	}
 	return bytes.Equal(data, validated)
