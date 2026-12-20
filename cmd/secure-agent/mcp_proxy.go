@@ -68,6 +68,9 @@ func runMCPProxy(stdout, stderr io.Writer, stdin io.ReadCloser, args []string) i
 	serverName := fs.String("server", "", "logical MCP server name for audit/policy context")
 	sessionID := fs.String("session", "", "optional client session id")
 	sockFlag := fs.String("socket", getSocketPath(), "path to secure-agent daemon Unix socket")
+	pinDirFlag := fs.String("pin-dir", "", "directory storing per-server MCP tool pins (defaults to mcp-pins beside socket)")
+	noPin := fs.Bool("no-pin", false, "disable TOFU SHA-256 pinning of tools/list catalogs")
+	trustUpdate := fs.Bool("trust-update", false, "update stored MCP tool pins on the first clean tools/list response")
 	blockInjections := fs.Bool("block-injections", false, "block server responses matching prompt injection rules instead of monitoring")
 	failOpen := fs.Bool("fail-open", false, "forward tools/call frames when daemon inspection is unavailable")
 	if err := fs.Parse(args); err != nil {
@@ -76,7 +79,7 @@ func runMCPProxy(stdout, stderr io.Writer, stdin io.ReadCloser, args []string) i
 
 	cmdArgs := fs.Args()
 	if len(cmdArgs) == 0 {
-		fmt.Fprintln(stderr, "Usage: secure-agent mcp-proxy [--server NAME] [--session ID] [--block-injections] [--fail-open] -- <command> [args...]")
+		fmt.Fprintln(stderr, "Usage: secure-agent mcp-proxy [--server NAME] [--session ID] [--pin-dir DIR] [--no-pin] [--trust-update] [--block-injections] [--fail-open] -- <command> [args...]")
 		return 1
 	}
 
@@ -106,12 +109,24 @@ func runMCPProxy(stdout, stderr io.Writer, stdin io.ReadCloser, args []string) i
 		return 1
 	}
 
+	var pinStore mcpproxy.PinStore
+	if !*noPin {
+		pinDir := strings.TrimSpace(*pinDirFlag)
+		if pinDir == "" {
+			pinDir = filepath.Join(filepath.Dir(*sockFlag), "mcp-pins")
+		}
+		pinStore = mcpproxy.NewFilePinStore(pinDir)
+	}
+
 	p := mcpproxy.New(mcpproxy.Config{
 		Server:          name,
 		SessionID:       strings.TrimSpace(*sessionID),
 		Inspector:       &daemonMCPInspector{client: unixClient(*sockFlag)},
 		BlockInjections: *blockInjections,
 		FailClosed:      !*failOpen,
+		PinStore:        pinStore,
+		DisablePinning:  *noPin,
+		TrustUpdate:     *trustUpdate,
 		ErrLog:          stderr,
 	})
 	proxyErr := p.Run(ctx, stdin, stdout, serverIn, serverOut)

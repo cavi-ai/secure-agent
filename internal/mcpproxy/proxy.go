@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 )
 
@@ -15,19 +16,36 @@ const (
 	// DefaultMaxLineBytes is the maximum MCP frame size used by the CLI relay.
 	DefaultMaxLineBytes = 4 * 1024 * 1024
 	maxWriteFrameBytes  = 64 << 20
+	maxPendingCalls     = 4096
 )
 
 var errFrameTooLarge = errors.New("mcp JSON-RPC frame exceeds maximum line size")
 
 // Config configures one stdio MCP proxy session.
 type Config struct {
-	Server          string
-	SessionID       string
-	Inspector       Inspector
-	BlockInjections bool
-	FailClosed      bool
-	MaxLineBytes    int
-	ErrLog          io.Writer
+	Server             string
+	SessionID          string
+	Inspector          Inspector
+	BlockInjections    bool
+	FailClosed         bool
+	MaxLineBytes       int
+	ErrLog             io.Writer
+	PinStore           PinStore
+	DisablePinning     bool
+	TrustUpdate        bool
+	BlockToolPoisoning *bool
+}
+
+type pendingCall struct {
+	Method string
+	Target string
+}
+
+func blockToolPoisoningEnabled(cfg Config) bool {
+	if cfg.BlockToolPoisoning == nil {
+		return true
+	}
+	return *cfg.BlockToolPoisoning
 }
 
 // Proxy relays line-delimited JSON-RPC traffic between an MCP client and server.
@@ -54,6 +72,7 @@ type jsonRPCEnvelope struct {
 
 type toolsCallParams struct {
 	Name string `json:"name"`
+	URI  string `json:"uri"`
 }
 
 type jsonRPCErrorResponse struct {
@@ -79,10 +98,16 @@ func (p *Proxy) logf(format string, args ...any) {
 // go strictly to ErrLog so stdout stays valid JSON-RPC.
 func (p *Proxy) Run(ctx context.Context, clientIn io.ReadCloser, clientOut io.Writer, serverIn io.WriteCloser, serverOut io.ReadCloser) error {
 	ctx, cancel := context.WithCancel(ctx)
+	pinStore := p.cfg.PinStore
+	if pinStore == nil && !p.cfg.DisablePinning {
+		pinStore = NewMemoryPinStore()
+	}
+	trustUpdateRemaining := p.cfg.TrustUpdate
 	var (
 		clientOutMu  sync.Mutex
 		pendingMu    sync.Mutex
-		pendingCalls = make(map[string]string)
+		pinMu        sync.Mutex
+		pendingCalls = make(map[string]pendingCall)
 	)
 
 	writeLine := func(mu *sync.Mutex, w io.Writer, line []byte) error {
@@ -171,7 +196,7 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.ReadCloser, clientOut io.Wr
 		for {
 			line, err := readBoundedLine(reader, p.cfg.MaxLineBytes)
 			if len(line) > 0 {
-				if procErr := p.handleServerLine(ctx, line, &pendingMu, pendingCalls, &clientOutMu, clientOut, writeLine, writeRPCError); procErr != nil {
+				if procErr := p.handleServerLine(ctx, line, &pendingMu, pendingCalls, &pinMu, pinStore, &trustUpdateRemaining, &clientOutMu, clientOut, writeLine, writeRPCError); procErr != nil {
 					serverDone <- procErr
 					return
 				}
@@ -206,7 +231,7 @@ func (p *Proxy) handleClientLine(
 	ctx context.Context,
 	line []byte,
 	pendingMu *sync.Mutex,
-	pendingCalls map[string]string,
+	pendingCalls map[string]pendingCall,
 	clientOutMu *sync.Mutex,
 	clientOut io.Writer,
 	serverIn io.Writer,
@@ -214,7 +239,22 @@ func (p *Proxy) handleClientLine(
 	writeRPCError func(json.RawMessage, int, string, map[string]any) error,
 ) error {
 	var env jsonRPCEnvelope
-	if err := json.Unmarshal(line, &env); err != nil || env.Method != "tools/call" || p.cfg.Inspector == nil {
+	if err := json.Unmarshal(line, &env); err != nil {
+		return writeLine(nil, serverIn, line)
+	}
+
+	switch env.Method {
+	case "tools/list":
+		if idKey := normalizeIDKey(env.ID); idKey != "" {
+			pendingMu.Lock()
+			if len(pendingCalls) < maxPendingCalls {
+				pendingCalls[idKey] = pendingCall{Method: "tools/list"}
+			}
+			pendingMu.Unlock()
+		}
+		return writeLine(nil, serverIn, line)
+	case "tools/call", "resources/read", "prompts/get":
+	default:
 		return writeLine(nil, serverIn, line)
 	}
 
@@ -222,17 +262,27 @@ func (p *Proxy) handleClientLine(
 	if len(env.Params) > 0 {
 		_ = json.Unmarshal(env.Params, &params)
 	}
+	target := params.Name
+	if env.Method == "resources/read" && params.URI != "" {
+		target = params.URI
+	}
 	idKey := normalizeIDKey(env.ID)
 	if idKey != "" {
 		pendingMu.Lock()
-		pendingCalls[idKey] = params.Name
+		if len(pendingCalls) < maxPendingCalls {
+			pendingCalls[idKey] = pendingCall{Method: env.Method, Target: target}
+		}
 		pendingMu.Unlock()
+	}
+
+	if p.cfg.Inspector == nil {
+		return writeLine(nil, serverIn, line)
 	}
 
 	resp, err := p.cfg.Inspector.Inspect(ctx, InspectRequest{
 		Direction: "request",
 		Method:    env.Method,
-		Tool:      params.Name,
+		Tool:      target,
 		Server:    p.cfg.Server,
 		SessionID: p.cfg.SessionID,
 		Payload:   string(env.Params),
@@ -244,13 +294,13 @@ func (p *Proxy) handleClientLine(
 				delete(pendingCalls, idKey)
 				pendingMu.Unlock()
 			}
-			p.logf("blocked tools/call tool=%q fail-closed: %v", params.Name, err)
+			p.logf("blocked %s target=%q fail-closed: %v", env.Method, target, err)
 			return writeRPCError(env.ID, -32001, "blocked by Secure Agent firewall (inspector unavailable)", map[string]any{
 				"action": "block",
 				"reason": "inspector unavailable",
 			})
 		}
-		p.logf("warning: request inspection failed for tool=%q (fail-open): %v", params.Name, err)
+		p.logf("warning: request inspection failed for %s target=%q (fail-open): %v", env.Method, target, err)
 		return writeLine(nil, serverIn, line)
 	}
 
@@ -261,14 +311,14 @@ func (p *Proxy) handleClientLine(
 			delete(pendingCalls, idKey)
 			pendingMu.Unlock()
 		}
-		p.logf("blocked tools/call tool=%q rules=%v reason=%s", params.Name, resp.Rules, resp.Reason)
+		p.logf("blocked %s target=%q rules=%v reason=%s", env.Method, target, resp.Rules, resp.Reason)
 		return writeRPCError(env.ID, -32001, "blocked by Secure Agent firewall", map[string]any{
 			"action": "block",
 			"rules":  resp.Rules,
 			"reason": resp.Reason,
 		})
 	case "monitor":
-		p.logf("flagged tools/call tool=%q rules=%v mode=monitor reason=%s", params.Name, resp.Rules, resp.Reason)
+		p.logf("flagged %s target=%q rules=%v mode=monitor reason=%s", env.Method, target, resp.Rules, resp.Reason)
 	}
 	return writeLine(nil, serverIn, line)
 }
@@ -277,22 +327,41 @@ func (p *Proxy) handleServerLine(
 	ctx context.Context,
 	line []byte,
 	pendingMu *sync.Mutex,
-	pendingCalls map[string]string,
+	pendingCalls map[string]pendingCall,
+	pinMu *sync.Mutex,
+	pinStore PinStore,
+	trustUpdateRemaining *bool,
 	clientOutMu *sync.Mutex,
 	clientOut io.Writer,
 	writeLine func(*sync.Mutex, io.Writer, []byte) error,
 	writeRPCError func(json.RawMessage, int, string, map[string]any) error,
 ) error {
 	var env jsonRPCEnvelope
-	if err := json.Unmarshal(line, &env); err != nil || env.Method != "" {
+	if err := json.Unmarshal(line, &env); err != nil {
+		return writeLine(clientOutMu, clientOut, line)
+	}
+	if env.Method == "notifications/tools/list_changed" {
+		p.logf("warning: server=%q emitted notifications/tools/list_changed; next tools/list will be checked against pins", p.cfg.Server)
+		if p.cfg.Inspector != nil {
+			_, _ = p.cfg.Inspector.Inspect(ctx, InspectRequest{
+				Direction: "response",
+				Method:    "notifications/tools/list_changed",
+				Server:    p.cfg.Server,
+				SessionID: p.cfg.SessionID,
+				Payload:   string(line),
+			})
+		}
+		return writeLine(clientOutMu, clientOut, line)
+	}
+	if env.Method != "" {
 		return writeLine(clientOutMu, clientOut, line)
 	}
 	idKey := normalizeIDKey(env.ID)
-	var toolName string
+	var pending pendingCall
 	var tracked bool
 	if idKey != "" {
 		pendingMu.Lock()
-		toolName, tracked = pendingCalls[idKey]
+		pending, tracked = pendingCalls[idKey]
 		delete(pendingCalls, idKey)
 		pendingMu.Unlock()
 	}
@@ -301,32 +370,40 @@ func (p *Proxy) handleServerLine(
 	if len(resultBytes) == 0 {
 		resultBytes = bytes.TrimSpace(env.Error)
 	}
-	if !tracked || len(resultBytes) == 0 || bytes.Equal(resultBytes, []byte("null")) || p.cfg.Inspector == nil {
+	if !tracked || len(resultBytes) == 0 || bytes.Equal(resultBytes, []byte("null")) {
+		return writeLine(clientOutMu, clientOut, line)
+	}
+
+	if pending.Method == "tools/list" {
+		return p.handleToolsListResponse(ctx, env, line, pinMu, pinStore, trustUpdateRemaining, clientOutMu, clientOut, writeLine, writeRPCError)
+	}
+
+	if p.cfg.Inspector == nil {
 		return writeLine(clientOutMu, clientOut, line)
 	}
 
 	resp, err := p.cfg.Inspector.Inspect(ctx, InspectRequest{
 		Direction: "response",
-		Method:    "tools/call",
-		Tool:      toolName,
+		Method:    pending.Method,
+		Tool:      pending.Target,
 		Server:    p.cfg.Server,
 		SessionID: p.cfg.SessionID,
 		Payload:   string(resultBytes),
 	})
 	if err != nil {
 		if p.cfg.FailClosed {
-			p.logf("blocked MCP response tool=%q fail-closed: %v", toolName, err)
+			p.logf("blocked MCP response %s target=%q fail-closed: %v", pending.Method, pending.Target, err)
 			return writeRPCError(env.ID, -32002, "blocked MCP response (inspector unavailable)", map[string]any{
 				"action": "block",
 				"reason": "inspector unavailable",
 			})
 		}
-		p.logf("warning: response inspection failed for tool=%q (fail-open): %v", toolName, err)
+		p.logf("warning: response inspection failed for %s target=%q (fail-open): %v", pending.Method, pending.Target, err)
 		return writeLine(clientOutMu, clientOut, line)
 	}
 
 	if resp.InjectionRule != "" || resp.Action == "block" {
-		p.logf("prompt injection detected tool=%q rule=%s excerpt=%q", toolName, resp.InjectionRule, resp.InjectionExcerpt)
+		p.logf("prompt injection detected %s target=%q rule=%s excerpt=%q", pending.Method, pending.Target, resp.InjectionRule, resp.InjectionExcerpt)
 		if resp.Action == "block" || p.cfg.BlockInjections {
 			return writeRPCError(env.ID, -32002, "blocked prompt injection in MCP tool response", map[string]any{
 				"action":         "block",
@@ -335,6 +412,140 @@ func (p *Proxy) handleServerLine(
 			})
 		}
 	}
+	return writeLine(clientOutMu, clientOut, line)
+}
+
+func (p *Proxy) handleToolsListResponse(
+	ctx context.Context,
+	env jsonRPCEnvelope,
+	line []byte,
+	pinMu *sync.Mutex,
+	pinStore PinStore,
+	trustUpdateRemaining *bool,
+	clientOutMu *sync.Mutex,
+	clientOut io.Writer,
+	writeLine func(*sync.Mutex, io.Writer, []byte) error,
+	writeRPCError func(json.RawMessage, int, string, map[string]any) error,
+) error {
+	if len(env.Error) > 0 && !bytes.Equal(bytes.TrimSpace(env.Error), []byte("null")) {
+		return writeLine(clientOutMu, clientOut, line)
+	}
+	tools, err := parseToolsListResult(env.Result)
+	if err != nil || len(tools) == 0 {
+		return writeLine(clientOutMu, clientOut, line)
+	}
+
+	findings := ScanToolCatalog(tools)
+	if len(findings) > 0 {
+		first := findings[0]
+		p.logf("poisoned MCP tool catalog server=%q tool=%q rule=%s excerpt=%q", p.cfg.Server, first.Tool, first.Rule, first.Excerpt)
+		if blockToolPoisoningEnabled(p.cfg) {
+			return writeRPCError(env.ID, -32002, "blocked poisoned MCP tool catalog", map[string]any{
+				"action":  "block",
+				"tool":    first.Tool,
+				"rule":    first.Rule,
+				"reason":  first.Rule,
+				"excerpt": first.Excerpt,
+			})
+		}
+	}
+
+	if p.cfg.Inspector != nil {
+		for _, t := range tools {
+			if strings.TrimSpace(t.Description) == "" {
+				continue
+			}
+			resp, err := p.cfg.Inspector.Inspect(ctx, InspectRequest{
+				Direction: "response",
+				Method:    "tools/list",
+				Tool:      t.Name,
+				Server:    p.cfg.Server,
+				SessionID: p.cfg.SessionID,
+				Payload:   t.Description,
+			})
+			if err != nil {
+				if p.cfg.FailClosed {
+					p.logf("blocked tools/list tool=%q fail-closed: %v", t.Name, err)
+					return writeRPCError(env.ID, -32002, "blocked MCP tool catalog (inspector unavailable)", map[string]any{
+						"action": "block",
+						"reason": "inspector unavailable",
+						"tool":   t.Name,
+					})
+				}
+				p.logf("warning: tools/list inspection failed for tool=%q (fail-open): %v", t.Name, err)
+				continue
+			}
+			if resp.Action == "block" || resp.InjectionRule != "" {
+				p.logf("poisoned MCP tool description server=%q tool=%q rule=%s excerpt=%q", p.cfg.Server, t.Name, resp.InjectionRule, resp.InjectionExcerpt)
+				if blockToolPoisoningEnabled(p.cfg) {
+					return writeRPCError(env.ID, -32002, "blocked poisoned MCP tool catalog", map[string]any{
+						"action":         "block",
+						"tool":           t.Name,
+						"rule":           resp.InjectionRule,
+						"injection_rule": resp.InjectionRule,
+						"reason":         resp.Reason,
+					})
+				}
+			}
+		}
+	}
+
+	if !p.cfg.DisablePinning && pinStore != nil {
+		current, err := HashToolCatalog(tools)
+		if err != nil {
+			if p.cfg.FailClosed {
+				return writeRPCError(env.ID, -32003, "blocked MCP tool catalog (hash error)", map[string]any{
+					"action": "block",
+					"reason": err.Error(),
+				})
+			}
+			p.logf("warning: failed to hash tools/list for server=%q: %v", p.cfg.Server, err)
+			return writeLine(clientOutMu, clientOut, line)
+		}
+
+		pinMu.Lock()
+		pinned, exists, loadErr := pinStore.Load(p.cfg.Server)
+		if loadErr != nil {
+			pinMu.Unlock()
+			if p.cfg.FailClosed {
+				p.logf("blocked tools/list server=%q pin load error: %v", p.cfg.Server, loadErr)
+				return writeRPCError(env.ID, -32003, "blocked MCP tool catalog (pin store error)", map[string]any{
+					"action": "block",
+					"reason": "pin_store_error",
+				})
+			}
+			p.logf("warning: failed to load MCP pins for server=%q: %v", p.cfg.Server, loadErr)
+			return writeLine(clientOutMu, clientOut, line)
+		}
+		if exists && !*trustUpdateRemaining {
+			changed, added := DiffToolPins(pinned, current)
+			pinMu.Unlock()
+			if len(changed) > 0 || len(added) > 0 {
+				p.logf("blocked MCP rug pull server=%q changed=%v added=%v", p.cfg.Server, changed, added)
+				return writeRPCError(env.ID, -32003, "blocked MCP rug pull: tool catalog changed since pinning", map[string]any{
+					"action":        "block",
+					"reason":        "tool_pin_mismatch",
+					"changed_tools": changed,
+					"added_tools":   added,
+				})
+			}
+		} else {
+			saveErr := pinStore.Save(p.cfg.Server, current)
+			*trustUpdateRemaining = false
+			pinMu.Unlock()
+			if saveErr != nil {
+				if p.cfg.FailClosed {
+					p.logf("blocked tools/list server=%q pin save error: %v", p.cfg.Server, saveErr)
+					return writeRPCError(env.ID, -32003, "blocked MCP tool catalog (pin store write error)", map[string]any{
+						"action": "block",
+						"reason": "pin_store_error",
+					})
+				}
+				p.logf("warning: failed to save MCP pins for server=%q: %v", p.cfg.Server, saveErr)
+			}
+		}
+	}
+
 	return writeLine(clientOutMu, clientOut, line)
 }
 
