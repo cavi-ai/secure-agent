@@ -6,6 +6,7 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/safefile"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // WriteCwdOverrides renders the hook-readable per-project policy file from
@@ -22,10 +23,29 @@ func WriteCwdOverrides(path string, overrides []CwdOverride) error {
 			return fmt.Errorf("create overrides dir: %w", err)
 		}
 	}
-	if overrides == nil {
-		overrides = []CwdOverride{}
+	norm := make([]CwdOverride, 0, len(overrides))
+	for _, ov := range overrides {
+		rules := ov.Rules
+		if rules == nil {
+			rules = map[string]string{}
+		}
+		var hosts []string
+		if len(ov.AllowedEgressHosts) > 0 {
+			hosts = make([]string, 0, len(ov.AllowedEgressHosts))
+			for _, h := range ov.AllowedEgressHosts {
+				if trimmed := strings.ToLower(strings.TrimSpace(h)); trimmed != "" {
+					hosts = append(hosts, trimmed)
+				}
+			}
+		}
+		norm = append(norm, CwdOverride{
+			CwdPrefix:          ov.CwdPrefix,
+			Rules:              rules,
+			CapabilityProfile:  strings.TrimSpace(ov.CapabilityProfile),
+			AllowedEgressHosts: hosts,
+		})
 	}
-	data, err := json.MarshalIndent(overrides, "", "  ")
+	data, err := json.MarshalIndent(norm, "", "  ")
 	if err != nil {
 		return err
 	}

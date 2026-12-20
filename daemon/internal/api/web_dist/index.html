@@ -609,11 +609,21 @@
                 <div class="empty"><svg class="icon"><use href="#i-shield"/></svg><span>No egress inspected yet — traffic is scanned as your agents run</span></div>
               </div>
             </section>
+            <section class="panel" id="protection-local-models-panel" aria-labelledby="protection-local-models-title">
+              <div class="panel-head">
+                <h2 id="protection-local-models-title"><svg class="icon"><use href="#i-server"/></svg>Local model servers</h2>
+              </div>
+              <p class="policy-effect">Inspect local Ollama, MLX, and llama.cpp listeners and request activity.</p>
+              <div class="local-service-actions">
+                <button type="button" class="btn btn-ghost btn-sm" data-action="local-services-open">Check local model servers</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-action="local-inference-open">Local inference activity</button>
+              </div>
+            </section>
             <section class="panel" id="protection-isolation-panel" aria-labelledby="protection-isolation-title">
               <div class="panel-head">
                 <h2 id="protection-isolation-title"><svg class="icon"><use href="#i-terminal"/></svg>Session sandbox &amp; MCP proxy</h2>
               </div>
-              <p class="policy-effect">Use the macOS sandbox to restrict access to credential directories and route network traffic through the local proxy. The MCP proxy inspects tool calls and responses for stdio MCP servers.</p>
+              <p class="policy-effect">Use the macOS sandbox to restrict access to credential directories and route network traffic through the local proxy. The MCP proxy inspects tool calls and responses and pins the first clean tool catalog by default.</p>
               <div class="panel-body">
                 <div class="mute-row"><code>secure-agent run --sandbox -- claude</code><button type="button" class="btn btn-ghost btn-sm" data-action="agent-copy" data-text="secure-agent run --sandbox -- claude">Copy</button></div>
                 <div class="mute-row"><code>secure-agent mcp-proxy --server '&lt;name&gt;' -- '&lt;mcp-command&gt;'</code><button type="button" class="btn btn-ghost btn-sm" data-action="agent-copy" data-text="secure-agent mcp-proxy --server '&lt;name&gt;' -- '&lt;mcp-command&gt;'">Copy</button></div>

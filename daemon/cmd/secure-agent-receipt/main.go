@@ -14,8 +14,16 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "retain" {
+		if err := integrity.Retain(os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, "could not retain signed receipts:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) != 3 {
 		fmt.Fprintln(os.Stderr, "usage: secure-agent-receipt <signing-key.pem> <journal.jsonl> < result.json")
+		fmt.Fprintln(os.Stderr, "       secure-agent-receipt retain <policy.json> <worktree-id>")
 		os.Exit(2)
 	}
 	if err := issue(os.Args[1], os.Args[2], os.Stdin); err != nil {

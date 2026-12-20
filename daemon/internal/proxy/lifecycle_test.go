@@ -187,7 +187,7 @@ func TestOwnConnectionRejectsAfterCloseConnections(t *testing.T) {
 	}
 }
 
-func startRouteProxyWithUpstreamCA(t *testing.T, upstreamCert *x509.Certificate) (*ProxyServer, string, *x509.CertPool) {
+func startRouteProxyWithUpstreamCA(t *testing.T, upstreamCert *x509.Certificate, broker *CredentialBroker) (*ProxyServer, string, *x509.CertPool) {
 	t.Helper()
 	tok := loadTestToken(t)
 	dir := t.TempDir()
@@ -199,6 +199,7 @@ func startRouteProxyWithUpstreamCA(t *testing.T, upstreamCert *x509.Certificate)
 	ps := NewProxyServer(0, bus.New(16), caMgr, testProxyEngine(t, "monitor"))
 	ps.allowLoopbackForTest = true
 	ps.SetInspectHosts([]string{"127.0.0.1"})
+	ps.SetCredentialBroker(broker)
 	upstreamRoots := x509.NewCertPool()
 	upstreamRoots.AddCert(upstreamCert)
 	ps.upstreamRootCAs = upstreamRoots
@@ -239,7 +240,7 @@ func TestInspectedConnectReusesUpstreamTLSAndRedialsIdleClose(t *testing.T) {
 	backend.StartTLS()
 	defer backend.Close()
 
-	ps, tok, proxyRoots := startRouteProxyWithUpstreamCA(t, backend.Certificate())
+	ps, tok, proxyRoots := startRouteProxyWithUpstreamCA(t, backend.Certificate(), nil)
 	proxyURL, _ := url.Parse(fmt.Sprintf("http://inspect:%s@127.0.0.1:%d", tok, ps.Port()))
 	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL), TLSClientConfig: &tls.Config{RootCAs: proxyRoots}, MaxIdleConnsPerHost: 1}
 	defer transport.CloseIdleConnections()

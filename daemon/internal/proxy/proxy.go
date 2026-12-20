@@ -89,6 +89,7 @@ type ProxyServer struct {
 	// inspectHosts are the hosts an inspect-mode CONNECT is decrypted for;
 	// every other CONNECT is tunneled. Set once before Serve.
 	inspectHosts    map[string]bool
+	broker          *CredentialBroker
 	upstreamRootCAs *x509.CertPool // test seam: nil uses system roots
 	// egressGate decides each routed request before it is tunneled,
 	// decrypted or forwarded. Set once before Serve; nil admits all.
@@ -178,7 +179,8 @@ func (ps *ProxyServer) SetInspectHosts(hosts []string) {
 // inspects reports whether a CONNECT target (host:port) is decrypted for an
 // inspect-mode client.
 func (ps *ProxyServer) inspects(hostPort string) bool {
-	return ps.inspectHosts[strings.ToLower(splitHostOnly(hostPort))]
+	return ps.inspectHosts[strings.ToLower(splitHostOnly(hostPort))] ||
+		(ps.broker != nil && ps.inspectHosts[normalizeBrokerHost(hostPort)])
 }
 
 // RouteStats counts the CONNECTs the proxy served since start: tunneled
@@ -487,6 +489,9 @@ func (ps *ProxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 		req = req.WithContext(r.Context())
 
 		blocked, detail := ps.inspectRequest(req, host)
+		if !blocked {
+			blocked, detail = ps.applyCredentialBroker(req, host)
+		}
 		if blocked {
 			// A captured body is already drained on the wire. If capture was
 			// incomplete, close the tunnel before closing its unread source.
@@ -687,6 +692,9 @@ func (ps *ProxyServer) inspectAndForwardHTTP(w http.ResponseWriter, r *http.Requ
 	}
 
 	blocked, detail := ps.inspectRequest(r, host)
+	if !blocked {
+		blocked, detail = ps.applyCredentialBroker(r, host)
+	}
 	if r.Body != nil {
 		defer r.Body.Close()
 	}
@@ -727,6 +735,37 @@ func (ps *ProxyServer) inspectAndForwardHTTP(w http.ResponseWriter, r *http.Requ
 	pc := &prefixCapture{cap: scanCap}
 	_, _ = io.Copy(idleResponseWriter{w}, io.TeeReader(resp.Body, pc))
 	ps.scanForInjection(pc.buf, host)
+}
+
+// SetCredentialBroker installs a zero-trust credential broker and ensures its
+// authorized hosts are decrypted for header substitution.
+func (ps *ProxyServer) SetCredentialBroker(b *CredentialBroker) {
+	ps.broker = b
+	if b == nil {
+		return
+	}
+	if ps.inspectHosts == nil {
+		ps.inspectHosts = make(map[string]bool)
+	}
+	for _, h := range b.AllowedHosts() {
+		ps.inspectHosts[h] = true
+	}
+}
+
+func (ps *ProxyServer) applyCredentialBroker(r *http.Request, host string) (bool, string) {
+	if ps.broker == nil {
+		return false, ""
+	}
+	var bodySample []byte
+	if ib, ok := r.Body.(*inspectionBody); ok && ib.spool != nil {
+		bodySample, _ = io.ReadAll(io.LimitReader(ib.spool.reader(), scanCap))
+	}
+	_, blocked, name := ps.broker.Apply(r, host, bodySample)
+	if blocked {
+		ps.publishHit(host, "proxy-credential-broker:"+name)
+		return true, fmt.Sprintf("brokered credential %q requires an authorized HTTPS destination", name)
+	}
+	return false, ""
 }
 
 func (ps *ProxyServer) inspectRequest(r *http.Request, host string) (bool, string) {

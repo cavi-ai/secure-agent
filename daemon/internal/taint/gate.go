@@ -17,6 +17,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
+	"github.com/cavi-ai/secure-agent/daemon/internal/hostid"
 )
 
 // Rule is the hook's guard rule for egress after untrusted input.
@@ -82,7 +85,7 @@ type Gate struct {
 	ModesPath        string
 	CwdOverridesPath string
 	CategoriesPath   string
-	// Exempt hosts are never refused.
+	// Exempt hosts bypass the taint rule. Workspace capability limits still apply.
 	Exempt map[string]bool
 	// ClientPID names the process holding the client end of a connection.
 	ClientPID func(ctx context.Context, remoteAddr string) (int32, error)
@@ -96,22 +99,30 @@ type Session struct {
 	ID, Workspace string
 }
 
-// Check decides one connection to target (host or host:port) while any
-// session has a taint record. A client process it cannot identify takes the
-// workspace-free mode; one in no tainted session passes; a root hosting
-// several sessions takes the strictest mode among its tainted ones.
+// Check applies workspace capability limits and taint rules to one routed
+// connection. A shared process takes the strictest verdict among its sessions.
 func (g *Gate) Check(ctx context.Context, remoteAddr, target string) Verdict {
 	host := target
 	if h, _, err := net.SplitHostPort(target); err == nil {
 		host = h
 	}
 	host = strings.ToLower(strings.Trim(host, "[]"))
-	if host == "" || g.Exempt[host] || !g.anyRecord() {
+	if host == "" {
+		return Verdict{}
+	}
+	exempt := g.Exempt[host]
+	entries := loadCwdOverrides(g.CwdOverridesPath)
+	hasBudget := hasCapabilityEnforced(entries)
+	if exempt && !hasBudget {
+		return Verdict{}
+	}
+	hasTaint := g.anyRecord()
+	if !hasTaint && !hasBudget {
 		return Verdict{}
 	}
 	p := policy{
 		overrides:  loadModes(g.ModesPath),
-		entries:    loadCwdOverrides(g.CwdOverridesPath),
+		entries:    entries,
 		categories: loadCategories(g.CategoriesPath),
 	}
 	pid, err := g.ClientPID(ctx, remoteAddr)
@@ -127,8 +138,28 @@ func (g *Gate) Check(ctx context.Context, remoteAddr, target string) Verdict {
 		if sess.ID == "" {
 			continue
 		}
+		entry, _ := cwdEntry(entries, sess.Workspace)
+		hostAllowed := hostMatchesAllowed(host, entry.allowedEgressHosts)
+		if !hostAllowed && (entry.capabilityProfile == config.CapabilityProfileReadOnly || len(entry.allowedEgressHosts) > 0) {
+			detail := fmt.Sprintf("%s outside allowed_egress_hosts for workspace", host)
+			if entry.capabilityProfile == config.CapabilityProfileReadOnly {
+				detail = fmt.Sprintf("%s denied by workspace capability profile (read-only)", host)
+			}
+			out = Verdict{Mode: "deny", SessionID: sess.ID, Detail: detail}
+			break
+		}
+		if !hasTaint {
+			continue
+		}
 		rec, tainted := g.record(sess.ID)
 		if !tainted {
+			continue
+		}
+		if entry.capabilityProfile == config.CapabilityProfileLocalDev && !hostAllowed {
+			out = Verdict{Mode: "deny", SessionID: sess.ID, Detail: fmt.Sprintf("%s denied by workspace capability profile (local-dev) after untrusted content (%s)", host, rec.source)}
+			break
+		}
+		if exempt {
 			continue
 		}
 		mode := p.mode(sess.Workspace, rec.injected)
@@ -136,7 +167,7 @@ func (g *Gate) Check(ctx context.Context, remoteAddr, target string) Verdict {
 			out = Verdict{Mode: mode, SessionID: sess.ID, Detail: fmt.Sprintf("%s after untrusted content (%s)", host, rec.source)}
 		}
 	}
-	if pid == 0 {
+	if pid == 0 && hasTaint && !exempt {
 		if source, injected, ok := g.anyTaint(); ok {
 			out = Verdict{Mode: p.modeFor(nil, injected), Detail: fmt.Sprintf("%s from a client the proxy could not identify while a session holds untrusted content (%s)", host, source)}
 		}
@@ -320,23 +351,58 @@ func (p policy) modeFor(cwd map[string]string, injected bool) string {
 }
 
 type cwdOverride struct {
-	prefix string
-	rules  map[string]string
+	prefix             string
+	rules              map[string]string
+	capabilityProfile  string
+	allowedEgressHosts []string
+}
+
+func cwdEntry(entries []cwdOverride, workspace string) (cwdOverride, bool) {
+	if workspace == "" {
+		return cwdOverride{}, false
+	}
+	cwd := filepath.Clean(workspace)
+	for _, e := range entries {
+		if e.prefix != "" && (cwd == e.prefix || strings.HasPrefix(cwd, strings.TrimSuffix(e.prefix, string(os.PathSeparator))+string(os.PathSeparator))) {
+			return e, true
+		}
+	}
+	return cwdOverride{}, false
 }
 
 // cwdModes returns the rules of the first overlay whose prefix contains
 // workspace, or none.
 func cwdModes(entries []cwdOverride, workspace string) map[string]string {
-	if workspace == "" {
-		return nil
-	}
-	cwd := filepath.Clean(workspace)
-	for _, e := range entries {
-		if e.prefix != "" && (cwd == e.prefix || strings.HasPrefix(cwd, strings.TrimSuffix(e.prefix, string(os.PathSeparator))+string(os.PathSeparator))) {
-			return e.rules
-		}
+	if e, ok := cwdEntry(entries, workspace); ok {
+		return e.rules
 	}
 	return nil
+}
+
+func hasCapabilityEnforced(entries []cwdOverride) bool {
+	for _, e := range entries {
+		if e.capabilityProfile != "" || len(e.allowedEgressHosts) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func hostMatchesAllowed(host string, allowed []string) bool {
+	target := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if target == "" {
+		return false
+	}
+	for _, raw := range allowed {
+		a := strings.ToLower(strings.Trim(strings.TrimSpace(raw), "[]"))
+		if a == "" {
+			continue
+		}
+		if hostid.HostMatches(target, a) {
+			return true
+		}
+	}
+	return false
 }
 
 // loadModes reads the global override file: missing is none, unreadable or
@@ -362,13 +428,42 @@ func loadCwdOverrides(path string) []cwdOverride {
 	}
 	var raw []map[string]any
 	if err != nil || json.Unmarshal(data, &raw) != nil {
-		return []cwdOverride{{prefix: string(os.PathSeparator), rules: map[string]string{"*": "deny"}}}
+		return []cwdOverride{{prefix: string(os.PathSeparator), rules: map[string]string{"*": "deny"}, capabilityProfile: config.CapabilityProfileReadOnly}}
 	}
 	out := make([]cwdOverride, 0, len(raw))
 	for _, e := range raw {
 		prefix, _ := e["cwd_prefix"].(string)
 		rules, _ := e["rules"].(map[string]any)
-		out = append(out, cwdOverride{prefix: expandPath(prefix), rules: modeMap(rules)})
+		ov := cwdOverride{prefix: expandPath(prefix), rules: modeMap(rules)}
+		profile, validProfile := e["capability_profile"].(string)
+		ov.capabilityProfile = strings.TrimSpace(profile)
+		if e["capability_profile"] == nil {
+			validProfile = true
+		}
+		switch ov.capabilityProfile {
+		case "", config.CapabilityProfileReadOnly, config.CapabilityProfileLocalDev, config.CapabilityProfileRelease:
+		default:
+			validProfile = false
+		}
+		list, validHosts := e["allowed_egress_hosts"].([]any)
+		if e["allowed_egress_hosts"] == nil {
+			validHosts = true
+		}
+		for _, item := range list {
+			h, ok := item.(string)
+			h = strings.ToLower(strings.TrimSpace(h))
+			if !ok || h == "" {
+				validHosts = false
+				break
+			}
+			ov.allowedEgressHosts = append(ov.allowedEgressHosts, h)
+		}
+		if !validProfile || !validHosts {
+			ov.capabilityProfile = config.CapabilityProfileReadOnly
+			ov.rules["*"] = "deny"
+			ov.allowedEgressHosts = nil
+		}
+		out = append(out, ov)
 	}
 	return out
 }

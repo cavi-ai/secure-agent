@@ -52,8 +52,26 @@ func SessionMarkdown(rep store.SessionReport) string {
 		}
 		for _, r := range p.Records {
 			fmt.Fprintf(&b, "\n%s · %s · %s · revision %d\n", mdCode(r.Project), mdCode(r.Candidate.ID), mdText(r.Decision), r.Revision)
+			if r.Assurance != "" {
+				fmt.Fprintf(&b, "- Evidence · %s\n", mdText(strings.ReplaceAll(r.Assurance, "_", " ")))
+			}
 			for _, reason := range append(append([]string{}, r.Reasons...), r.Gaps...) {
 				fmt.Fprintf(&b, "- %s\n", mdText(strings.ReplaceAll(reason, "_", " ")))
+			}
+			if r.Advisory != "" {
+				fmt.Fprintf(&b, "- Final message · %s · no run identified\n", mdText(strings.ReplaceAll(r.Advisory, "_", " ")))
+			}
+			if h := r.Hosted; h != nil {
+				for _, j := range h.Jobs {
+					fmt.Fprintf(&b, "- %s · %s · %s · %s\n", mdText(h.Provider), mdCode(j.Name), mdText(j.Result), h.Checked.UTC().Format(time.RFC3339))
+				}
+			}
+			for _, s := range r.Signals {
+				location := s.Side
+				if s.Line > 0 {
+					location += fmt.Sprintf(" line %d", s.Line)
+				}
+				fmt.Fprintf(&b, "- %s (%d) · %s · %s\n", mdText(strings.ReplaceAll(s.Kind, "_", " ")), s.Count, mdCode(s.FileID), mdText(location))
 			}
 			for _, c := range r.Checks {
 				fmt.Fprintf(&b, "- %s · %s · %d/%d passed, %d failed, %d skipped · run %s attempt %d · claim %s\n", mdCode(c.ID), mdText(c.Result), c.Passed, c.Required, c.Failed, c.Skipped, mdCode(c.Run), c.Attempt, mdText(c.Claim))

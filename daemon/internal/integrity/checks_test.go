@@ -45,6 +45,38 @@ func TestSubjectChanges(t *testing.T) {
 	if err != nil || after.Digest == s.Digest || after.Staged != 1 || after.Unstaged != 1 || after.Protected[digest("test.txt")] == s.Protected[digest("test.txt")] {
 		t.Fatalf("%+v %v", after, err)
 	}
+	write("test_guard.py", "def test_guard():\n    assert private_value\n    assert second\n")
+	run("add", "test_guard.py")
+	run("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Add guard")
+	write("test_guard.py", "def test_guard():\n    assert second\n")
+	p, err = Discover(t.Context(), dir, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := Inspect(t.Context(), p, "HEAD")
+	if err != nil || record.Decision != "review" || len(record.Signals) != 1 || record.Signals[0].Line != 2 || record.Signals[0].Kind != "assertions_removed" || record.LocalPaths[record.Signals[0].FileID] != "test_guard.py" {
+		t.Fatalf("%+v %v", record, err)
+	}
+	body, err := json.Marshal(record)
+	if err != nil || strings.Contains(string(body), "test_guard.py") || strings.Contains(string(body), "private_value") || strings.Contains(string(body), dir) {
+		t.Fatal("local evidence escaped")
+	}
+	t.Setenv("SECURE_AGENT_INTEGRITY_POLICY", filepath.Join(dir, "policy.json"))
+	if Enroll(p) == nil {
+		t.Fatal("enrolled inside the checkout")
+	}
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SECURE_AGENT_INTEGRITY_POLICY", filepath.Join(parent, "policy.json"))
+	if err := Enroll(p); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := policies(PolicyPath())
+	if err != nil || len(ps) != 1 || !ps[0].Observe || !ps[0].Claims || Enroll(p) == nil {
+		t.Fatalf("invalid enrollment or overwrite: %v", err)
+	}
 }
 
 func TestCheckAndClaim(t *testing.T) {

@@ -11,15 +11,19 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 )
 
 type Snapshot struct {
+	Signals   []Signal          `json:"signals,omitempty"`
+	Limited   bool              `json:"limited,omitempty"`
 	Head      string            `json:"head"`
 	Digest    string            `json:"digest"`
 	Staged    int               `json:"staged"`
@@ -40,7 +44,19 @@ var errCapture = errors.New("project snapshot incomplete")
 func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false"}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0"}
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0"}
+	// Honor the user's global ignore list when discovering untracked files.
+	// In particular, editor configuration may contain local credentials.
+	if slices.Contains(args, "--exclude-standard") {
+		if home, err := os.UserHomeDir(); err == nil {
+			cmd.Env = append(cmd.Env, "HOME="+home)
+		}
+		if xdg := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(xdg) {
+			cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME="+xdg)
+		}
+	} else {
+		cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL=/dev/null")
+	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -60,7 +76,7 @@ func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 
 // Match a file against Git's blob identifier without invoking clean filters.
 // The separate SHA-256 manifest includes the index and untracked state.
-func fileID(ctx context.Context, root *os.Root, name string, remaining *int64, sha256Repo bool) (string, error) {
+func fileID(ctx context.Context, root *os.Root, name string, remaining *int64, sha256Repo bool, content *bytes.Buffer) (string, error) {
 	st, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return "missing", nil
@@ -82,7 +98,15 @@ func fileID(ctx context.Context, root *os.Root, name string, remaining *int64, s
 		h = sha256.New()
 	}
 	fmt.Fprintf(h, "blob %d\x00", st.Size())
-	n, err := io.Copy(h, io.LimitReader(f, st.Size()+1))
+	var dst io.Writer = h
+	if codeFile.MatchString(name) {
+		if st.Size() <= 1<<20 {
+			dst = io.MultiWriter(h, content)
+		} else {
+			content.WriteByte(0)
+		}
+	}
+	n, err := io.Copy(dst, io.LimitReader(f, st.Size()+1))
 	if err != nil || n != st.Size() {
 		return "", errCapture
 	}
@@ -119,9 +143,27 @@ func scan(ctx context.Context, p Policy) (Snapshot, error) {
 		return s, errCapture
 	}
 	s.Head = rev
-	tree, err := git(ctx, p.Root, "ls-tree", "-rz", rev)
+	base, err := readTree(ctx, p.Root, rev)
 	if err != nil {
 		return s, err
+	}
+	changes := comparison{base: maps.Clone(base)}
+	if p.base != "" && p.base != rev {
+		changes.base, err = readTree(ctx, p.Root, p.base)
+		if err != nil {
+			return s, err
+		}
+	}
+	return scanIndex(ctx, p, s, base, &changes)
+}
+
+func readTree(ctx context.Context, dir, rev string) (map[string]string, error) {
+	if !commitID.MatchString(rev) {
+		return nil, errCapture
+	}
+	tree, err := git(ctx, dir, "ls-tree", "-rz", rev)
+	if err != nil {
+		return nil, err
 	}
 	base := map[string]string{}
 	for row := range bytes.SplitSeq(tree, []byte{0}) {
@@ -130,10 +172,16 @@ func scan(ctx context.Context, p Policy) (Snapshot, error) {
 		}
 		info, name, ok := strings.Cut(string(row), "\t")
 		if !ok || !strings.Contains(info, " blob ") {
-			return s, errCapture
+			return nil, errCapture
 		}
 		base[name] = strings.Replace(info, " blob ", " ", 1)
 	}
+	return base, nil
+}
+
+func scanIndex(ctx context.Context, p Policy, s Snapshot, base map[string]string, changes *comparison) (Snapshot, error) {
+	rev := s.Head
+	var content bytes.Buffer
 	index, err := git(ctx, p.Root, "ls-files", "--stage", "-z")
 	if err != nil {
 		return s, err
@@ -178,7 +226,8 @@ func scan(ctx context.Context, p Policy) (Snapshot, error) {
 			if len(files) >= 50000 || !filepath.IsLocal(name) {
 				return s, errCapture
 			}
-			id, err := fileID(ctx, r, name, &remaining, len(rev) == 64)
+			content.Reset()
+			id, err := fileID(ctx, r, name, &remaining, len(rev) == 64, &content)
 			if err != nil {
 				return s, err
 			}
@@ -186,10 +235,15 @@ func scan(ctx context.Context, p Policy) (Snapshot, error) {
 				s.Unstaged++
 			}
 			files[name] = id
+			changes.compare(ctx, p, name, id, content.Bytes())
 			fmt.Fprintf(manifest, "%s\x00%s\x00", name, id)
 		}
 	}
 	s.Staged += len(base)
+	for _, name := range slices.Sorted(maps.Keys(changes.base)) {
+		changes.compare(ctx, p, name, "missing", nil)
+	}
+	changes.finish(&s)
 	s.Protected = map[string]string{}
 	for _, name := range p.Protected {
 		value, ok := files[name]

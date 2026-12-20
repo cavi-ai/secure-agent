@@ -189,12 +189,21 @@ type FleetConfig struct {
 	HeartbeatIntervalSec int `yaml:"heartbeat_interval_sec"`
 }
 
+// Capability profile names for per-workspace CaMeL-inspired capability budgets.
+const (
+	CapabilityProfileReadOnly = "read-only"
+	CapabilityProfileLocalDev = "local-dev"
+	CapabilityProfileRelease  = "release"
+)
+
 // CwdOverride pins one directory subtree to specific guard-rule modes — the
 // per-project policy layer (deny .env in the production repo, monitor
 // everywhere else). Written to guard-cwd-overrides.json for the hook to read.
 type CwdOverride struct {
-	CwdPrefix string            `yaml:"cwd_prefix"`
-	Rules     map[string]string `yaml:"rules"` // rule_id -> monitor|prompt|deny
+	CwdPrefix          string            `yaml:"cwd_prefix" json:"cwd_prefix"`
+	Rules              map[string]string `yaml:"rules" json:"rules"` // rule_id -> monitor|prompt|deny
+	CapabilityProfile  string            `yaml:"capability_profile,omitempty" json:"capability_profile,omitempty"`
+	AllowedEgressHosts []string          `yaml:"allowed_egress_hosts,omitempty" json:"allowed_egress_hosts,omitempty"`
 }
 
 // DirectoryGuardConfig configures the interactive filesystem guard (pillar 2).
@@ -372,6 +381,7 @@ type rawConfig struct {
 	ProxyCACertPath      string                `yaml:"proxy_ca_cert_path"`
 	ProxyCAKeyPath       string                `yaml:"proxy_ca_key_path"`
 	ProxyInspectHosts    []string              `yaml:"proxy_inspect_hosts"`
+	BrokeredSecrets      []BrokeredSecret      `yaml:"brokered_secrets"`
 	Firewall             FirewallConfig        `yaml:"firewall"`
 	DirectoryGuard       DirectoryGuardConfig  `yaml:"directory_guard"`
 	ResourceControl      ResourceControlConfig `yaml:"resource_control"`
@@ -410,6 +420,7 @@ type Config struct {
 	// ProxyInspectHosts are the hosts an inspect-mode client's CONNECTs are
 	// decrypted and scanned for; every other routed connection is tunneled.
 	ProxyInspectHosts []string
+	BrokeredSecrets   []BrokeredSecret
 	Firewall          FirewallConfig
 	DirectoryGuard    DirectoryGuardConfig
 	ResourceControl   ResourceControlConfig
@@ -572,6 +583,7 @@ func loadWithOverlayError(explicitPath string) (Config, error, error) {
 		ProxyCACertPath:      expandPath(raw.ProxyCACertPath),
 		ProxyCAKeyPath:       expandPath(raw.ProxyCAKeyPath),
 		ProxyInspectHosts:    raw.ProxyInspectHosts,
+		BrokeredSecrets:      expandBrokeredSecrets(raw.BrokeredSecrets),
 		Firewall:             raw.Firewall,
 		DirectoryGuard:       raw.DirectoryGuard,
 		ResourceControl:      raw.ResourceControl,
@@ -774,6 +786,19 @@ func (c Config) Validate() error {
 			return fmt.Errorf("system_agent.auto_review_excluded_rules must contain nonempty rule IDs")
 		}
 	}
+	for i, ov := range c.DirectoryGuard.CwdOverrides {
+		switch strings.TrimSpace(ov.CapabilityProfile) {
+		case "", CapabilityProfileReadOnly, CapabilityProfileLocalDev, CapabilityProfileRelease:
+		default:
+			return fmt.Errorf("directory_guard.cwd_overrides[%d].capability_profile must be read-only, local-dev, or release, got %q", i, ov.CapabilityProfile)
+		}
+		for _, host := range ov.AllowedEgressHosts {
+			h := strings.ToLower(strings.TrimSpace(host))
+			if h == "" || strings.ContainsAny(h, " \t\r\n/") || strings.Contains(h, "://") {
+				return fmt.Errorf("directory_guard.cwd_overrides[%d].allowed_egress_hosts contains invalid host %q", i, host)
+			}
+		}
+	}
 	return nil
 }
 
@@ -927,6 +952,34 @@ func expandPaths(paths []string) []string {
 	out := make([]string, len(paths))
 	for i, p := range paths {
 		out[i] = expandPath(p)
+	}
+	return out
+}
+
+// BrokeredSecret binds an agent-supplied placeholder to a credential in
+// SecretFile. The proxy substitutes it only in HTTPS headers for the exact
+// destination hosts in AllowedHosts.
+type BrokeredSecret struct {
+	Name         string   `yaml:"name"`
+	Placeholder  string   `yaml:"placeholder"`
+	SecretFile   string   `yaml:"secret_file"`
+	AllowedHosts []string `yaml:"allowed_hosts"`
+}
+
+func expandBrokeredSecrets(in []BrokeredSecret) []BrokeredSecret {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]BrokeredSecret, len(in))
+	for i, b := range in {
+		hosts := make([]string, len(b.AllowedHosts))
+		copy(hosts, b.AllowedHosts)
+		out[i] = BrokeredSecret{
+			Name:         b.Name,
+			Placeholder:  b.Placeholder,
+			SecretFile:   expandPath(b.SecretFile),
+			AllowedHosts: hosts,
+		}
 	}
 	return out
 }

@@ -486,6 +486,15 @@ func (s *buildState) buildProxy() {
 	if cfg.ProxyEnabled {
 		proxyServer = setupProxy(cfg, b, fw.Engine)
 		if proxyServer != nil {
+			if len(cfg.BrokeredSecrets) > 0 {
+				broker, err := proxy.LoadCredentialBroker(cfg.BrokeredSecrets)
+				if err != nil {
+					log.Printf("proxy: credential broker disabled due to invalid config: %v", err)
+				} else {
+					proxyServer.SetCredentialBroker(broker)
+					log.Printf("proxy: credential broker armed for %d host(s)", len(broker.AllowedHosts()))
+				}
+			}
 			proxyServer.SetEgressGate(egressGate(cfg, resolver).Check, func(ctx context.Context, v taint.Verdict) bool {
 				return s.askEgress != nil && s.askEgress(ctx, v)
 			})
@@ -1491,6 +1500,26 @@ func startTranscriptCollectors(d collectorDeps, run func(string, func(context.Co
 		if d.integrity.ClaimsEnabled() {
 			ts.OnClaim = d.integrity.Claim
 			ts.AcceptsClaim = d.integrity.AcceptsClaim
+			// Keep inference off the scanner's checkpoint path. At most one
+			// advisory request is in flight and no final text is queued.
+			busy := make(chan struct{}, 1)
+			ts.OnUnbound = func(id, text string, at time.Time) {
+				if d.advisorStk == nil || !d.integrity.UsesClassifier(id) {
+					return
+				}
+				select {
+				case busy <- struct{}{}:
+				default:
+					return
+				}
+				go func() {
+					defer func() { <-busy }()
+					result := d.advisorStk.Load().Sub.ClassifyDiscussion(c, "integrity", text)
+					if result.Available && result.Confidence >= 0.9 && (result.Choice == "reported_success" || result.Choice == "reported_failure") && d.integrity.UsesClassifier(id) {
+						d.integrity.Claim(id, integrity.Claim{At: at, Advisory: "inferred_" + result.Choice})
+					}
+				}()
+			}
 		}
 		ts.OnHookAccepted = st.NoteHookAccepted
 		ts.OnHookRejected = st.NoteHookRejected

@@ -75,6 +75,11 @@ func main() {
 		handleSessions(client)
 	case "session":
 		handleSession(client)
+	case "integrity":
+		if err := runIntegrity(client, os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, terminalSafe(err.Error()))
+			os.Exit(1)
+		}
 	case "hooks":
 		handleHooks()
 	case "doctor":
@@ -130,6 +135,8 @@ func printUsage() {
 	fmt.Println("                                           --tz: minutes east of UTC for --by day (default: this machine's offset)")
 	fmt.Println("  secure-agent sessions [--harness H] [--repo R] [--branch B] [--since D] [--status S] [--limit N]  List sessions (--json for the raw body)")
 	fmt.Println("  secure-agent session <id-or-prefix> [--follow-up [--inspect-permissions]] [--json]  Print report, follow-up, or linked saved permissions")
+	fmt.Println("  secure-agent integrity [--base ref] [--history N] [--enroll] [--json]  Review this checkout and its CI evidence")
+	fmt.Println("  secure-agent integrity verify --policy PATH --worktree ID --session ID --head SHA [--min-revision N]  Verify a handoff against archived receipts")
 	fmt.Println("  secure-agent hooks record --format codex|openclaw|hermes|opencode|record [--output path] [--durable]  Record forwarded hook completions from stdin as metadata")
 	fmt.Println("  secure-agent hooks wrap --harness codex [--script NAME] [--output path] -- COMMAND [ARGS...]  Run a configured hook unchanged and record its completion")
 	fmt.Println("  secure-agent doctor [--json]             Self-check: hooks, file telemetry, collectors, traces, sessions, pairing, pricing, retention, egress; exit 1 on any failure")

@@ -1484,13 +1484,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const key = routeKey({ tab: activeTab, sub: activeTab === 'protection' ? activeProtection : activeTab === 'system' ? activeSystemSub : activeSub });
     try { sessionStorage.setItem('sa.console-tab', key); } catch { /* private mode */ }
     if (!opts.skipHash && window.history.replaceState) {
-      history.replaceState(null, '', location.pathname + location.search + consoleRouteHash({ tab: activeTab, sub: activeTab === 'protection' ? activeProtection : activeTab === 'system' ? activeSystemSub : activeSub }));
+      history.replaceState(null, '', location.pathname + location.search + consoleRouteHash(r));
     }
     PANELS.forEach(([name]) => { if (panelOnScreen(name)) dirtyPanels.add(name); });
     renderDirty();
     if (activeTab === 'system') worktreeController.activate(activeSystemSub);
     if (activeTab === 'protection' && activeProtection === 'rules') loadPolicy();
     if (activeTab === 'agent' && from !== 'agent') agentPanel?.load();
+    if (activeTab === 'agent' && r.sub) agentPanel?.setPanel(r.sub === 'queue' ? 'queue' : '');
     requestAnimationFrame(syncSidebarControls);
     const focus = r.focus === 'attention' ? document.getElementById('attention-center') : group;
     if (focus && focus.scrollIntoView) focus.scrollIntoView({ behavior: 'auto', block: 'start' });

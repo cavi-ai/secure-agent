@@ -60,6 +60,7 @@ type SessionReport struct {
 	Turns                  int                         `json:"turns"`
 	ToolCalls              int                         `json:"tool_calls"`
 	ModelCalls             int                         `json:"model_calls"`
+	ModelProvider          string                      `json:"model_provider,omitempty"`
 	TokensIn               int64                       `json:"tokens_in"`
 	TokensOut              int64                       `json:"tokens_out"`
 	CostUSD                float64                     `json:"cost_usd"`
@@ -164,6 +165,21 @@ func readSessionReport(reader sessionReportReader, id string) (SessionReport, bo
 			}
 		case event.KindModelCall:
 			rep.ModelCalls++
+			// A client name does not identify the provider. Retain a label
+			// only when the observed calls agree, including missing labels.
+			provider := strings.ToLower(strings.TrimSpace(e.Provider))
+			switch provider {
+			case "anthropic", "openai", "google", "gemini", "mistral", "xai", "openrouter", "bedrock", "azure", "ollama":
+			case "":
+				provider = "unknown"
+			default:
+				provider = "other"
+			}
+			if rep.ModelCalls == 1 {
+				rep.ModelProvider = provider
+			} else if rep.ModelProvider != provider {
+				rep.ModelProvider = "mixed"
+			}
 			if !addReportInt64(&rep.TokensIn, e.TokensIn) || !addReportInt64(&rep.TokensOut, e.TokensOut) {
 				return SessionReport{}, false, errors.New("session report token total overflow")
 			}
@@ -266,7 +282,7 @@ func addReportInt64(sum *int64, value int64) bool {
 
 // sessionEventsSQL reads one session's events oldest first;
 // idx_events_session_time serves the order without a sort.
-var sessionEventsSQL = `SELECT kind, ts, COALESCE(path,''), COALESCE(remote_host,''), COALESCE(detail,''), tool, tool_status, duration_ms, model, tokens_in, tokens_out, cost_usd
+var sessionEventsSQL = `SELECT kind, ts, COALESCE(path,''), COALESCE(remote_host,''), COALESCE(detail,''), tool, tool_status, duration_ms, model, tokens_in, tokens_out, cost_usd, COALESCE(provider,'')
 		FROM events WHERE session_id = ? ORDER BY ` + memoryTimestampExpr("ts") + ` ASC, id ASC LIMIT ?`
 
 // sessionEventsOldestFirst reads up to reportEventCap of one session's events
@@ -305,7 +321,7 @@ func scanSessionEvents(ctx context.Context, rows *sql.Rows) ([]event.Event, erro
 		var durMs, tokIn, tokOut sql.NullInt64
 		var cost sql.NullFloat64
 		if err := rows.Scan(&kind, &ts, &e.Path, &e.RemoteHost, &e.Detail,
-			&tool, &toolStatus, &durMs, &modelName, &tokIn, &tokOut, &cost); err != nil {
+			&tool, &toolStatus, &durMs, &modelName, &tokIn, &tokOut, &cost, &e.Provider); err != nil {
 			return nil, err
 		}
 		e.Kind = event.Kind(kind)
