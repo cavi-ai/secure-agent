@@ -486,6 +486,15 @@ func (s *buildState) buildProxy() {
 	if cfg.ProxyEnabled {
 		proxyServer = setupProxy(cfg, b, fw.Engine)
 		if proxyServer != nil {
+			if len(cfg.BrokeredSecrets) > 0 {
+				broker, err := proxy.LoadCredentialBroker(cfg.BrokeredSecrets)
+				if err != nil {
+					log.Printf("proxy: credential broker disabled due to invalid config: %v", err)
+				} else {
+					proxyServer.SetCredentialBroker(broker)
+					log.Printf("proxy: credential broker armed for %d host(s)", len(broker.AllowedHosts()))
+				}
+			}
 			proxyServer.SetEgressGate(egressGate(cfg, resolver).Check, func(ctx context.Context, v taint.Verdict) bool {
 				return s.askEgress != nil && s.askEgress(ctx, v)
 			})
