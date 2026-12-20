@@ -289,8 +289,11 @@ func (m *Monitor) observe(ctx context.Context, p Policy, s model.Session, claim 
 			}
 		}
 	}
-	if claim != nil && p.Claims && !slices.Contains(state.Claims, *claim) {
-		if len(state.Claims) >= 64 {
+	if !p.Claims || prev.Policy != p.ID {
+		state.Claims = nil
+	}
+	if claim != nil && p.Claims && !claim.At.IsZero() && !claim.At.After(now) && !slices.Contains(state.Claims, *claim) {
+		if len(state.Claims) >= maxClaims {
 			state.Late = true
 			state.Claims = state.Claims[1:]
 		}
@@ -323,6 +326,9 @@ func (m *Monitor) observe(ctx context.Context, p Policy, s model.Session, claim 
 }
 
 func evaluate(p Policy, state State, id string, now time.Time) IntegrityRecord {
+	if state.Record.Revision > 0 && state.Record.Policy != p.ID {
+		state.Claims = nil
+	}
 	s := state.Current
 	r := IntegrityRecord{ID: recordID(id, p.Worktree), Assurance: "workspace", Project: p.Project, Worktree: p.Worktree, Base: state.Base.Head, Policy: p.ID,
 		Decision: "verified", Reasons: []string{}, Gaps: []string{}, Checks: []Check{}, Candidate: Candidate{"commit", s.Head}, Staged: s.Staged, Unstaged: s.Unstaged, Untracked: s.Untracked}

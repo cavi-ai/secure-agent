@@ -398,7 +398,31 @@ export interface Candidate {
   id: string;
 }
 
+export interface AttemptReport {
+  reported_at: string;
+  passed: number;
+  failed: number;
+  skipped: number;
+  assessment: string;
+  correction?: boolean;
+}
+
+export interface PriorAttempt {
+  run_id: string;
+  attempt: number;
+  finished_at: string;
+  result: string;
+  passed: number;
+  failed: number;
+  skipped: number;
+  reports?: AttemptReport[];
+}
+
 export interface Check {
+  finished_at?: string;
+  reports?: AttemptReport[];
+  previous_attempts?: PriorAttempt[];
+  omitted_attempts?: number;
   id: string;
   definition_id: string;
   environment_id: string;

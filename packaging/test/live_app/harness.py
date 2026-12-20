@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timedelta, timezone
 import http.client
 import json
@@ -110,12 +111,15 @@ class LiveAppHarness:
 
         alpha = self.repos_dir / "repo-alpha"
         _init_repo(alpha)
+        self.receipt_key = self.root / "fixture-key.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", self.receipt_key], check=True)
+        public = subprocess.check_output(["openssl", "pkey", "-in", self.receipt_key, "-pubout", "-outform", "DER"])
         # Enrolled checkout without a CI journal must never show a pass.
         policy = [{
             "root": str(alpha.resolve()), "project_id": "alpha", "worktree_id": "primary",
             "policy_id": "checks-v1", "journal": str((self.root / "ci.jsonl").resolve()),
             "receipt_archive": str((self.root / "archive.jsonl").resolve()),
-            "public_key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+            "public_key": base64.b64encode(public[-32:]).decode("ascii"),
             "required": [{"id": "unit", "definition_id": "suite-v1",
                           "environment_id": "runner", "tests": ["first", "second"]}],
         }]
@@ -140,6 +144,9 @@ class LiveAppHarness:
         _run_git(wt_open, "add", "feature.txt")
         _run_git(wt_open, "commit", "-m", "wip feature")
 
+        # Clutter fixtures must not change the candidate covered by CI.
+        with (alpha / ".git/info/exclude").open("a", encoding="utf-8") as excludes:
+            excludes.write("\n/.tmp/\n/.quarantine/\n")
         for name in (".tmp", ".quarantine"):
             d = alpha / name
             d.mkdir(parents=True, exist_ok=True)
@@ -176,6 +183,26 @@ worktrees:
 """,
             encoding="utf-8",
         )
+
+    def publish_retry(self) -> None:
+        """Sign the two test fixture outcomes with the real producer and retain both."""
+        producer = self.root / "secure-agent-receipt"
+        subprocess.run(["go", "build", "-o", producer, "./daemon/cmd/secure-agent-receipt"], cwd=REPO_ROOT, check=True)
+        alpha = self.repos_dir / "repo-alpha"
+        assert not _run_git(alpha, "status", "--porcelain"), "Expected a clean retry candidate"
+        head = _run_git(alpha, "rev-parse", "HEAD")
+        now = datetime.now(timezone.utc)
+        for attempt in (1, 2):
+            receipt = {
+                "project_id": "alpha", "policy_id": "checks-v1", "candidate": head, "id": "unit",
+                "definition_id": "suite-v1", "environment_id": "runner", "run_id": "build", "attempt": attempt,
+                "finished_at": _iso(now - timedelta(seconds=3 - attempt)), "expires_at": _iso(now + timedelta(hours=1)),
+                "conclusion": "passed", "passed": ["first"] if attempt == 1 else ["first", "second"],
+                "skipped": ["second"] if attempt == 1 else [], "failed": [],
+            }
+            subprocess.run([producer, self.receipt_key, self.root / "ci.jsonl"],
+                           input=json.dumps(receipt), text=True, check=True)
+        subprocess.run([producer, "retain", (self.root / "integrity.json").resolve(), "primary"], check=True)
 
     def _daemon_env(self) -> dict[str, str]:
         env = os.environ.copy()
