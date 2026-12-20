@@ -903,7 +903,7 @@ def test_non_dict_tool_input_is_malformed():
 
 def test_guard_rules_load_through_a_symlinked_hook():
     linked = tempfile.mkdtemp(prefix="secret-guard-link-")
-    for name in ("secret_guard.py", "guard_rules.py", "daemon_client.py", "activity_log.py", "injection_scan.py"):
+    for name in ("secret_guard.py", "guard_rules.py", "daemon_client.py", "capability_policy.py", "instruction_scanner.py", "activity_log.py", "injection_scan.py"):
         os.symlink(os.path.join(os.path.dirname(HOOK), name), os.path.join(linked, name))
     env = {**os.environ, "HOME": HOME, "SECURE_AGENT_ACTIVITY_LOG": os.path.join(HOME, "activity.jsonl")}
     p = subprocess.run([sys.executable, os.path.join(linked, "secret_guard.py")], input=json.dumps(bash("ls")),
@@ -2302,8 +2302,10 @@ def test_taint_of_expires_records_past_ttl():
 
 
 def test_evaluate_payload_and_guard_rules_seam():
+    import capability_policy
     import daemon_client
     import guard_rules
+    import instruction_scanner
 
     for sym in (
         "WRAPPERS", "SHELLS", "_WRAPPER_VALUE_OPTS",
@@ -2321,6 +2323,11 @@ def test_evaluate_payload_and_guard_rules_seam():
     ):
         assert hasattr(daemon_client, sym), f"daemon_client missing {sym}"
     assert secret_guard.daemon_client is daemon_client
+    for sym in ("CAPABILITY_PROFILES", "_OUTPUT_REDIRECT_RE", "_MUTATING_CMDS", "_GIT_MUTATING_SUBS", "_GH_MUTATING_ACTIONS"):
+        assert getattr(secret_guard, sym) is getattr(capability_policy, sym)
+    assert secret_guard._host_matches_any is capability_policy.host_matches_any
+    assert secret_guard._instruction_file is instruction_scanner.is_instruction_file
+    assert secret_guard.foreign_instructions is instruction_scanner.foreign_instructions
 
     sentinel = {"_sentinel": "preserve-me"}
     with in_process():

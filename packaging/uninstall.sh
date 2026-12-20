@@ -65,7 +65,7 @@ remove_hook_dir() {
   if [ -L "$dir/secret_guard.py" ] || grep -qxF "# secure-agent-hook: secret_guard" "$dir/secret_guard.py" 2>/dev/null; then
     had_guard=1
   fi
-  for hook in secret_guard guard_rules daemon_client injection_scan activity_log harness_guard; do
+  for hook in secret_guard guard_rules daemon_client capability_policy instruction_scanner injection_scan activity_log harness_guard; do
     remove_hook "${dir}/${hook}.py" "$hook"
   done
   if [ "$had_guard" -eq 1 ] && { [ -L "$dir/guard-rules.json" ] || [ -f "$dir/guard-rules.json" ]; }; then

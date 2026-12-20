@@ -82,7 +82,7 @@ extension SetupManager {
             }
         }
         for target in hookDirectories() where cleared.contains(target) {
-            for hook in ["secret_guard.py", "guard_rules.py", "daemon_client.py", "injection_scan.py", "activity_log.py", "harness_guard.py", "guard-rules.json"] {
+            for hook in ["secret_guard.py", "guard_rules.py", "daemon_client.py", "capability_policy.py", "instruction_scanner.py", "injection_scan.py", "activity_log.py", "harness_guard.py", "guard-rules.json"] {
                 try? fm.removeItem(atPath: "\(target)/\(hook)")
             }
         }
