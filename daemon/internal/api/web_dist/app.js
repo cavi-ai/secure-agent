@@ -351,8 +351,8 @@ document.addEventListener('DOMContentLoaded', () => {
         get sessionEnded() { return sessionEnded; },
         set sessionEnded(value) { sessionEnded = value; },
         get sessionWorkbench() { return sessionWorkbench; },
-        get sparkTimer() { return sparkTimer; },
-        set sparkTimer(value) { sparkTimer = value; },
+        get sparkTimer() { return sparkline.timer; },
+        set sparkTimer(value) { sparkline.timer = value; },
         get spendDayGen() { return spendDayGen; },
         set spendDayGen(value) { spendDayGen = value; },
         get spendGen() { return spendGen; },
@@ -488,8 +488,7 @@ document.addEventListener('DOMContentLoaded', () => {
     telemetryStore.invalidate();
     if (liveUpdates) liveUpdates.stop();
     startLiveUpdates();
-    clearInterval(sparkTimer);
-    sparkTimer = setInterval(() => { sparkAdvance(); drawSpark(); }, 1000);
+    sparkline.start();
     if (sessionWorkbench.selectedSessionId && !pendingConsoleContext?.session) sessionWorkbench.refresh();
   });
 
@@ -587,87 +586,16 @@ document.addEventListener('DOMContentLoaded', () => {
   // ---------- liveness state ----------
   // Reduced-motion users get instant updates with no tweening or flashes.
   const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  // Sparkline: 60 one-second buckets of event counts. Bumped by SSE pushes;
-  // in polling-fallback mode, fetchTelemetry backfills buckets from the
-  // timestamps of events it hasn't counted yet.
-  const SPARK_BUCKETS = 60;
-  const sparkBuckets = new Array(SPARK_BUCKETS).fill(0);
-  let sparkLastTick = Math.floor(Date.now() / 1000);
-  const countedEventKeys = new Set();
-
-  function sparkAdvance() {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const steps = nowSec - sparkLastTick;
-    if (steps <= 0) return;
-    advanceBuckets(sparkBuckets, steps); // lib.js
-    sparkLastTick = nowSec;
-  }
-
-  function sparkBump(n, tsMs) {
-    sparkAdvance();
-    sparkBuckets[bucketIndexFor(Date.now(), tsMs, SPARK_BUCKETS)] += (n || 1); // lib.js
-    drawSpark();
-  }
-
-  function drawSpark() {
-    const line = document.getElementById('spark-line');
-    const rate = document.getElementById('spark-rate');
-    if (!line) return;
-    line.setAttribute('points', sparkPoints(sparkBuckets, 120, 26, 24, 2)); // lib.js
-    if (rate) rate.textContent = `${sparkBuckets[SPARK_BUCKETS - 1]}/s`;
-  }
-
-  let sparkTimer = consoleToken ? setInterval(() => { sparkAdvance(); drawSpark(); }, 1000) : null;
-
-  // Count events the poll path surfaced that SSE didn't announce (fallback
-  // mode), so the sparkline stays honest when push is unavailable.
-  function sparkIngestEvents(events) {
-    (events || []).forEach(e => {
-      const k = eventKey(e);
-      if (countedEventKeys.has(k)) return;
-      countedEventKeys.add(k);
-      sparkBump(1, Date.parse(e.ts) || 0);
-    });
-    // Bound the set: keys older than the spark window can never be bumped.
-    if (countedEventKeys.size > 500) {
-      const arr = Array.from(countedEventKeys);
-      arr.slice(0, arr.length - 300).forEach(k => countedEventKeys.delete(k));
-    }
-  }
-
-  // KPI tween: animate numeric transitions, flash green/rose on change.
-  const kpiPrev = {};
-  const kpiRaf = {};
-  function setKpi(id, val) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    if (kpiRaf[id]) {
-      cancelAnimationFrame(kpiRaf[id]);
-      delete kpiRaf[id];
-    }
-    const prev = kpiPrev[id];
-    kpiPrev[id] = val;
-    if (prev === undefined || prev === val || reducedMotion) {
-      el.textContent = val;
-      return;
-    }
-    const cls = val > prev ? 'bump-up' : 'bump-down';
-    el.classList.remove('bump-up', 'bump-down');
-    void el.offsetWidth; // restart the animation on consecutive changes
-    el.classList.add(cls);
-    const start = performance.now(), dur = 400, from = prev, to = val;
-    (function tick(now) {
-      const p = Math.min(1, (now - start) / dur);
-      const eased = 1 - Math.pow(1 - p, 3);
-      el.textContent = Math.round(from + (to - from) * eased);
-      if (p < 1) {
-        kpiRaf[id] = requestAnimationFrame(tick);
-      } else {
-        delete kpiRaf[id];
-      }
-    })(start);
-  }
+  // Sparkline event-rate buckets and KPI counter tweening live in
+  // sparkline-controller.js.
+  const sparkline = createSparklineController({ doc: document, win: window, reducedMotion });
+  const countedEventKeys = sparkline.countedEventKeys;
+  const sparkAdvance = () => sparkline.advance();
+  const sparkBump = (n, tsMs) => sparkline.bump(n, tsMs);
+  const drawSpark = () => sparkline.draw();
+  const sparkIngestEvents = events => sparkline.ingestEvents(events);
+  const setKpi = (id, val) => sparkline.setKpi(id, val);
+  if (consoleToken) sparkline.start();
 
   // Track which timeline events the user has already seen, so only genuinely
   // new rows animate (polling re-renders must never flicker). Filter changes
@@ -957,85 +885,19 @@ document.addEventListener('DOMContentLoaded', () => {
     if (tab !== activeTab || (sub && sub !== (tab === 'protection' ? activeProtection : tab === 'system' ? activeSystemSub : activeSub))) return false;
     return !group || homeGroupOpen(group);
   }
-  // Panel → the element whose focused control holds its render.
-  const PANEL_EL = {
-    resources: 'resource-board', history: 'history-board', sessions: 'session-rail', agents: 'agents-container',
-    fleet: 'fleet-container', endpoints: 'endpoints-container', 'recurring-egress': 'recurring-egress-container', firewall: 'firewall-container', sources: 'sources-list', incidents: 'incidents-container',
-    audit: 'audit-container', flags: 'flags-list', attention: 'attention-list', 'expected-egress': 'expected-egress-container', events: 'events-container',
-    worktrees: 'worktrees-container', clutter: 'clutter-container', notify: 'notify-pop', agent: 'agent-side'
-  };
-  const SLOW_ONLY = new Set(['resources', 'history', 'fleet', 'audit', 'sources', 'activity', 'spend', 'recurring-egress', 'expected-egress']);
-  const PANEL_MIN_MS = 250;
-  const FOCUS_HOLD_MS = 3000;
-  const dirtyPanels = new Set();
-  const renderCounts = {};
-  const lastRenderAt = {};
+  // Panel → the element whose focused control holds its render (render-scheduler.js).
   let booted = false; // nothing renders before the first telemetry lands
-  let renderQueued = false;
-  let trailingTimer = null;
-  let interacting = false;
-  let focusAt = 0;
-
-  function renderPanel(name, fn) {
-    lastRenderAt[name] = Date.now();
-    renderCounts[name] = (renderCounts[name] || 0) + 1;
-    try { fn(); } catch (err) { console.error(`render panel "${name}" failed:`, err); }
-  }
-  function markDirty(...names) {
-    names.forEach(n => dirtyPanels.add(n));
-    scheduleDirty();
-  }
-  function scheduleDirty() {
-    if (renderQueued) return;
-    renderQueued = true;
-    let done = false;
-    const run = () => { if (done) return; done = true; renderQueued = false; renderDirty(); };
-    // A frame when the page paints; the timer backstops a page that does not
-    // (background tab, headless).
-    if (window.requestAnimationFrame) requestAnimationFrame(run);
-    setTimeout(run, window.requestAnimationFrame ? 100 : 16);
-  }
-  // ms this panel must still wait, -1 for "until the pointer is up", 0 = go.
-  function panelHold(name) {
-    if (!PANEL_VIEW[name]) return 0;
-    if (interacting) return -1;
-    const el = PANEL_EL[name] && document.getElementById(PANEL_EL[name]);
-    const a = document.activeElement;
-    if (el && a && el.contains(a) && a.matches('button, select, input, textarea, summary')) {
-      const left = FOCUS_HOLD_MS - (Date.now() - focusAt);
-      if (left > 0) return left;
-    }
-    return 0;
-  }
-  function renderDirty() {
-    if (!booted || sessionEnded) return;
-    const now = Date.now();
-    let wait = Infinity;
-    for (const [name, fn] of PANELS) {
-      if (!dirtyPanels.has(name)) continue;
-      if (!panelOnScreen(name)) continue;
-      const hold = panelHold(name);
-      if (hold) { if (hold > 0) wait = Math.min(wait, hold); continue; }
-      const since = now - (lastRenderAt[name] || 0);
-      if (since < PANEL_MIN_MS) { wait = Math.min(wait, PANEL_MIN_MS - since); continue; }
-      dirtyPanels.delete(name);
-      renderPanel(name, fn);
-    }
-    if (wait !== Infinity && !trailingTimer) {
-      trailingTimer = setTimeout(() => { trailingTimer = null; renderDirty(); }, wait);
-    }
-  }
-  // User-initiated: render these panels now, visible or not.
-  function renderNow(names) {
-    for (const [name, fn] of PANELS) if (names.includes(name)) { dirtyPanels.delete(name); renderPanel(name, fn); }
-  }
-  document.querySelector('main')?.addEventListener('pointerdown', () => { interacting = true; });
-  const releasePointer = () => { if (interacting) { interacting = false; scheduleDirty(); } };
-  document.addEventListener('pointerup', releasePointer);
-  document.addEventListener('pointercancel', releasePointer);
-  window.addEventListener('blur', releasePointer);
-  document.addEventListener('focusin', () => { focusAt = Date.now(); });
-  document.addEventListener('focusout', () => scheduleDirty());
+  const renderScheduler = createRenderScheduler({
+    panels: PANELS,
+    panelView: PANEL_VIEW,
+    panelOnScreen,
+    isBooted: () => booted,
+    isEnded: () => sessionEnded,
+    doc: document,
+    win: window,
+  });
+  const { SLOW_ONLY, dirtyPanels, renderCounts, renderPanel, markDirty, scheduleDirty, renderDirty, renderNow } = renderScheduler;
+  renderScheduler.bindInputListeners();
 
   // Tab badges are the signal for HIDDEN tabs, so they cannot wait for their
   // tab's panels: a cheap global recount of the four badges.
