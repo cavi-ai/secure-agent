@@ -4,14 +4,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/config"
+	"github.com/cavi-ai/secure-agent/daemon/internal/safefile"
 )
 
 const (
@@ -28,9 +29,9 @@ type BrokerEntry struct {
 	AllowedHosts []string
 }
 
-// CredentialBroker replaces opaque agent-side placeholder tokens with real
-// secrets on the wire only when the outbound destination host is authorized.
-// If a placeholder appears on a request to any other host, the request is blocked.
+// CredentialBroker substitutes opaque placeholders in HTTPS headers for
+// explicitly authorized hosts. It can reject placeholders in traffic visible
+// to inspection, including a bounded sample of the body.
 type CredentialBroker struct {
 	entries []BrokerEntry
 }
@@ -49,26 +50,9 @@ func LoadCredentialBroker(specs []config.BrokeredSecret) (*CredentialBroker, err
 		if !filepath.IsAbs(s.SecretFile) {
 			return nil, fmt.Errorf("brokered secret %q: secret_file must be an absolute path", name)
 		}
-		info, err := os.Lstat(s.SecretFile)
+		secret, err := readBrokerSecret(s.SecretFile)
 		if err != nil {
-			return nil, fmt.Errorf("brokered secret %q: stat secret_file: %w", name, err)
-		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("brokered secret %q: secret_file must be a regular file", name)
-		}
-		if info.Mode().Perm()&0o077 != 0 {
-			return nil, fmt.Errorf("brokered secret %q: secret_file permissions %o must be owner-only (e.g. 0600)", name, info.Mode().Perm())
-		}
-		if info.Size() > brokerMaxSecretBytes {
-			return nil, fmt.Errorf("brokered secret %q: secret_file exceeds %d bytes", name, brokerMaxSecretBytes)
-		}
-		raw, err := os.ReadFile(s.SecretFile)
-		if err != nil {
-			return nil, fmt.Errorf("brokered secret %q: read secret_file: %w", name, err)
-		}
-		secret := strings.TrimSpace(string(raw))
-		if secret == "" {
-			return nil, fmt.Errorf("brokered secret %q: secret_file is empty", name)
+			return nil, fmt.Errorf("brokered secret %q: %w", name, err)
 		}
 		entries = append(entries, BrokerEntry{
 			Name:         name,
@@ -80,9 +64,35 @@ func LoadCredentialBroker(specs []config.BrokeredSecret) (*CredentialBroker, err
 	return NewCredentialBroker(entries)
 }
 
+func readBrokerSecret(path string) (string, error) {
+	f, err := safefile.OpenRegularNoFollow(path)
+	if err != nil {
+		return "", fmt.Errorf("open secret_file: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat secret_file: %w", err)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("secret_file permissions %o must be owner-only (e.g. 0600)", info.Mode().Perm())
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, brokerMaxSecretBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read secret_file: %w", err)
+	}
+	if len(raw) > brokerMaxSecretBytes {
+		return "", fmt.Errorf("secret_file exceeds %d bytes", brokerMaxSecretBytes)
+	}
+	secret := strings.TrimSpace(string(raw))
+	if secret == "" {
+		return "", errors.New("secret_file is empty")
+	}
+	return secret, nil
+}
+
 // NewCredentialBroker validates and constructs a CredentialBroker from in-memory entries.
 func NewCredentialBroker(entries []BrokerEntry) (*CredentialBroker, error) {
-	seen := make(map[string]struct{}, len(entries))
 	normalized := make([]BrokerEntry, 0, len(entries))
 	for _, e := range entries {
 		name := strings.TrimSpace(e.Name)
@@ -92,10 +102,11 @@ func NewCredentialBroker(entries []BrokerEntry) (*CredentialBroker, error) {
 		if err := validatePlaceholder(e.Placeholder); err != nil {
 			return nil, fmt.Errorf("broker entry %q: %w", name, err)
 		}
-		if _, dup := seen[e.Placeholder]; dup {
-			return nil, fmt.Errorf("broker entry %q: duplicate placeholder", name)
+		for _, other := range normalized {
+			if strings.Contains(other.Placeholder, e.Placeholder) || strings.Contains(e.Placeholder, other.Placeholder) {
+				return nil, fmt.Errorf("broker entry %q: overlapping placeholder", name)
+			}
 		}
-		seen[e.Placeholder] = struct{}{}
 		if e.Secret == "" {
 			return nil, fmt.Errorf("broker entry %q: secret value is empty", name)
 		}
@@ -149,10 +160,10 @@ func (b *CredentialBroker) AllowedHosts() []string {
 	return out
 }
 
-// Apply scans req headers, query string, and bodySample for registered
+// Apply scans req headers, the raw query string, and bodySample for registered
 // placeholder tokens. Any placeholder sent to a host outside its AllowedHosts
-// blocks the request without injecting any secret. On authorized hosts,
-// placeholders in request headers are substituted with the real secret in place.
+// blocks the request without injecting any secret. Header substitution requires
+// HTTPS and a request authority that matches the authenticated upstream host.
 func (b *CredentialBroker) Apply(req *http.Request, targetHost string, bodySample []byte) (injected []string, blocked bool, matchedName string) {
 	if b == nil || len(b.entries) == 0 || req == nil {
 		return nil, false, ""
@@ -163,37 +174,27 @@ func (b *CredentialBroker) Apply(req *http.Request, targetHost string, bodySampl
 		rawQuery = req.URL.RawQuery
 	}
 
-	// First pass: block immediately if ANY placeholder targets an unauthorized host
-	// anywhere in headers, query string, or body sample.
+	var replacements []string
 	for _, e := range b.entries {
-		present := headerContainsPlaceholder(req.Header, e.Placeholder) ||
-			strings.Contains(rawQuery, e.Placeholder) ||
-			bytes.Contains(bodySample, []byte(e.Placeholder))
-		if !present {
+		inHeader := headerContainsPlaceholder(req.Header, e.Placeholder)
+		if !inHeader && !strings.Contains(rawQuery, e.Placeholder) && !bytes.Contains(bodySample, []byte(e.Placeholder)) {
 			continue
 		}
-		if !hostMatchesAllowed(normTarget, e.AllowedHosts) {
+		if !hostMatchesAllowed(normTarget, e.AllowedHosts) ||
+			(inHeader && (req.URL == nil || req.URL.Scheme != "https" || normalizeBrokerHost(req.Host) != normTarget)) {
 			return nil, true, e.Name
 		}
-	}
-
-	// Second pass: all present placeholders are authorized for targetHost.
-	// Inject real secrets into request headers only (never into logs).
-	for _, e := range b.entries {
-		replaced := false
-		for key, values := range req.Header {
-			for i, v := range values {
-				if strings.Contains(v, e.Placeholder) {
-					values[i] = strings.ReplaceAll(v, e.Placeholder, e.Secret)
-					replaced = true
-				}
-			}
-			if replaced {
-				req.Header[key] = values
-			}
-		}
-		if replaced {
+		if inHeader {
+			replacements = append(replacements, e.Placeholder, e.Secret)
 			injected = append(injected, e.Name)
+		}
+	}
+	if len(replacements) > 0 {
+		replacer := strings.NewReplacer(replacements...)
+		for _, values := range req.Header {
+			for i, value := range values {
+				values[i] = replacer.Replace(value)
+			}
 		}
 	}
 	return injected, false, ""
@@ -233,7 +234,7 @@ func hostMatchesAllowed(target string, allowed []string) bool {
 		return false
 	}
 	for _, a := range allowed {
-		if target == a || strings.HasSuffix(target, "."+a) {
+		if target == a {
 			return true
 		}
 	}

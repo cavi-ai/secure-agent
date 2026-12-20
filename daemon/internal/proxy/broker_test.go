@@ -1,8 +1,11 @@
 package proxy
 
 import (
+	"crypto/tls"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +17,53 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/event"
 )
+
+func TestCredentialBrokerForwardsThroughVerifiedTLS(t *testing.T) {
+	const placeholder = "sa_tok_fixture_credential"
+	const secret = "fixture-credential"
+	got := make(chan string, 1)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The production loader refuses loopback bindings. Use a loopback-only
+	// fixture to exercise both TLS hops without a remote service.
+	broker := &CredentialBroker{entries: []BrokerEntry{{
+		Name: "fixture", Placeholder: placeholder, Secret: secret, AllowedHosts: []string{target.Hostname()},
+	}}}
+	ps, token, roots := startRouteProxyWithUpstreamCA(t, upstream.Certificate(), broker)
+	proxyURL := &url.URL{Scheme: "http", User: url.UserPassword("inspect", token), Host: fmt.Sprintf("127.0.0.1:%d", ps.Port())}
+	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL), TLSClientConfig: &tls.Config{RootCAs: roots}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+
+	req, err := http.NewRequest(http.MethodGet, upstream.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+placeholder)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("unexpected TLS response status: %d", resp.StatusCode)
+	}
+	if authorization := <-got; authorization != "Bearer "+secret {
+		t.Fatal("the HTTPS upstream did not receive the bound credential")
+	}
+
+	req.URL.Scheme = "http"
+	if _, blocked, _ := broker.Apply(req, target.Hostname(), nil); !blocked || req.Header.Get("Authorization") != "Bearer "+placeholder {
+		t.Fatal("a brokered header must remain unchanged when HTTPS is unavailable")
+	}
+}
 
 func TestCredentialBrokerInjectsOnAllowedHostAndBlocksReplay(t *testing.T) {
 	b := bus.New(16)
@@ -99,7 +149,7 @@ func TestCredentialBrokerHostBoundaryMatching(t *testing.T) {
 		"api.github.com":         true,
 		"API.GITHUB.COM:443":     true,
 		"api.github.com.":        true,
-		"sub.api.github.com":     true,
+		"sub.api.github.com":     false,
 		"evil-api.github.com":    false,
 		"api.github.com.evil.co": false,
 		"github.com":             false,

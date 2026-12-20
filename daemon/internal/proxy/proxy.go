@@ -179,7 +179,8 @@ func (ps *ProxyServer) SetInspectHosts(hosts []string) {
 // inspects reports whether a CONNECT target (host:port) is decrypted for an
 // inspect-mode client.
 func (ps *ProxyServer) inspects(hostPort string) bool {
-	return ps.inspectHosts[strings.ToLower(splitHostOnly(hostPort))]
+	return ps.inspectHosts[strings.ToLower(splitHostOnly(hostPort))] ||
+		(ps.broker != nil && ps.inspectHosts[normalizeBrokerHost(hostPort)])
 }
 
 // RouteStats counts the CONNECTs the proxy served since start: tunneled
@@ -762,7 +763,7 @@ func (ps *ProxyServer) applyCredentialBroker(r *http.Request, host string) (bool
 	_, blocked, name := ps.broker.Apply(r, host, bodySample)
 	if blocked {
 		ps.publishHit(host, "proxy-credential-broker:"+name)
-		return true, fmt.Sprintf("blocked brokered credential replay (%s) to unauthorized host %s", name, splitHostOnly(host))
+		return true, fmt.Sprintf("brokered credential %q requires an authorized HTTPS destination", name)
 	}
 	return false, ""
 }

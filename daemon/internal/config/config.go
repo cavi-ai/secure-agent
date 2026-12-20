@@ -934,9 +934,9 @@ func expandPaths(paths []string) []string {
 	return out
 }
 
-// BrokeredSecret defines one opaque placeholder token injected into an agent's
-// environment and replaced with the real credential from SecretFile only on
-// outbound requests whose destination host matches AllowedHosts.
+// BrokeredSecret binds an agent-supplied placeholder to a credential in
+// SecretFile. The proxy substitutes it only in HTTPS headers for the exact
+// destination hosts in AllowedHosts.
 type BrokeredSecret struct {
 	Name         string   `yaml:"name"`
 	Placeholder  string   `yaml:"placeholder"`
