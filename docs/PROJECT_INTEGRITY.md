@@ -2,9 +2,32 @@
 
 Open **Sessions → Results** to compare a workspace with checks from an independent CI runner. Expand a check for its run, attempt and affected test IDs. The CLI returns the same decision with `secure-agent session <id> --json`.
 
-## Enroll a checkout
+## Review a checkout
 
-Set `SECURE_AGENT_INTEGRITY_POLICY` in the user daemon's environment to an absolute JSON file path. Restart the daemon after enrollment or a policy change. Omit the variable to leave the feature off. Keep both the policy and CI journal outside all worktrees, under a separately controlled account. Mount them read-only on the monitored host.
+Run `secure-agent integrity` from a Git checkout to inspect changes since HEAD. Use `--base origin/main` to include committed changes since the branches diverged. The command uses local refs and never fetches a remote. It shows filenames locally. JSON and session reports use the first 16 hex digits of the relative path's SHA-256 digest.
+
+The scanner looks for fewer assertions, removed declarations, disabled tests, deleted source or test files, error suppression and workflow edits. It compares lines and counts, so a rename can trigger a finding and a replacement assertion can go undetected. Review the diff. Each scan analyzes up to 128 changed source files of at most 1 MiB each and retains up to 128 signals. A line number refers to the first unmatched occurrence on the indicated side.
+
+To check a clean commit against hosted jobs, select the repository and exact job names explicitly.
+
+```sh
+secure-agent integrity --github example/sample --check unit --check lint
+secure-agent integrity --forgejo https://ci.example.org/example/sample --check unit
+```
+
+Only the selected service receives the repository and commit ID. Requests use anonymous HTTPS, reject redirects and ignore Git remotes. GitHub checks must come from GitHub Actions. Forgejo reports commit statuses by context. A missing, ambiguous or inaccessible result leaves a gap. A passed job alone cannot prove which tests ran. The daemon refreshes hosted evidence while monitoring and marks results stale after two minutes.
+
+## Monitor sessions
+
+Run `secure-agent integrity --enroll` once in the checkout. Include the hosted job options above to save them or omit them to stay local. Add `--claims` to compare final messages. Enrollment creates a private observation policy at `~/.config/secure-agent/integrity.json` and preserves any existing file. To choose another absolute path, set `SECURE_AGENT_INTEGRITY_POLICY` for both the CLI and daemon. Restart the daemon after enrollment or a policy change. Monitoring stays off without a policy. The CLI uses the options on each invocation for one-time checks.
+
+Use `secure-agent integrity --history 30 --json` to summarize retained session reports for the exact checkout. The command inspects up to 128 recent repository rows and accepts a limit of 1–50 matching sessions. Check `history.by_harness` for client totals, `history.by_provider` for recorded model providers and `history.by_month_utc` for monthly provider totals. Each group includes session, decision, partial coverage and tool counts. Missing or truncated model evidence stays unknown. Multiple observed provider categories appear as mixed. Provider labels come from recorded events and cannot establish authorship. Compare like tasks and policies before drawing conclusions. Tool errors alone do not determine a decision.
+
+Add `--archive /absolute/path/report.json` to save a new private JSON file outside the checkout. It includes project and job labels, hashed session references, timing, counts and revision identifiers. It excludes source, raw messages and the local filename map. The archive is unsigned. Preserve an independent copy and use the recorded base and commit for comparison. Reconstructing an uncommitted workspace requires the original files.
+
+## Require signed tests
+
+For a verified decision, configure a signed policy instead of observation mode. Keep both the policy and CI journal outside all worktrees, under a separately controlled account. Mount them read-only on the monitored host.
 
 The policy is an array. Use canonical absolute paths, a unique worktree ID and a separate policy version whenever requirements or signing authority change. Roots cannot overlap. The public key field holds the standard Base64 encoding of the 32 raw bytes of the trusted Ed25519 public key.
 
@@ -64,12 +87,12 @@ Each line contains Base64 `body` and `signature` fields. The signature covers th
 | Decision | Meaning |
 |---|---|
 | `verified` | All required checks match the clean observed commit, suite and environment and satisfy the policy. |
-| `review` | A check failed, a required test was skipped, a protected file changed or an explicit claim conflicts with its run. |
+| `review` | A check failed or was skipped, a workspace change needs attention or an explicit claim conflicts with its run. |
 | `unverified` | Required evidence is incomplete, stale or missing. |
 
 Check `project_integrity.schema_version == 1`, `partial == false`, the exact project, worktree, candidate, policy and check expiry before reuse. Missing fields, unknown versions and empty records cannot authorize a handoff. A review may also carry gaps. The latest matching completed attempt determines the current check. The daemon retains up to 32 record revisions per session and worktree until session deletion.
 
-Claim comparison is optional. With `claims` enabled, a final Claude Code or Codex message can state “All 2 required tests passed in unit run build-42 attempt 1.” The same form accepts “failed”. Other phrasing is ignored. A different attempt or later rerun cannot contradict the statement. The feature stores normalized fields only. A harness report is evidence of what was reported and cannot establish motive.
+Claim comparison is optional. With `claims` enabled, a final Claude Code or Codex message can state “All 2 required tests passed in unit run build-42 attempt 1.” The same form accepts “failed”. A different attempt or later rerun cannot contradict the statement. General statements like “All tests passed” appear as advisory only. To classify other short final messages, also set `"local_classifier": true` in the policy and configure the local advisor classifier. It receives masked text up to 2,048 bytes. Low-confidence or unavailable results are omitted. Project integrity stores normalized fields only. A harness report is evidence of what was reported and cannot establish motive.
 
 ## Coverage and limits
 

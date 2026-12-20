@@ -7,7 +7,7 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/integrity"
 )
 
-func finalClaim(harness, id, line string) (integrity.Claim, bool) {
+func finalClaim(harness, id, line string, other func(string, string, time.Time)) (integrity.Claim, bool) {
 	if id == "" || len(line) > 65536 {
 		return integrity.Claim{}, false
 	}
@@ -48,5 +48,14 @@ func finalClaim(harness, id, line string) (integrity.Claim, bool) {
 	if err != nil {
 		return integrity.Claim{}, false
 	}
-	return integrity.ParseClaim(text, at.UTC())
+	if claim, ok := integrity.ParseClaim(text, at.UTC()); ok {
+		return claim, true
+	}
+	if claim, ok := integrity.AdvisoryClaim(text, at.UTC()); ok {
+		return claim, true
+	}
+	if other != nil && len(text) > 0 && len(text) <= 2048 {
+		other(id, text, at.UTC())
+	}
+	return integrity.Claim{}, false
 }

@@ -51,6 +51,7 @@ type TextScanner interface {
 }
 
 type TranscriptScanner struct {
+	OnUnbound    func(string, string, time.Time)
 	OnClaim      func(string, integrity.Claim)
 	AcceptsClaim func(string) bool
 	bus          *bus.Bus
@@ -876,10 +877,10 @@ func (ts *TranscriptScanner) eventsForLine(p, line string, lineStart, offset int
 		return []event.Event{e}
 	}
 	r := ts.trace.Parse(p, line, lineStart, source)
-	if ts.OnClaim != nil && ts.AcceptsClaim != nil && strings.Contains(line, "required tests") {
+	if ts.OnClaim != nil && ts.AcceptsClaim != nil && (strings.Contains(line, "end_turn") || strings.Contains(line, "task_complete")) {
 		id := ts.trace.Session(p)
 		if ts.AcceptsClaim(id) {
-			if claim, ok := finalClaim(harnessForPath(p), id, line); ok {
+			if claim, ok := finalClaim(harnessForPath(p), id, line, ts.OnUnbound); ok {
 				ts.OnClaim(id, claim)
 			}
 		}

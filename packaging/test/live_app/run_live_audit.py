@@ -237,7 +237,7 @@ def _stop_chrome(proc: subprocess.Popen, browser_ws: str | None) -> None:
             proc.wait()
 
 
-def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen | None = None) -> list[str]:
+def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: subprocess.Popen | None = None) -> list[str]:
     chrome = _find_chrome()
     user_data = tempfile.TemporaryDirectory(prefix="sa-live-chrome-")
     chrome_args = [
@@ -425,6 +425,15 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         })()"""), "Project evidence clipped or closed on a narrow viewport"
         _set_viewport(cdp, 1280, 800)
         results.append("PASS  Project integrity identifies missing CI evidence and opens check details")
+        test_file.write_text("def test_value():\n    pass\n", encoding="utf-8")
+        # Wait through one real monitoring interval. No manual refresh or
+        # database write should be necessary to expose a removed assertion.
+        _wait_for(cdp, """(() => {
+          const panel = document.querySelector('#session-detail [data-session-part^="integrity:"]');
+          return panel?.innerText.includes('Review required') && panel.innerText.includes('assertions removed')
+            && panel.innerText.includes('base line 2') && panel.innerText.includes('Independent evidence unavailable');
+        })()""", 75.0, "Removed assertion in live session results")
+        results.append("PASS  Live workspace changes expose the removed assertion and original line")
 
         cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"home\"]').click()")
         _wait_for(cdp, "!document.getElementById('tab-home').hidden", 5.0, "Back on Live tab")
@@ -525,6 +534,17 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         })()""")
         assert active_shield_ok, "Active Shield button must be visible inside Egress firewall panel"
         results.append("PASS  Active Shield control is visible inside Rules & Secrets")
+
+        local_models_ok = cdp.eval("""(() => {
+          const btn = document.querySelector('#protection-local-models-panel [data-action="local-inference-open"]');
+          return !!btn && btn.getClientRects().length > 0;
+        })()""")
+        assert local_models_ok, "Local inference activity button must be visible inside Rules & Secrets"
+        cdp.eval("document.querySelector('#protection-local-models-panel [data-action=\"local-inference-open\"]').click()")
+        _wait_for(cdp, "!document.getElementById('drawer')?.hidden && (document.getElementById('drawer-title-text')?.textContent || '').includes('Local inference')", 6.0, "Local inference drawer opened from Rules & Secrets")
+        cdp.eval("document.getElementById('btn-drawer-close')?.click()")
+        _wait_for(cdp, "document.getElementById('drawer')?.hidden", 5.0, "Local inference drawer closed")
+        results.append("PASS  Local model servers panel in Rules & Secrets opens Local inference drawer")
 
         cdp.eval("document.querySelector('#protection-rules a[href=\"#system/resources\"]').click()")
         _wait_for(cdp, "!document.getElementById('sub-resources').hidden && !!document.querySelector('[data-action=\"edit-resource-policy\"]')", 8.0, "Resource history and policy entry")
@@ -665,6 +685,25 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
             assert dummy_proc.poll() is not None, f"Dummy process PID {kill_pid} still alive after Terminate"
             results.append(f"PASS  Live Terminate button stopped isolated process PID {kill_pid} via POST /kill")
 
+        # Follow the menubar's credential handoffs in the already-open console.
+        _set_viewport(cdp, 720, 800)
+        cdp.call("Page.navigate", {"url": console_url + "&tab=agent%2Fqueue"})
+        queue_visible = ("location.hash === '#agent/queue' && document.querySelector('#session-ended').hidden"
+                         " && document.querySelector('#agent-recommendations').getClientRects().length > 0"
+                         " && !document.querySelector('#agent-recommendations .loading')")
+        _wait_for(cdp, queue_visible, desc="Agent review queue")
+        previous_document = cdp.eval("performance.timeOrigin")
+        cdp.call("Page.reload")
+        _wait_for(cdp, f"performance.timeOrigin > {previous_document} && {queue_visible}", desc="Agent review queue after reload")
+        cdp.call("Page.navigate", {"url": console_url + "&tab=agent%2Fchat"})
+        _wait_for(cdp, "location.hash === '#agent/chat' && document.querySelector('#session-ended').hidden"
+                       " && document.querySelector('#agent-side').hidden"
+                       " && document.querySelector('#agent-composer').getClientRects().length > 0", desc="Agent chat after review queue")
+        cdp.call("Page.navigate", {"url": console_url + "&tab=monitoring"})
+        _wait_for(cdp, "location.hash === '#monitoring' && document.querySelector('#session-ended').hidden"
+                       " && document.querySelector('#monitoring-summary').getClientRects().length > 0", desc="Monitoring coverage")
+        results.append("PASS  Menubar handoffs open the review queue, Agent chat and Monitoring")
+
         # 9. Zero uncaught JS exceptions and zero HTTP >= 400 responses
         bad_http = []
         js_errors = []
@@ -697,7 +736,8 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
 def main() -> int:
     with LiveAppHarness() as harness:
         url = f"http://127.0.0.1:{harness.port}/dashboard/#ct={harness.console_token}"
-        results = run_checks(url, db_path=harness.db_path, dummy_proc=harness._dummy_proc)
+        results = run_checks(url, db_path=harness.db_path, test_file=harness.repos_dir / "repo-alpha" / "test_value.py",
+                             dummy_proc=harness._dummy_proc)
     for line in results:
         print(line)
     print(f"live-app gate: {len(results)} checks passed")

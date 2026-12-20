@@ -42,6 +42,10 @@ func (a *API) handleMCPInspect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var resp mcpproxy.InspectResponse
+	if req.Method == "resources/read" {
+		// Older relays may supply the entire signed URI as the tool label.
+		req.Tool = "resource"
+	}
 	switch req.Direction {
 	case "request":
 		resp = mcpproxy.InspectResponse{Action: "allow"}
@@ -89,7 +93,10 @@ func (a *API) handleMCPInspect(w http.ResponseWriter, r *http.Request) {
 	case "response":
 		resp = mcpproxy.InspectResponse{Action: "allow"}
 		if rule, excerpt, ok := injection.DetectWithSnippet(req.Payload); ok {
-			if a.fwEngine != nil {
+			if req.Method == "resources/read" || req.Method == "tools/list" {
+				// A snippet can include a signed URI or a rejected tool instruction.
+				excerpt = ""
+			} else if a.fwEngine != nil {
 				if masked, clean := a.fwEngine.Mask(excerpt); clean {
 					excerpt = masked
 				} else {

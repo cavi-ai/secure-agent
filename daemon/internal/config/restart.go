@@ -28,6 +28,7 @@ var startOnly = []struct {
 	{"proxy_ca_cert_path", func(c Config) any { return c.ProxyCACertPath }},
 	{"proxy_ca_key_path", func(c Config) any { return c.ProxyCAKeyPath }},
 	{"proxy_inspect_hosts", func(c Config) any { return c.ProxyInspectHosts }},
+	{"brokered_secrets", func(c Config) any { return c.BrokeredSecrets }},
 	{"firewall", func(c Config) any { return c.Firewall }},
 	{"directory_guard", func(c Config) any {
 		guard := c.DirectoryGuard

@@ -271,9 +271,72 @@ func TestWriteCwdOverridesRoundTrip(t *testing.T) {
 	if len(out) != 1 || out[0].CwdPrefix != "/work/api" || out[0].Rules["env-files"] != "deny" {
 		t.Fatalf("round trip mismatch: %+v", out)
 	}
+	if !strings.Contains(string(b), `"cwd_prefix"`) || !strings.Contains(string(b), `"rules"`) {
+		t.Fatalf("expected lowercase JSON keys cwd_prefix and rules, got %s", string(b))
+	}
 	// File must be user-private.
 	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("overrides file perms = %v, want 0600", fi.Mode().Perm())
+	}
+}
+
+func TestCwdOverrideCapabilityProfileValidationAndRoundTrip(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "guard-cwd-overrides.json")
+	in := []CwdOverride{
+		{
+			CwdPrefix:          "/work/audit",
+			Rules:              nil,
+			CapabilityProfile:  CapabilityProfileReadOnly,
+			AllowedEgressHosts: []string{"API.GitHub.COM "},
+		},
+	}
+	if err := WriteCwdOverrides(p, in); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(b)
+	for _, want := range []string{`"rules": {}`, `"capability_profile": "read-only"`, `"api.github.com"`} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("serialized overrides missing %s: %s", want, raw)
+		}
+	}
+
+	base, err := Load(filepath.Join(t.TempDir(), "absent.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []string{"", CapabilityProfileReadOnly, CapabilityProfileLocalDev, CapabilityProfileRelease} {
+		cfg := base
+		cfg.DirectoryGuard.CwdOverrides = []CwdOverride{{
+			CwdPrefix:          "/work/repo",
+			CapabilityProfile:  profile,
+			AllowedEgressHosts: []string{"api.github.com"},
+		}}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("profile %q should validate, got error: %v", profile, err)
+		}
+	}
+
+	badProfile := base
+	badProfile.DirectoryGuard.CwdOverrides = []CwdOverride{{
+		CwdPrefix:         "/work/repo",
+		CapabilityProfile: "admin",
+	}}
+	if err := badProfile.Validate(); err == nil {
+		t.Fatal("expected invalid capability_profile to fail validation")
+	}
+
+	badHost := base
+	badHost.DirectoryGuard.CwdOverrides = []CwdOverride{{
+		CwdPrefix:          "/work/repo",
+		CapabilityProfile:  CapabilityProfileReadOnly,
+		AllowedEgressHosts: []string{"https://evil.example"},
+	}}
+	if err := badHost.Validate(); err == nil {
+		t.Fatal("expected scheme-prefixed allowed_egress_hosts entry to fail validation")
 	}
 }
 

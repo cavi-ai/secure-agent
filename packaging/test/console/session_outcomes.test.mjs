@@ -46,6 +46,23 @@ test('integrity exposes skipped tests and never reuses stale passes', () => {
   assert.doesNotMatch(ctx.sessionOutcomesHTML(data), /Required checks passed/);
 });
 
+test('a hosted job and a reported success leave removed assertions visible for review', () => {
+  const data = canonicalFollowUpData();
+  const record = {
+    id:'rec', candidate:{kind:'commit', id:'a83f420'}, decision:'review', checks:[],
+    reasons:['review_changes'], gaps:['job_results_only'], advisory:'reported_success',
+    hosted:{provider:'github', checked_at:new Date().toISOString(), jobs:[{name:'unit<1>', result:'passed'}]},
+    signals:[{kind:'assertions_removed', count:2, file_id:'ab13', side:'base', line:7}],
+  };
+  data.project_integrity = {schema_version:1, partial:true, records:[record]};
+  const result = ctx.sessionOutcomesHTML(data);
+  for (const text of ['Review required', 'Individual test results unavailable', 'no run identified',
+    'unit&lt;1&gt;', 'assertions removed (2)', 'base line 7']) assert.ok(result.includes(text), text);
+  assert.doesNotMatch(result, /Required checks passed/);
+  record.hosted.checked_at = '2000-01-01T00:00:00Z';
+  assert.match(ctx.sessionOutcomesHTML(data), /Refresh required/);
+});
+
 test('follow-up uses the daemon selection for available sources', () => {
   const data = canonicalFollowUpData();
   assert.equal(ctx.validSessionOutcomes(data, 'own'), true);

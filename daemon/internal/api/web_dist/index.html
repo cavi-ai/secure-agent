@@ -610,6 +610,16 @@
                 <div class="empty"><svg class="icon"><use href="#i-shield"/></svg><span>No egress inspected yet — traffic is scanned as your agents run</span></div>
               </div>
             </section>
+            <section class="panel" id="protection-local-models-panel" aria-labelledby="protection-local-models-title">
+              <div class="panel-head">
+                <h2 id="protection-local-models-title"><svg class="icon"><use href="#i-server"/></svg>Local model servers</h2>
+              </div>
+              <p class="policy-effect">Inspect local Ollama, MLX, and llama.cpp listeners and request activity.</p>
+              <div class="local-service-actions">
+                <button type="button" class="btn btn-ghost btn-sm" data-action="local-services-open">Check local model servers</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-action="local-inference-open">Local inference activity</button>
+              </div>
+            </section>
             <section class="panel" id="expected-egress-panel">
               <div class="panel-head"><h2><svg class="icon"><use href="#i-globe"/></svg>Expected connections</h2><span class="badge" id="badge-expected-egress">0</span></div>
               <p class="report-health" data-reports="expected egress" role="status" hidden></p>

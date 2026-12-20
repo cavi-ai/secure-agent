@@ -2227,6 +2227,7 @@ function resolveConsoleRoute(id) {
   if (head === 'protection') return { tab: 'protection', sub: PROTECTION_SUBS.includes(rest) ? rest : 'rules', focus: '' };
   if (head === 'system') return { tab: 'system', sub: SYSTEM_SUBS.includes(rest) ? rest : 'worktrees', focus: '' };
   if (head === 'sessions') return { tab: 'sessions', sub: SESSIONS_SUBS.includes(rest) ? rest : 'board', focus: '' };
+  if (head === 'agent') return { tab: 'agent', sub: ['chat', 'queue'].includes(rest) ? rest : '', focus: '' };
   return { tab: head, sub: '', focus: '' };
 }
 
@@ -2239,6 +2240,7 @@ function routeKey(r) {
 // and "#sessions" for the board.
 function consoleRouteHash(r) {
   if (r.tab === 'protection' || r.tab === 'system') return '#' + routeKey(r);
+  if (r.tab === 'agent' && r.sub) return '#agent/' + r.sub;
   return '#' + (r.tab === 'sessions' && r.sub && r.sub !== 'board' ? 'sessions/' + r.sub : r.tab);
 }
 
