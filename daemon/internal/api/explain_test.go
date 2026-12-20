@@ -641,6 +641,15 @@ func TestExplainProxySecretLeakBlockAction(t *testing.T) {
 	if act.Method != http.MethodPost || act.Path != "/firewall/mode" || act.Body["rule"] != "aws-key" || act.Body["mode"] != "block" {
 		t.Fatalf("unexpected block-firewall action: %+v", act)
 	}
+	now := time.Now()
+	monitorFlag.TS = now.Add(-time.Minute)
+	repeatedFlag := monitorFlag
+	repeatedFlag.ID = "p-mon-repeat"
+	repeatedFlag.TS = now
+	group := onlyPattern(t, a.patternsOf([]model.Flag{monitorFlag, repeatedFlag}, now.Add(-time.Hour), now, 2))
+	if got := actionByID(group.Actions, "block-firewall"); got == nil || got.Body["rule"] != "aws-key" {
+		t.Fatalf("pattern should offer blocking the matching proxy rule: %+v", got)
+	}
 
 	blockedFlag := monitorFlag
 	blockedFlag.ID = "p-blk"
@@ -659,5 +668,9 @@ func TestExplainProxySecretLeakBlockAction(t *testing.T) {
 	eng.SetRuleMode("aws-key", firewall.ModeBlock)
 	if got := actionByID(a.explainFlag(monitorFlag, false).Actions, "block-firewall"); got != nil {
 		t.Fatalf("rule already in block mode must not offer block-firewall: %+v", got)
+	}
+	group = onlyPattern(t, a.patternsOf([]model.Flag{monitorFlag, repeatedFlag}, now.Add(-time.Hour), now, 2))
+	if got := actionByID(group.Actions, "block-firewall"); got != nil {
+		t.Fatalf("pattern should omit the action after the rule is blocked: %+v", got)
 	}
 }
