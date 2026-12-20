@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/event"
+	"github.com/cavi-ai/secure-agent/daemon/internal/firewall"
 	"github.com/cavi-ai/secure-agent/daemon/internal/hostid"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/posture"
@@ -269,11 +270,55 @@ func (a *API) nearestEvent(sessionID string, kind event.Kind, anchor time.Time) 
 	return best, bestGap <= explainContextWindow
 }
 
+// proxyLeakMonitorRule returns the matched firewall rule ID for a monitor-only
+// proxy-secret-leak finding when blocking can still be enabled in the proxy.
+func (a *API) proxyLeakMonitorRule(f model.Flag) string {
+	if a.fwEngine == nil || f.Rule != "proxy-secret-leak" || f.Acknowledged {
+		return ""
+	}
+	for _, ev := range f.Evidence {
+		if ev.Kind != "violation" {
+			continue
+		}
+		if ev.Payload != nil && ev.Payload.RequestAction == "block" {
+			return ""
+		}
+		if ruleID, ok := strings.CutPrefix(ev.Label, "proxy-secret-leak:"); ok {
+			ruleID = strings.TrimSpace(ruleID)
+			if ruleID == "" || !guardTokenRE.MatchString(ruleID) {
+				continue
+			}
+			if a.fwEngine.RuleMode(ruleID) == firewall.ModeBlock {
+				return ""
+			}
+			return ruleID
+		}
+	}
+	return ""
+}
+
+func (a *API) proxyLeakBlockAction(f model.Flag) (model.ExplainAction, bool) {
+	if ruleID := a.proxyLeakMonitorRule(f); ruleID != "" {
+		return model.ExplainAction{
+			ID:          "block-firewall",
+			Label:       "Block " + ruleID + " in proxy",
+			Consequence: "Future proxied requests containing " + ruleID + " are blocked instead of monitored. Reversible under Rules & Secrets.",
+			Method:      http.MethodPost,
+			Path:        "/firewall/mode",
+			Body:        map[string]any{"rule": ruleID, "mode": "block"},
+		}, true
+	}
+	return model.ExplainAction{}, false
+}
+
 // explainActions lists the actions that apply to f, in a fixed order, each
 // with the exact request that performs it. Recommended marks the one the
 // advisor suggested.
 func (a *API) explainActions(f model.Flag, ex *model.FlagExplain, env *explainEnv) []model.ExplainAction {
 	acts := []model.ExplainAction{}
+	if act, ok := a.proxyLeakBlockAction(f); ok {
+		acts = append(acts, act)
+	}
 	if a.sysAgent != nil {
 		acts = append(acts, model.ExplainAction{ID: "review-local", Label: "Send to local agent review", Consequence: "The selected finding and recent local behavior metadata are reviewed by local Ollama. Its recommendation appears in the Agent review queue. No command or harness starts; execution requires your separate confirmation.", Method: http.MethodPost, Path: "/agent/analyze", Body: map[string]any{"flag_ids": []string{f.ID}}})
 	}

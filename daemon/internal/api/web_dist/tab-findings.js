@@ -221,7 +221,7 @@ function flagBodyHTML(f, ctx, actions = true) {
 }
 
 // Served pattern action ids the console performs.
-const PATTERN_CONSOLE_ACTIONS = ['expect', 'expect-file', 'review-local', 'inspect-file', 'allow-host', 'mute-rule-host', 'mute-class', 'dismiss-all', 'kill'];
+const PATTERN_CONSOLE_ACTIONS = ['block-firewall', 'expect', 'expect-file', 'review-local', 'inspect-file', 'allow-host', 'mute-rule-host', 'mute-class', 'dismiss-all', 'kill'];
 
 function patternActionLabel(p, a) {
   const agent = p.agent || 'agent';

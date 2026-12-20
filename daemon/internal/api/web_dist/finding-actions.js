@@ -206,6 +206,8 @@ async function findingActExplain(s, flagId, actionId, host) {
   }
   const body = a.body || {};
   switch (a.id) {
+    case 'block-firewall':
+      return findingActPromoteRule(s, body.rule);
     case 'inspect-file':
       return window.openFileDetail(body.path, { back: drawer.back() });
 
@@ -376,6 +378,8 @@ async function findingActPattern(s, key, actionId, host) {
   const dismiss = (p.actions || []).find(x => x.id === 'dismiss-all');
   const openIds = (dismiss && dismiss.body && dismiss.body.flag_ids) || [];
   switch (a.id) {
+    case 'block-firewall':
+      return findingActPromoteRule(s, body.rule);
     case 'inspect-file':
       return window.openFileDetail(body.path, { back: drawer.back() });
     case 'review-local':
