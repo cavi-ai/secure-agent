@@ -372,6 +372,7 @@ type rawConfig struct {
 	ProxyCACertPath      string                `yaml:"proxy_ca_cert_path"`
 	ProxyCAKeyPath       string                `yaml:"proxy_ca_key_path"`
 	ProxyInspectHosts    []string              `yaml:"proxy_inspect_hosts"`
+	BrokeredSecrets      []BrokeredSecret      `yaml:"brokered_secrets"`
 	Firewall             FirewallConfig        `yaml:"firewall"`
 	DirectoryGuard       DirectoryGuardConfig  `yaml:"directory_guard"`
 	ResourceControl      ResourceControlConfig `yaml:"resource_control"`
@@ -410,6 +411,7 @@ type Config struct {
 	// ProxyInspectHosts are the hosts an inspect-mode client's CONNECTs are
 	// decrypted and scanned for; every other routed connection is tunneled.
 	ProxyInspectHosts []string
+	BrokeredSecrets   []BrokeredSecret
 	Firewall          FirewallConfig
 	DirectoryGuard    DirectoryGuardConfig
 	ResourceControl   ResourceControlConfig
@@ -572,6 +574,7 @@ func loadWithOverlayError(explicitPath string) (Config, error, error) {
 		ProxyCACertPath:      expandPath(raw.ProxyCACertPath),
 		ProxyCAKeyPath:       expandPath(raw.ProxyCAKeyPath),
 		ProxyInspectHosts:    raw.ProxyInspectHosts,
+		BrokeredSecrets:      expandBrokeredSecrets(raw.BrokeredSecrets),
 		Firewall:             raw.Firewall,
 		DirectoryGuard:       raw.DirectoryGuard,
 		ResourceControl:      raw.ResourceControl,
@@ -927,6 +930,34 @@ func expandPaths(paths []string) []string {
 	out := make([]string, len(paths))
 	for i, p := range paths {
 		out[i] = expandPath(p)
+	}
+	return out
+}
+
+// BrokeredSecret binds an agent-supplied placeholder to a credential in
+// SecretFile. The proxy substitutes it only in HTTPS headers for the exact
+// destination hosts in AllowedHosts.
+type BrokeredSecret struct {
+	Name         string   `yaml:"name"`
+	Placeholder  string   `yaml:"placeholder"`
+	SecretFile   string   `yaml:"secret_file"`
+	AllowedHosts []string `yaml:"allowed_hosts"`
+}
+
+func expandBrokeredSecrets(in []BrokeredSecret) []BrokeredSecret {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]BrokeredSecret, len(in))
+	for i, b := range in {
+		hosts := make([]string, len(b.AllowedHosts))
+		copy(hosts, b.AllowedHosts)
+		out[i] = BrokeredSecret{
+			Name:         b.Name,
+			Placeholder:  b.Placeholder,
+			SecretFile:   expandPath(b.SecretFile),
+			AllowedHosts: hosts,
+		}
 	}
 	return out
 }
