@@ -485,7 +485,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Review session observations and monitoring issues in the console.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button("Open Monitoring") { state.openDashboard(tab: "monitoring") }
+                    Button("Open Sessions") { state.openDashboard(tab: "sessions") }
                         .disabled(state.dashboardUnavailableReason != nil)
                     if let reason = state.dashboardUnavailableReason {
                         Text(reason).font(.caption).foregroundStyle(.secondary)
@@ -778,7 +778,7 @@ struct SettingsView: View {
                 .disabled(endpoint == nil || !hasUnappliedChanges)
                 Button("Recheck servers") { Task { await setup.refreshState() } }
             }
-            Button("Open Secure Agent chat") { state.openDashboard(tab: "agent") }
+            Button("Open Live console") { state.openDashboard(tab: "home") }
                 .disabled(state.dashboardUnavailableReason != nil)
             DisclosureGroup("Tools and diagnostics") {
                 Text("The agent can read built-in procedures and a bounded snapshot of recorded findings and related session activity. It cannot read arbitrary files or execute a tool command.")
@@ -840,7 +840,7 @@ struct SettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
 
-            Button("Open Agent review queue") { state.openDashboard(tab: "agent") }
+            Button("Open Live review queue") { state.openDashboard(tab: "home") }
                 .disabled(state.dashboardUnavailableReason != nil)
         }
     }

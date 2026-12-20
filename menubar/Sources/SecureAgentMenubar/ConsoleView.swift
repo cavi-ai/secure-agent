@@ -782,7 +782,7 @@ struct ConsoleView: View {
 
     private func openAgentTapped() {
         if state.dashboardUnavailableReason == nil {
-            state.openDashboard(tab: "agent")
+            state.openDashboard(tab: "home")
         } else if state.connected {
             // Reuse the console's explicit opt-in rather than silently
             // enabling the inspection proxy behind the user's back.

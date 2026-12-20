@@ -519,6 +519,17 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         _set_viewport(cdp, 1280, 800)
         results.append("PASS  Broader policies receives focus below the masthead at desktop and narrow widths")
 
+        local_models_ok = cdp.eval("""(() => {
+          const btn = document.querySelector('#protection-local-models-panel [data-action="local-inference-open"]');
+          return !!btn && btn.getClientRects().length > 0;
+        })()""")
+        assert local_models_ok, "Local inference activity button must be visible inside Rules & Secrets"
+        cdp.eval("document.querySelector('#protection-local-models-panel [data-action=\"local-inference-open\"]').click()")
+        _wait_for(cdp, "!document.getElementById('drawer')?.hidden && (document.getElementById('drawer-title-text')?.textContent || '').includes('Local inference')", 6.0, "Local inference drawer opened from Rules & Secrets")
+        cdp.eval("document.getElementById('btn-drawer-close')?.click()")
+        _wait_for(cdp, "document.getElementById('drawer')?.hidden", 5.0, "Local inference drawer closed")
+        results.append("PASS  Local model servers panel in Rules & Secrets opens Local inference drawer")
+
         cdp.eval("document.querySelector('#protection-rules a[href=\"#system/resources\"]').click()")
         _wait_for(cdp, "!document.getElementById('sub-resources').hidden && !!document.querySelector('[data-action=\"edit-resource-policy\"]')", 8.0, "Resource history and policy entry")
         cdp.eval("document.querySelector('[data-action=\"edit-resource-policy\"]').click()")
