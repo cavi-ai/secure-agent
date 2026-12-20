@@ -207,12 +207,17 @@ func (r *IntegrityRecord) observeJobs(p Policy, state State, now time.Time) {
 		return
 	}
 	for _, job := range h.Jobs {
+		code := "ci_" + job.Result
 		switch job.Result {
 		case "passed":
 		case "failed", "skipped":
-			r.Reasons = append(r.Reasons, "ci_"+job.Result)
+			if !slices.Contains(r.Reasons, code) {
+				r.Reasons = append(r.Reasons, code)
+			}
 		default:
-			r.Gaps = append(r.Gaps, "ci_"+job.Result)
+			if !slices.Contains(r.Gaps, code) {
+				r.Gaps = append(r.Gaps, code)
+			}
 		}
 	}
 	// Hosted jobs do not carry a signed test manifest. Preserve the v1

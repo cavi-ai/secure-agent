@@ -4,7 +4,26 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestIntegrityMultiplePendingJobs(t *testing.T) {
+	now := time.Now()
+	p := Provider{Kind: "github", Repo: "example/sample", Jobs: []string{"unit", "lint"}}
+	s := Snapshot{Head: strings.Repeat("a", 40)}
+	h := &Hosted{Scope: p.scope(), Provider: p.Kind, Checked: now, Head: s.Head, Jobs: []Job{{Name: "unit"}, {Name: "lint"}}}
+	for _, result := range []string{"incomplete", "failed"} {
+		h.Jobs[0].Result, h.Jobs[1].Result = result, result
+		r := evaluate(Policy{Observe: true, CI: &p}, State{Current: s, Hosted: h}, "session", now)
+		codes := r.Gaps
+		if result == "failed" {
+			codes = r.Reasons
+		}
+		if len(codes) != 1 || codes[0] != "ci_"+result || len(r.Hosted.Jobs) != 2 {
+			t.Fatalf("unexpected summary: %+v", r)
+		}
+	}
+}
 
 func TestIntegrityPullIdentity(t *testing.T) {
 	base, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
