@@ -519,6 +519,15 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         _set_viewport(cdp, 1280, 800)
         results.append("PASS  Broader policies receives focus below the masthead at desktop and narrow widths")
 
+        iso_ok = cdp.eval("""(() => {
+          const panel = document.getElementById('protection-isolation-panel');
+          const text = panel?.textContent || '';
+          return !!panel && panel.getClientRects().length > 0
+            && text.includes('secure-agent run') && text.includes('secure-agent mcp-proxy');
+        })()""")
+        assert iso_ok, "Session sandbox & MCP proxy panel must be visible inside Rules & Secrets"
+        results.append("PASS  Session sandbox and MCP proxy commands are visible inside Rules & Secrets")
+
         cdp.eval("document.querySelector('#protection-rules a[href=\"#system/resources\"]').click()")
         _wait_for(cdp, "!document.getElementById('sub-resources').hidden && !!document.querySelector('[data-action=\"edit-resource-policy\"]')", 8.0, "Resource history and policy entry")
         cdp.eval("document.querySelector('[data-action=\"edit-resource-policy\"]').click()")
