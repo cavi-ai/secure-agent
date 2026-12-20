@@ -26,16 +26,18 @@ class RemoveHookTest(unittest.TestCase):
     def test_removes_installed_copies_and_symlinks_and_keeps_other_files(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            installed = d / "secret_guard.py"
-            installed.write_text((ROOT / "plugin" / "hooks" / "secret_guard.py").read_text())
+            for name in ("secret_guard", "capability_policy", "instruction_scanner"):
+                with self.subTest(hook=name):
+                    installed = d / f"{name}.py"
+                    installed.write_bytes((ROOT / "plugin" / "hooks" / installed.name).read_bytes())
+                    remove_hook(installed, name)
+                    self.assertFalse(installed.exists())
             linked = d / "injection_scan.py"
             linked.symlink_to(ROOT / "plugin" / "hooks" / "injection_scan.py")
             own = d / "activity_log.py"
             own.write_text("#!/bin/sh\n# my own hook; it calls secure-agent status\n")
-            remove_hook(installed, "secret_guard")
             remove_hook(linked, "injection_scan")
             out = remove_hook(own, "activity_log")
-            self.assertFalse(installed.exists())
             self.assertFalse(linked.is_symlink())
             self.assertTrue(own.exists())
             self.assertIn("kept (not ours)", out)

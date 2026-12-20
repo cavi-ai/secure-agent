@@ -1,3 +1,4 @@
+# secure-agent-hook: instruction_scanner
 """Standing instruction-file origin checks and backdoor scanning helpers.
 
 Stdlib-only helper module with zero import cycle back into secret_guard.

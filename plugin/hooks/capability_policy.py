@@ -1,3 +1,4 @@
+# secure-agent-hook: capability_policy
 """Pure workspace capability budget evaluators for secret_guard.py.
 
 Stdlib-only helper module with zero import cycle back into secret_guard.
