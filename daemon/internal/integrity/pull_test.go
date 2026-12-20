@@ -65,13 +65,19 @@ func TestIntegrityPullChanges(t *testing.T) {
 			t.Fatalf("%+v got %s", tc, got)
 		}
 	}
-	p := Provider{Kind: "github", Repo: "example/sample", Jobs: []string{"unit"}}
+	const matrixJob = "unit (linux, amd64)"
+	p := Provider{Kind: "github", Repo: "example/sample", Jobs: []string{matrixJob}}
+	if !p.valid() {
+		t.Fatalf("rejected matrix check name %q", matrixJob)
+	}
 	pr := PullRequest{Base: strings.Repeat("a", 40), Head: strings.Repeat("b", 40)}
 	url := "https://github.com/example/sample/actions/runs/43/job/17"
-	data := `{"total_count":1,"check_runs":[{"id":17,"name":"unit","app":{"id":15368},"status":"completed","conclusion":"success","head_sha":"` + pr.Head + `","html_url":"` + url + `"}]}`
+	run := `{"id":17,"name":"` + matrixJob + `","app":{"id":15368},"status":"completed","conclusion":"success","head_sha":"` + pr.Head + `","html_url":"` + url + `"}`
+	nearMatch := strings.Replace(run, matrixJob, "unit (linux amd64)", 1)
+	data := `{"total_count":2,"check_runs":[` + nearMatch + `,` + run + `]}`
 	jobs, gap := p.jobs([]byte(data), pr.Head)
 	head := &Hosted{Scope: p.scope(), Head: pr.Head, Provider: p.Kind, Jobs: jobs, Gap: gap}
-	base := &Hosted{Scope: p.scope(), Head: pr.Base, Provider: p.Kind, Jobs: []Job{{Name: "unit", Result: "failed"}}}
+	base := &Hosted{Scope: p.scope(), Head: pr.Base, Provider: p.Kind, Jobs: []Job{{Name: matrixJob, Result: "failed"}}}
 	review := PullReview{PullRequest: pr}
 	review.compare(p, base, head)
 	if got := review.Changes[0]; got.Change != "now_passing" || got.HeadURL != url {

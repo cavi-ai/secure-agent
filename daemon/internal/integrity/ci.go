@@ -37,7 +37,7 @@ type Hosted struct {
 }
 
 var repoName = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$`)
-var jobName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _./():+@=-]{0,119}$`)
+var jobName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _./(),:+@=-]{0,119}$`)
 
 func (p Provider) valid() bool {
 	if !repoName.MatchString(p.Repo) || len(p.Jobs) == 0 || len(p.Jobs) > 32 {
