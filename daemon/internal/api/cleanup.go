@@ -43,7 +43,7 @@ func (a *API) handleCleanupAdvise(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if a.clutter == nil || a.worktrees == nil || a.projectAdvisor == nil {
+	if a.clutter == nil || a.worktreeHandlers.worktrees == nil || a.projectAdvisor == nil {
 		http.Error(w, "cleanup advice not enabled", http.StatusServiceUnavailable)
 		return
 	}
@@ -56,7 +56,7 @@ func (a *API) handleCleanupAdvise(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr := model.ProjectCleanupRequest{Project: req.Project}
-	for _, repo := range a.worktrees.Report(r.Context(), false).Repos {
+	for _, repo := range a.worktreeHandlers.worktrees.Report(r.Context(), false).Repos {
 		if repo.Path != req.Project {
 			continue
 		}

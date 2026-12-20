@@ -35,7 +35,6 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/integrity"
 	"github.com/cavi-ai/secure-agent/daemon/internal/intel"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
-	"github.com/cavi-ai/secure-agent/daemon/internal/modelservice"
 	"github.com/cavi-ai/secure-agent/daemon/internal/posture"
 	"github.com/cavi-ai/secure-agent/daemon/internal/report"
 	"github.com/cavi-ai/secure-agent/daemon/internal/resource"
@@ -61,12 +60,11 @@ type Status posture.Status
 type StatusFunc func() Status
 
 type API struct {
-	Integrity          *integrity.Monitor
-	managedModelStatus func() *localservice.ManagedRuntime
-	modelServices      *modelservice.Manager
-	localInference     *inference.Monitor
+	Integrity *integrity.Monitor
+	localModelService
+	cleanupService
+	securityService
 
-	shellReviews    *shellreview.Service
 	socketPath      string
 	configPath      string
 	store           *store.Store
@@ -75,12 +73,9 @@ type API struct {
 	hermes          func() collect.HermesStatus
 	sightings       func(since time.Time) map[string]int
 	routing         func() RoutingInfo
-	worktrees       *worktreehunter.Hunter
 	egressAdvisor   func(store.EgressEpisode) bool
-	clutter         *clutter.Clutter
 	sysAgent        *sysagent.Agent
 	autoReview      *autoReviewer
-	projectAdvisor  func(model.ProjectCleanupRequest) bool
 	resources       func() resource.Snapshot
 	resourceControl *resource.Controller
 	resourcePolicy  func(config.ResourceControlConfig) error
@@ -100,14 +95,8 @@ type API struct {
 	sysAgentHandlers
 	planHandlers
 
-	correlator   *correlate.Correlator
-	allowlist    *correlate.AllowlistStore
-	mutes        *correlate.MuteStore
-	expected     *correlate.ExpectStore
-	notifyRules  *correlate.NotifyRuleStore
-	notifyScopes *correlate.NotifyScopeStore
-	retriage     *RetriageFuncs
-	hostAssess   *HostAssessFuncs
+	retriage   *RetriageFuncs
+	hostAssess *HostAssessFuncs
 
 	peerRole  *peers
 	peerChk   PeerChecker
@@ -323,50 +312,39 @@ type WorkspaceDeps struct {
 // New builds the API from its resolved dependencies.
 func New(d Deps) *API {
 	a := &API{
-		socketPath:         d.SocketPath,
-		configPath:         d.ConfigPath,
-		store:              d.Store,
-		killer:             d.Killer,
-		statusFn:           d.Status,
-		hermes:             d.Doctor.Hermes,
-		sightings:          d.Doctor.Sightings,
-		routing:            d.Doctor.Routing,
-		worktrees:          d.Workspace.Worktrees,
-		egressAdvisor:      d.Advisors.Egress,
-		clutter:            d.Workspace.Clutter,
-		sysAgent:           d.Workspace.SysAgent,
-		managedModelStatus: d.Advisors.ManagedModel,
-		modelServices:      newServiceManager(d.ConfigPath),
-		localInference:     d.Inference,
-
-		autoReview:      newAutoReviewer(),
-		projectAdvisor:  d.Advisors.Project,
-		resources:       d.Resources.Snapshot,
-		resourceControl: d.Resources.Control,
-		resourcePolicy:  d.Resources.PolicyUpdater,
-		shellReviews:    d.Guard.ShellReviews,
-		correlator:      d.Policy.Correlator,
-		allowlist:       d.Policy.Allowlist,
-		mutes:           d.Policy.Mutes,
-		expected:        d.Policy.Expected,
-		notifyRules:     d.Policy.NotifyRules,
-		notifyScopes:    d.Policy.NotifyScopes,
-		retriage:        d.Advisors.Retriage,
-		hostAssess:      d.Advisors.HostAssess,
-		agentPIDs:       d.Peers.AgentPIDs,
-		fleetConfigured: d.Telemetry.FleetConfigured,
-		busDrops:        d.Telemetry.BusDrops,
-		busDropAt:       d.Telemetry.BusDropAt,
-		busDropping:     d.Telemetry.BusDropping,
-		lossSeen:        d.Telemetry.LossSeen,
-		otlpDropped:     d.Telemetry.OTLPDropped,
-		otlpFailing:     d.Telemetry.OTLPFailing,
-		publishEvent:    d.Telemetry.PublishEvent,
-		deltaHub:        d.Telemetry.DeltaHub,
-		isAgentPID:      d.Peers.IsAgentPID,
-		tcpClientPID:    d.System.TCPClientPID,
-		openPath:        d.System.OpenPath,
-		stopIntent:      d.StopIntent,
+		localModelService: newLocalModelService(d),
+		cleanupService:    newCleanupService(d),
+		securityService:   newSecurityService(d),
+		socketPath:        d.SocketPath,
+		configPath:        d.ConfigPath,
+		store:             d.Store,
+		killer:            d.Killer,
+		statusFn:          d.Status,
+		hermes:            d.Doctor.Hermes,
+		sightings:         d.Doctor.Sightings,
+		routing:           d.Doctor.Routing,
+		egressAdvisor:     d.Advisors.Egress,
+		sysAgent:          d.Workspace.SysAgent,
+		autoReview:        newAutoReviewer(),
+		resources:         d.Resources.Snapshot,
+		resourceControl:   d.Resources.Control,
+		resourcePolicy:    d.Resources.PolicyUpdater,
+		retriage:          d.Advisors.Retriage,
+		hostAssess:        d.Advisors.HostAssess,
+		agentPIDs:         d.Peers.AgentPIDs,
+		fleetConfigured:   d.Telemetry.FleetConfigured,
+		busDrops:          d.Telemetry.BusDrops,
+		busDropAt:         d.Telemetry.BusDropAt,
+		busDropping:       d.Telemetry.BusDropping,
+		lossSeen:          d.Telemetry.LossSeen,
+		otlpDropped:       d.Telemetry.OTLPDropped,
+		otlpFailing:       d.Telemetry.OTLPFailing,
+		publishEvent:      d.Telemetry.PublishEvent,
+		deltaHub:          d.Telemetry.DeltaHub,
+		isAgentPID:        d.Peers.IsAgentPID,
+		tcpClientPID:      d.System.TCPClientPID,
+		openPath:          d.System.OpenPath,
+		stopIntent:        d.StopIntent,
 	}
 	var cleanupStore store.WorkspaceCleanupStore
 	var policyStore store.PolicyStore
