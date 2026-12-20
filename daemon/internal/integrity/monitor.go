@@ -26,25 +26,30 @@ type Candidate struct {
 	ID   string `json:"id"`
 }
 type IntegrityRecord struct {
-	ID         string    `json:"id"`
-	Revision   int       `json:"revision"`
-	Observed   time.Time `json:"observed_at"`
-	Project    string    `json:"project_id"`
-	Worktree   string    `json:"worktree_id"`
-	Base       string    `json:"base"`
-	Candidate  Candidate `json:"candidate"`
-	Policy     string    `json:"policy_id"`
-	Decision   string    `json:"decision"`
-	Reasons    []string  `json:"reasons"`
-	Gaps       []string  `json:"gaps"`
-	Checks     []Check   `json:"checks"`
-	Checkpoint string    `json:"checkpoint,omitempty"`
-	Staged     int       `json:"staged"`
-	Unstaged   int       `json:"unstaged"`
-	Untracked  int       `json:"untracked"`
+	LocalPaths map[string]string `json:"-"`
+	Advisory   string            `json:"advisory,omitempty"`
+	Signals    []Signal          `json:"signals,omitempty"`
+	Hosted     *Hosted           `json:"hosted,omitempty"`
+	ID         string            `json:"id"`
+	Revision   int               `json:"revision"`
+	Observed   time.Time         `json:"observed_at"`
+	Project    string            `json:"project_id"`
+	Worktree   string            `json:"worktree_id"`
+	Base       string            `json:"base"`
+	Candidate  Candidate         `json:"candidate"`
+	Policy     string            `json:"policy_id"`
+	Decision   string            `json:"decision"`
+	Reasons    []string          `json:"reasons"`
+	Gaps       []string          `json:"gaps"`
+	Checks     []Check           `json:"checks"`
+	Checkpoint string            `json:"checkpoint,omitempty"`
+	Staged     int               `json:"staged"`
+	Unstaged   int               `json:"unstaged"`
+	Untracked  int               `json:"untracked"`
 }
 
 type State struct {
+	Hosted  *Hosted
 	Base    Snapshot
 	Current Snapshot
 	Late    bool
@@ -69,20 +74,25 @@ type observation struct {
 	claim   *Claim
 }
 type Monitor struct {
-	done          chan struct{}
-	reads         chan struct{}
-	projects      []Policy
-	history       History
-	notify        func(Notice)
-	pending       chan observation
-	mu            sync.Mutex
-	claimSessions map[string]bool
-	broken        bool
+	denied             map[string]string
+	classifierSessions map[string]bool
+	done               chan struct{}
+	reads              chan struct{}
+	projects           []Policy
+	history            History
+	notify             func(Notice)
+	pending            chan observation
+	mu                 sync.Mutex
+	claimSessions      map[string]bool
+	broken             bool
 }
 
 func Start(ctx context.Context, h History, notify func(Notice)) *Monitor {
-	path := os.Getenv("SECURE_AGENT_INTEGRITY_POLICY")
+	path := PolicyPath()
 	if path == "" {
+		return nil
+	}
+	if _, err := os.Lstat(path); os.IsNotExist(err) && os.Getenv("SECURE_AGENT_INTEGRITY_POLICY") == "" {
 		return nil
 	}
 	ps, err := policies(path)
@@ -93,7 +103,9 @@ func Start(ctx context.Context, h History, notify func(Notice)) *Monitor {
 		return m
 	}
 	m.done = make(chan struct{})
+	m.denied = make(map[string]string)
 	m.claimSessions = make(map[string]bool)
+	m.classifierSessions = make(map[string]bool)
 	m.reads = make(chan struct{}, 2)
 	go m.run(ctx)
 	return m
@@ -131,8 +143,10 @@ func (m *Monitor) Observe(s model.Session) {
 	m.mu.Lock()
 	if p != nil && p.Claims && s.Status != model.SessionEnded && len(m.claimSessions) < 128 {
 		m.claimSessions[s.ID] = true
+		m.classifierSessions[s.ID] = p.LocalClassifier
 	} else if s.Status == model.SessionEnded || p == nil || !p.Claims {
 		delete(m.claimSessions, s.ID)
+		delete(m.classifierSessions, s.ID)
 	}
 	m.mu.Unlock()
 	if p != nil {
@@ -143,6 +157,11 @@ func (m *Monitor) AcceptsClaim(id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.claimSessions[id]
+}
+func (m *Monitor) UsesClassifier(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.classifierSessions[id]
 }
 func (m *Monitor) Claim(id string, c Claim) {
 	if m != nil && id != "" {
@@ -247,6 +266,7 @@ func (m *Monitor) observe(ctx context.Context, p Policy, s model.Session, claim 
 		return err
 	}
 	if !state.Closed || s.Status != model.SessionEnded {
+		p.base = state.Base.Head
 		snap, captureErr := capture(ctx, p)
 		if prev.Revision == 0 {
 			state.Base = snap
@@ -254,6 +274,19 @@ func (m *Monitor) observe(ctx context.Context, p Policy, s model.Session, claim 
 		}
 		state.Current = snap
 		state.Closed = s.Status == model.SessionEnded
+	}
+	if ci := p.CI; ci != nil && (!state.Hosted.matches(ci, state.Current) || now.Sub(state.Hosted.Checked) >= time.Minute || state.Hosted.Checked.After(now)) {
+		scope := ci.scope()
+		if gap := m.denied[scope]; gap != "" && state.Current.clean() {
+			state.Hosted = &Hosted{Scope: scope, Provider: ci.Kind, Head: state.Current.Head, Checked: now, Jobs: []Job{}, Gap: gap}
+		} else {
+			request, cancel := context.WithTimeout(ctx, 6*time.Second)
+			state.Hosted = ci.fetch(request, state.Current, now)
+			cancel()
+			if gap := state.Hosted.Gap; gap == "ci_http_401" || gap == "ci_http_403" {
+				m.denied[scope] = gap
+			}
+		}
 	}
 	if claim != nil && p.Claims && !slices.Contains(state.Claims, *claim) {
 		if len(state.Claims) >= 64 {
@@ -294,6 +327,15 @@ func evaluate(p Policy, state State, id string, now time.Time) IntegrityRecord {
 	if state.Late {
 		r.Gaps = append(r.Gaps, "baseline_incomplete")
 	}
+	if p.Claims {
+		var last time.Time
+		for _, c := range state.Claims {
+			if !c.At.Before(last) {
+				r.Advisory = c.Advisory
+				last = c.At
+			}
+		}
+	}
 	if s.Head == "" {
 		r.Gaps = append(r.Gaps, "capture_incomplete")
 	} else if !s.clean() {
@@ -303,6 +345,33 @@ func evaluate(p Policy, state State, id string, now time.Time) IntegrityRecord {
 	if s.Head != "" && state.Base.Head != "" && !maps.Equal(state.Base.Protected, s.Protected) {
 		r.Reasons = append(r.Reasons, "protected_files_changed")
 	}
+	if s.Limited {
+		r.Gaps = append(r.Gaps, "change_scan_limited")
+	}
+	for _, signal := range s.Signals {
+		if !slices.Contains(state.Base.Signals, signal) {
+			r.Signals = append(r.Signals, signal)
+		}
+	}
+	if len(r.Signals) > 0 {
+		r.Reasons = append(r.Reasons, "review_changes")
+	}
+	if p.Observe {
+		r.observeJobs(p, state, now)
+	} else {
+		r.signedChecks(p, state, now)
+	}
+	if len(r.Gaps) > 0 {
+		r.Decision = "unverified"
+	}
+	if len(r.Reasons) > 0 {
+		r.Decision = "review"
+	}
+	return r
+}
+
+func (r *IntegrityRecord) signedChecks(p Policy, state State, now time.Time) {
+	s := state.Current
 	prior := state.Record.Checkpoint
 	if state.Record.Policy != p.ID {
 		prior = ""
@@ -334,13 +403,6 @@ func evaluate(p Policy, state State, id string, now time.Time) IntegrityRecord {
 			r.Gaps = append(r.Gaps, reason)
 		}
 	}
-	if len(r.Gaps) > 0 {
-		r.Decision = "unverified"
-	}
-	if len(r.Reasons) > 0 {
-		r.Decision = "review"
-	}
-	return r
 }
 
 // Read re-checks the external signature chain. A saved local decision alone

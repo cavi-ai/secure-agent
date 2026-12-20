@@ -30,12 +30,12 @@ func seedReportStore(t *testing.T, now time.Time) *Store {
 	at := func(sec int) time.Time { return now.Add(-time.Hour + time.Duration(sec)*time.Second) }
 	for _, e := range []event.Event{
 		// Inserted out of time order: the report reads by timestamp.
-		{Kind: event.KindModelCall, TS: at(9), Model: "m2", TokensIn: 50, TokensOut: 5},
+		{Kind: event.KindModelCall, TS: at(9), Model: "m2", Provider: "openai", TokensIn: 50, TokensOut: 5},
 		{Kind: event.KindTurn, TS: at(1)},
 		{Kind: event.KindToolCall, TS: at(2), ToolName: "Bash", ToolStatus: "ok", DurationMs: 500, CallID: "c1"},
 		{Kind: event.KindToolCall, TS: at(3), ToolName: "Bash", ToolStatus: "error", DurationMs: 1500, CallID: "c2"},
 		{Kind: event.KindToolCall, TS: at(4), ToolName: "Read", ToolStatus: "ok", DurationMs: 200, CallID: "c3"},
-		{Kind: event.KindModelCall, TS: at(5), Model: "m1", TokensIn: 100, TokensOut: 10, CostUSD: 0.25},
+		{Kind: event.KindModelCall, TS: at(5), Model: "m1", Provider: "anthropic", TokensIn: 100, TokensOut: 10, CostUSD: 0.25},
 		{Kind: event.KindFileOpen, TS: at(6), Path: "/w/p1"},
 		{Kind: event.KindFileOpen, TS: at(7), Path: "/w/p1"},
 		{Kind: event.KindFileOpen, TS: at(8), Path: "/w/p2"},
@@ -74,6 +74,9 @@ func TestSessionReportAggregates(t *testing.T) {
 	}
 	if rep.Session.ID != "s1" || rep.Session.Repo != "A" || rep.DurationS != 3600 || rep.Events != 15 {
 		t.Fatalf("head = session %+v duration %d events %d", rep.Session, rep.DurationS, rep.Events)
+	}
+	if rep.ModelProvider != "mixed" {
+		t.Fatalf("provider = %q", rep.ModelProvider)
 	}
 	if rep.Turns != 2 || rep.ToolCalls != 3 || rep.ModelCalls != 2 || rep.TokensIn != 150 || rep.TokensOut != 15 ||
 		rep.CostUSD != 0.25 || rep.Unpriced != 1 {

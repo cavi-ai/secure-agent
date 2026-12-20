@@ -1070,6 +1070,8 @@ function projectIntegrityHTML(value, state) {
   if (value == null) return '';
   if (value.schema_version !== 1 || typeof value.partial !== 'boolean' || !Array.isArray(value.records) || !value.records.length ||
       !value.records.every(r => typeof r?.candidate?.id === 'string' && Array.isArray(r.checks) &&
+        (!r.signals || Array.isArray(r.signals) && r.signals.every(s => s && typeof s.kind === 'string')) &&
+        (!r.hosted || Array.isArray(r.hosted.jobs) && r.hosted.jobs.every(j => j && typeof j.name === 'string')) &&
         Array.isArray(r.reasons) && Array.isArray(r.gaps) && r.checks.every(c => c && (!c.affected_tests || Array.isArray(c.affected_tests))))) {
     return '<p data-session-part="integrity" role="status">Project evidence unavailable</p>';
   }
@@ -1087,11 +1089,28 @@ function projectIntegrityHTML(value, state) {
     refresh_pending: 'Changes since verification',
     required_tests_skipped: 'Required tests skipped',
     check_failed: 'Check failed',
+    review_changes: 'Workspace changes to review',
+    change_scan_limited: 'Some changes could not be inspected',
+    ci_not_configured: 'No hosted checks selected',
+    ci_stale: 'Hosted results need a refresh',
+    ci_identity_mismatch: 'Unexpected check source or revision',
+    ci_wrong_revision: 'CI returned a different revision',
+    ci_subject_unavailable: 'Hosted checks require a clean commit',
+    ci_unavailable: 'CI unavailable',
+    ci_timeout: 'CI request timed out',
+    ci_failed: 'Hosted check failed',
+    ci_skipped: 'Hosted check skipped or cancelled',
+    ci_ambiguous: 'Ambiguous check identity',
+    ci_missing: 'Hosted check missing',
+    ci_incomplete: 'Hosted results incomplete',
+    job_results_only: 'Individual test results unavailable',
   };
   return value.records.map(record => {
     const checks = record.checks;
     const issues = [...new Set([...record.reasons, ...record.gaps])];
-    const stale = state.error || state.loading || checks.some(c => c.expires_at && Date.parse(c.expires_at) <= Date.now());
+    const hosted = record.hosted;
+    const stale = state.error || state.loading || (hosted && Date.parse(hosted.checked_at) + 120000 <= Date.now()) ||
+      checks.some(c => c.expires_at && Date.parse(c.expires_at) <= Date.now());
     const verified = !stale && !value.partial && record.decision === 'verified' && !issues.length && checks.length &&
       checks.every(c => c.source === 'trusted_ci' && c.result === 'passed' && c.freshness === 'current' && Date.parse(c.expires_at) > Date.now());
     const title = stale ? 'Refresh required' : record.decision === 'review' ? 'Review required' : verified ? 'Required checks passed' : 'Unverified';
@@ -1105,7 +1124,11 @@ function projectIntegrityHTML(value, state) {
     return html`<section class="sd-follow-up" data-session-part="integrity:${record.id}">
       <h4>Project integrity · ${title}</h4>
       <p>${record.project_id} · ${record.candidate.kind} ${record.candidate.id.slice(0, 12)} · ${record.policy_id}</p>
-      ${raw(issues.length ? html`<p>${issues.map(key => reasons[key] || 'Incomplete evidence').join(' · ')}</p>` : '')}
+      ${raw(issues.length ? html`<p>${issues.map(key => reasons[key] || (/^ci_http_\d{3}$/.test(key) ? 'CI returned HTTP ' + key.slice(-3) : 'Incomplete evidence')).join(' · ')}</p>` : '')}
+      ${raw(record.advisory ? html`<p>Final message · ${record.advisory.replaceAll('_', ' ')} · no run identified</p>` : '')}
+      ${raw(hosted?.jobs.length ? html`<p>${hosted.provider} · ${hosted.checked_at}</p>
+        <ul>${raw(hosted.jobs.map(j => html`<li>${j.name} · ${j.result}${j.run_id ? ' · ' + j.run_id : ''}</li>`).join(''))}</ul>` : '')}
+      ${raw(record.signals?.length ? html`<ul>${raw(record.signals.map(s => html`<li>${s.kind.replaceAll('_', ' ')} (${s.count}) · ${s.file_id} · ${s.side}${s.line ? ' line ' + s.line : ''}</li>`).join(''))}</ul>` : '')}
       ${raw(rows)}
     </section>`;
   }).join('');
