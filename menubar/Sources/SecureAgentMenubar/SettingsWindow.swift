@@ -778,7 +778,7 @@ struct SettingsView: View {
                 .disabled(endpoint == nil || !hasUnappliedChanges)
                 Button("Recheck servers") { Task { await setup.refreshState() } }
             }
-            Button("Open Secure Agent chat") { state.openDashboard(tab: "agent") }
+            Button("Open Live console") { state.openDashboard(tab: "home") }
                 .disabled(state.dashboardUnavailableReason != nil)
             DisclosureGroup("Tools and diagnostics") {
                 Text("The agent can read built-in procedures and a bounded snapshot of recorded findings and related session activity. It cannot read arbitrary files or execute a tool command.")
@@ -840,7 +840,7 @@ struct SettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
 
-            Button("Open Agent review queue") { state.openDashboard(tab: "agent") }
+            Button("Open Agent review queue") { state.openDashboard(tab: "agent/queue") }
                 .disabled(state.dashboardUnavailableReason != nil)
         }
     }
