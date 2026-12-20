@@ -519,6 +519,13 @@ def run_checks(console_url: str, *, db_path: Path, dummy_proc: subprocess.Popen 
         _set_viewport(cdp, 1280, 800)
         results.append("PASS  Broader policies receives focus below the masthead at desktop and narrow widths")
 
+        active_shield_ok = cdp.eval("""(() => {
+          const btn = document.getElementById('btn-active-shield');
+          return !!btn && btn.getClientRects().length > 0 && btn.textContent.includes('Active Shield');
+        })()""")
+        assert active_shield_ok, "Active Shield button must be visible inside Egress firewall panel"
+        results.append("PASS  Active Shield control is visible inside Rules & Secrets")
+
         cdp.eval("document.querySelector('#protection-rules a[href=\"#system/resources\"]').click()")
         _wait_for(cdp, "!document.getElementById('sub-resources').hidden && !!document.querySelector('[data-action=\"edit-resource-policy\"]')", 8.0, "Resource history and policy entry")
         cdp.eval("document.querySelector('[data-action=\"edit-resource-policy\"]').click()")
