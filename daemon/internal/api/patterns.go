@@ -185,6 +185,9 @@ func (a *API) fillPattern(p model.Pattern, flags []model.Flag, since, now time.T
 		// open is newest first: the newest open flag names the pattern.
 		for _, f := range sorted {
 			if f.ID == open[0] {
+				if act, ok := a.proxyLeakBlockAction(f); ok {
+					p.Actions = append(p.Actions, act)
+				}
 				if a.sysAgent != nil {
 					p.Actions = append(p.Actions, model.ExplainAction{ID: "review-local", Label: "Send to local agent review", Consequence: "Review the selected finding through local Ollama; no command or harness starts.", Method: http.MethodPost, Path: "/agent/analyze", Body: map[string]any{"flag_ids": []string{f.ID}}})
 				}

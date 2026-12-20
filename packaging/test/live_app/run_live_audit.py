@@ -529,6 +529,13 @@ def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: 
         _set_viewport(cdp, 1280, 800)
         results.append("PASS  Broader policies receives focus below the masthead at desktop and narrow widths")
 
+        active_shield_ok = cdp.eval("""(() => {
+          const btn = document.getElementById('btn-active-shield');
+          return !!btn && btn.getClientRects().length > 0 && btn.textContent.includes('Active Shield');
+        })()""")
+        assert active_shield_ok, "Active Shield button must be visible inside Egress firewall panel"
+        results.append("PASS  Active Shield control is visible inside Rules & Secrets")
+
         local_models_ok = cdp.eval("""(() => {
           const btn = document.querySelector('#protection-local-models-panel [data-action="local-inference-open"]');
           return !!btn && btn.getClientRects().length > 0;

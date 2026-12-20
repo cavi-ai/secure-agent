@@ -1264,7 +1264,7 @@ function factChipsHTML(flag, who) {
 
 // Served action ids the console performs; each posts the served
 // method/path/body on the proxy listener.
-const EXPLAIN_CONSOLE_ACTIONS = ['expect', 'expect-file', 'review-local', 'inspect-file', 'allow-host', 'allow-path', 'mute-rule-host', 'mute-class', 'open-incident', 'dismiss', 'kill'];
+const EXPLAIN_CONSOLE_ACTIONS = ['block-firewall', 'expect', 'expect-file', 'review-local', 'inspect-file', 'allow-host', 'allow-path', 'mute-rule-host', 'mute-class', 'open-incident', 'dismiss', 'kill'];
 
 // explainActionLabel: the served label, except where it carries a pid (kill)
 // or an IPv6 literal (allow-host) — those stay in Details and the tooltip.
@@ -1283,11 +1283,11 @@ function explainActionLabel(flag, a) {
 // ---------- decision actions: three buttons at most, the rest under More ----------
 
 const ACTION_BAR_MAX = 3;
-// Served action ids that stay on the bar: the exact expectation and the
+// Served action ids that stay on the bar: proxy blocking, the exact expectation and the
 // dismissal. The recommended action leads it.
-const ACTION_BAR_IDS = ['expect-all', 'expect', 'expect-file', 'dismiss', 'dismiss-all'];
+const ACTION_BAR_IDS = ['block-firewall', 'expect-all', 'expect', 'expect-file', 'dismiss', 'dismiss-all'];
 // Menu order: look first, then decide, then the broad and drastic choices.
-const ACTION_ORDER = ['expect-all', 'expect', 'expect-file', 'dismiss', 'dismiss-all', 'inspect-file', 'open-incident', 'review-local',
+const ACTION_ORDER = ['block-firewall', 'expect-all', 'expect', 'expect-file', 'dismiss', 'dismiss-all', 'inspect-file', 'open-incident', 'review-local',
   'console', 'allow-path', 'allow-host', 'mute-rule-host', 'mute-class', 'kill'];
 const ACTION_BAR_LABELS = { expect: 'Mark expected', 'expect-file': 'Mark as test file', dismiss: 'Dismiss' };
 

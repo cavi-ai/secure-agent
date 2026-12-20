@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/correlate"
 	"github.com/cavi-ai/secure-agent/daemon/internal/event"
+	"github.com/cavi-ai/secure-agent/daemon/internal/firewall"
 	"github.com/cavi-ai/secure-agent/daemon/internal/guard"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/posture"
@@ -605,5 +607,70 @@ func TestFamilyTitleKeepsIDs(t *testing.T) {
 	ex := a.explainFlag(f, false)
 	if !strings.Contains(ex.What, "untagged:node") || strings.Contains(ex.What, "Untagged") {
 		t.Fatalf("what = %q, want the agent id untagged:node verbatim", ex.What)
+	}
+}
+
+func TestExplainProxySecretLeakBlockAction(t *testing.T) {
+	a := explainTestAPI(t)
+	eng, err := firewall.NewEngine(config.FirewallConfig{
+		Mode: "monitor",
+		Patterns: []config.PatternConfig{
+			{ID: "aws-key", Type: "cloud-key", Re: `AKIA[0-9A-Z]{16}`, Mode: "monitor"},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.fwEngine = eng
+
+	monitorFlag := model.Flag{
+		ID:       "p-mon",
+		Rule:     "proxy-secret-leak",
+		Severity: 3,
+		Agent:    "claude",
+		Evidence: []model.EvidenceItem{
+			{Kind: "violation", Label: "proxy-secret-leak:aws-key", Sub: "payload inspection"},
+			{Kind: "connect", Label: "api.example.com:443", Sub: "destination"},
+		},
+	}
+	ex := a.explainFlag(monitorFlag, false)
+	act := actionByID(ex.Actions, "block-firewall")
+	if act == nil {
+		t.Fatalf("expected block-firewall action for monitor-mode proxy-secret-leak, got: %+v", ex.Actions)
+	}
+	if act.Method != http.MethodPost || act.Path != "/firewall/mode" || act.Body["rule"] != "aws-key" || act.Body["mode"] != "block" {
+		t.Fatalf("unexpected block-firewall action: %+v", act)
+	}
+	now := time.Now()
+	monitorFlag.TS = now.Add(-time.Minute)
+	repeatedFlag := monitorFlag
+	repeatedFlag.ID = "p-mon-repeat"
+	repeatedFlag.TS = now
+	group := onlyPattern(t, a.patternsOf([]model.Flag{monitorFlag, repeatedFlag}, now.Add(-time.Hour), now, 2))
+	if got := actionByID(group.Actions, "block-firewall"); got == nil || got.Body["rule"] != "aws-key" {
+		t.Fatalf("pattern should offer blocking the matching proxy rule: %+v", got)
+	}
+
+	blockedFlag := monitorFlag
+	blockedFlag.ID = "p-blk"
+	blockedFlag.Evidence = []model.EvidenceItem{
+		{
+			Kind:    "violation",
+			Label:   "proxy-secret-leak:aws-key",
+			Sub:     "payload inspection",
+			Payload: &model.PayloadEvidence{RequestAction: "block"},
+		},
+	}
+	if got := actionByID(a.explainFlag(blockedFlag, false).Actions, "block-firewall"); got != nil {
+		t.Fatalf("already-blocked proxy-secret-leak must not offer block-firewall: %+v", got)
+	}
+
+	eng.SetRuleMode("aws-key", firewall.ModeBlock)
+	if got := actionByID(a.explainFlag(monitorFlag, false).Actions, "block-firewall"); got != nil {
+		t.Fatalf("rule already in block mode must not offer block-firewall: %+v", got)
+	}
+	group = onlyPattern(t, a.patternsOf([]model.Flag{monitorFlag, repeatedFlag}, now.Add(-time.Hour), now, 2))
+	if got := actionByID(group.Actions, "block-firewall"); got != nil {
+		t.Fatalf("pattern should omit the action after the rule is blocked: %+v", got)
 	}
 }

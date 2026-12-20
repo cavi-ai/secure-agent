@@ -602,6 +602,7 @@
               <div class="panel-head">
                 <h2><svg class="icon"><use href="#i-shield"/></svg>Egress firewall</h2>
                 <span class="badge" id="badge-firewall-mode">monitor</span>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-active-shield" data-action="promote-vendor-keys" title="Switch all vendor-key secret rules from monitor to block">Active Shield: block vendor keys</button>
               </div>
               <p class="report-health" data-reports="snapshot|allowlist" role="status" hidden></p>
               <p class="policy-effect">Monitor reports matches; Block stops matching inspected requests. Traffic outside inspection is not covered.</p>
