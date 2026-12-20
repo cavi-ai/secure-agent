@@ -407,3 +407,24 @@ func TestCapabilityProfileUnknownFailsClosed(t *testing.T) {
 		t.Fatalf("unknown capability_profile must fail closed, got %+v", v)
 	}
 }
+
+func TestWorkspaceBudgetAppliesToTaintExemptHosts(t *testing.T) {
+	f := newFixture(t)
+	const host = "api.example.test"
+	f.gate.Exempt = map[string]bool{host: true}
+	for _, profile := range []string{"read-only", "invalid"} {
+		write(t, f.gate.CwdOverridesPath, `[{"cwd_prefix":"/work/app","rules":{},"capability_profile":"`+profile+`","allowed_egress_hosts":["other.example.test"]}]`)
+		if v := f.gate.Check(context.Background(), "127.0.0.1:50000", host); !v.Blocked() || v.SessionID != "sess-1" {
+			t.Fatalf("%s profile must enforce its budget on taint-exempt hosts, got %+v", profile, v)
+		}
+	}
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", "other.example.test"); !v.Blocked() {
+		t.Fatalf("an invalid profile must discard its host list, got %+v", v)
+	}
+	f.taint(t, "sess-1", `{"source":"fixture"}`)
+	write(t, f.gate.ModesPath, `{"untrusted-egress":"deny"}`)
+	write(t, f.gate.CwdOverridesPath, `[{"cwd_prefix":"/work/app","rules":{},"capability_profile":"read-only","allowed_egress_hosts":["api.example.test"]}]`)
+	if v := f.gate.Check(context.Background(), "127.0.0.1:50000", host); v.Mode != "" {
+		t.Fatalf("allowed host must retain its taint exemption, got %+v", v)
+	}
+}

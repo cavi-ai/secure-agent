@@ -630,7 +630,7 @@ def _cwd_overrides() -> list:
     cached = _CONFIG_CACHE.get(("cwd", path))
     if cached is not None and cached[0] == sig:
         return cached[1]
-    sentinel = [{"cwd_prefix": os.sep, "rules": {"*": "deny"}}]
+    sentinel = [{"cwd_prefix": os.sep, "rules": {"*": "deny"}, "capability_profile": "read-only"}]
     data = _load_json_file(path, sentinel)
     if data is None:
         _CONFIG_CACHE[("cwd", path)] = (sig, [])
@@ -1793,43 +1793,43 @@ def _host_matches_any(host: str, allowed_hosts: list[str]) -> bool:
     return False
 
 
-def _extract_target_hosts(tool: str, tool_input: dict, command: str, target: str) -> list[str]:
+def _extract_target_hosts(tool: str, tool_input: dict, command: str) -> list[str]:
     hosts: list[str] = []
     if command and tool in ("Bash", "Shell", ""):
-        for argv, _raw in segments(command):
+        for argv, raw in segments(command):
+            sink = _segment_egress(argv, raw)
+            if not sink or _sink_category(sink) != "network-send":
+                continue
             name = cmd_name(argv)
             if name in FETCH_CLIENTS:
-                for t in _fetch_targets(name, argv):
-                    h = _url_host(t if "://" in t else f"http://{t}")
-                    if h and not _is_loopback(h):
-                        hosts.append(h.lower().strip("[]"))
+                candidates = [_url_host(t if "://" in t else f"http://{t}")
+                              for t in _fetch_targets(name, argv)]
             elif name in SOCKET_CLIENTS:
-                for h in _socket_hosts(argv):
-                    if h and not _is_loopback(h):
-                        hosts.append(h.lower().strip("[]"))
-    if not hosts and isinstance(tool_input, dict):
-        for key in URL_KEYS:
-            url = tool_input.get(key)
-            if isinstance(url, str):
-                h = _url_host(url)
-                if h:
-                    hosts.append(h.lower().strip("[]"))
-    if not hosts and target:
-        for chunk in target.split(","):
-            parts = chunk.strip().split()
-            if len(parts) >= 2:
-                cand = parts[-1]
-                h = _url_host(cand if "://" in cand else f"http://{cand}")
-                if h:
-                    hosts.append(h.lower().strip("[]"))
+                candidates = _socket_hosts(argv)
+            elif name == "open":
+                candidates = [_url_host(url) for url in argv[1:]
+                              if url.startswith(("http://", "https://")) and url_carries_data(url)]
+            else:
+                return []
+            if not candidates or not all(candidates):
+                return []
+            hosts.extend(h for h in candidates if not _is_loopback(h))
+        return hosts
+    for key in URL_KEYS:
+        url = tool_input.get(key)
+        if isinstance(url, str) and url_carries_data(url):
+            host = _url_host(url)
+            if not host:
+                return []
+            hosts.append(host)
     return hosts
 
 
-def _host_allowed_by_profile(tool: str, tool_input: dict, command: str, target: str,
+def _host_allowed_by_profile(tool: str, tool_input: dict, command: str,
                              allowed_hosts: list[str]) -> bool:
     if not allowed_hosts:
         return False
-    hosts = _extract_target_hosts(tool, tool_input, command, target)
+    hosts = _extract_target_hosts(tool, tool_input, command)
     if not hosts:
         return False
     return all(_host_matches_any(h, allowed_hosts) for h in hosts)
@@ -1877,10 +1877,22 @@ def gate_capability_profile(tool: str, tool_input: dict, command: str, file_path
                             event: str) -> "Verdict | None":
     """Enforce CaMeL-inspired per-workspace capability budgets below the LLM."""
     entry = _cwd_overlay_entry()
-    if not entry or not entry.get("capability_profile"):
+    if not entry:
         return None
     profile = entry["capability_profile"]
     allowed_hosts = entry.get("allowed_egress_hosts") or []
+    if not profile and not allowed_hosts:
+        return None
+    target = egress_target(tool, tool_input, command)
+    cats = egress_categories(tool, tool_input, command)
+    if allowed_hosts and "network-send" in cats and not _host_allowed_by_profile(tool, tool_input, command, allowed_hosts):
+        return Verdict(
+            "deny",
+            f"capability-profile:{profile}" if profile else "allowed-egress-hosts",
+            f"Blocked: outbound send ({target}) outside allowed_egress_hosts.",
+            "DENIED by Secure Agent: the outbound host is outside allowed_egress_hosts for this workspace.",
+            subject=command or target,
+        )
 
     if profile == "read-only":
         if tool in {"Write", "Edit", "MultiEdit", "NotebookEdit"}:
@@ -1899,11 +1911,9 @@ def gate_capability_profile(tool: str, tool_input: dict, command: str, file_path
                 "DENIED by Secure Agent (capability-profile:read-only): this workspace has a read-only capability budget that blocks file writes, git mutations, and publishing.",
                 subject=command,
             )
-        target = egress_target(tool, tool_input, command)
         if target:
-            cats = egress_categories(tool, tool_input, command)
             if (any(c in ("git-push", "gh-write") or c.startswith("mcp:") for c in cats)
-                    or not _host_allowed_by_profile(tool, tool_input, command, target, allowed_hosts)):
+                    or not _host_allowed_by_profile(tool, tool_input, command, allowed_hosts)):
                 return Verdict(
                     "deny",
                     "capability-profile:read-only",
@@ -1912,8 +1922,6 @@ def gate_capability_profile(tool: str, tool_input: dict, command: str, file_path
                     subject=command or target,
                 )
     elif profile == "local-dev":
-        cats = egress_categories(tool, tool_input, command)
-        target = egress_target(tool, tool_input, command)
         if any(c in ("git-push", "gh-write") or c.startswith("mcp:") for c in cats):
             return Verdict(
                 "deny",
@@ -1922,25 +1930,12 @@ def gate_capability_profile(tool: str, tool_input: dict, command: str, file_path
                 "DENIED by Secure Agent (capability-profile:local-dev): this workspace's capability budget allows local edits only and blocks git push, GitHub writes, and MCP sends.",
                 subject=command or target,
             )
-        if target and "network-send" in cats:
-            if ((allowed_hosts and not _host_allowed_by_profile(tool, tool_input, command, target, allowed_hosts))
-                    or (taint_of(_PAYLOAD) is not None and not _host_allowed_by_profile(tool, tool_input, command, target, allowed_hosts))):
-                return Verdict(
-                    "deny",
-                    "capability-profile:local-dev",
-                    f"Blocked: outbound send ({target}) denied in local-dev workspace.",
-                    f"DENIED by Secure Agent (capability-profile:local-dev): outbound send ({target}) exceeds this workspace's capability budget.",
-                    subject=command or target,
-                )
-    elif profile == "release":
-        target = egress_target(tool, tool_input, command)
-        if (target and allowed_hosts and "network-send" in egress_categories(tool, tool_input, command)
-                and not _host_allowed_by_profile(tool, tool_input, command, target, allowed_hosts)):
+        if "network-send" in cats and not allowed_hosts and taint_of(_PAYLOAD) is not None:
             return Verdict(
                 "deny",
-                "capability-profile:release",
-                f"Blocked: outbound send ({target}) outside allowed_egress_hosts.",
-                "DENIED by Secure Agent (capability-profile:release): outbound host is outside allowed_egress_hosts for this workspace.",
+                "capability-profile:local-dev",
+                f"Blocked: outbound send ({target}) denied in local-dev workspace.",
+                f"DENIED by Secure Agent (capability-profile:local-dev): outbound send ({target}) exceeds this workspace's capability budget.",
                 subject=command or target,
             )
     return None
