@@ -1760,7 +1760,8 @@ function sessionWorkbenchRenderBoard(s) {
     if (badge) badge.textContent = liveCount;
     SA.setTabBadge('sessions', liveCount);
     if (strip) {
-      strip.textContent = `${groups.filter(g => !g.infra && g.live.length).length} harnesses`;
+      const liveHarnesses = groups.filter(g => !g.infra && g.live.length).length;
+      strip.textContent = `${liveHarnesses} ${liveHarnesses === 1 ? 'harness' : 'harnesses'}`;
       strip.title = sessionCountStrip(groups, SA.t.status && SA.t.status.coverage);
     }
     if (pills) {

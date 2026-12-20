@@ -547,6 +547,19 @@ def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: 
         _wait_for(cdp, "document.getElementById('drawer')?.hidden", 5.0, "Local inference drawer closed")
         results.append("PASS  Local model servers panel in Rules & Secrets opens Local inference drawer")
 
+        iso_ok = cdp.eval("""(() => {
+          const panel = document.getElementById('protection-isolation-panel');
+          const rows = [...(panel?.querySelectorAll('.mute-row') || [])];
+          return !!panel && panel.getClientRects().length > 0
+            && rows.length === 2
+            && rows[0].querySelector('code').textContent === 'secure-agent run --sandbox -- claude'
+            && rows[1].querySelector('code').textContent.startsWith('secure-agent mcp-proxy ')
+            && rows.every(row => row.querySelector('[data-action="agent-copy"]')?.dataset.text
+                 === row.querySelector('code').textContent);
+        })()""")
+        assert iso_ok, "Session sandbox & MCP proxy panel must be visible inside Rules & Secrets"
+        results.append("PASS  Session sandbox and MCP proxy commands are visible inside Rules & Secrets")
+
         cdp.eval("document.querySelector('#protection-rules a[href=\"#system/resources\"]').click()")
         _wait_for(cdp, "!document.getElementById('sub-resources').hidden && !!document.querySelector('[data-action=\"edit-resource-policy\"]')", 8.0, "Resource history and policy entry")
         cdp.eval("document.querySelector('[data-action=\"edit-resource-policy\"]').click()")
