@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -52,6 +53,7 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 	}
 	q := integrity.Requirement{ID: "unit", Definition: "unit-v2", Environment: "runner", Tests: []string{"first", "second"}}
 	p := integrity.Policy{Root: root, Project: "sample", Worktree: "primary", ID: "policy", Journal: filepath.Join(dir, "history"), PublicKey: pub, Claims: true, Required: []integrity.Requirement{q}}
+	p.Archive = filepath.Join(dir, "archive.jsonl")
 	encode := func(v any) []byte {
 		t.Helper()
 		b, err := json.Marshal(v)
@@ -74,13 +76,29 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 	if err := integrity.AppendReceipt(p.Journal, encode(run), key); err != nil {
 		t.Fatal(err)
 	}
+	cli, producer := filepath.Join(dir, "secure-agent"), filepath.Join(dir, "secure-agent-receipt")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", dir, "./cmd/secure-agent", "./daemon/cmd/secure-agent-receipt")
+	build.Dir = "../../.."
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build integrity tools: %v %s", err, output)
+	}
+	retain := func() {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), producer, "retain", policy, p.Worktree)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("retain: %v %s", err, output)
+		}
+	}
+	retain()
+	retain()
+	now = time.Now().UTC()
 	sess := model.Session{ID: "sample", Workspace: root, Status: model.SessionActive, Harness: "codex", StartedAt: now, LastSeenAt: now}
 	if err = st.UpsertSession(sess); err != nil {
 		t.Fatal(err)
 	}
 	notices := make(chan integrity.Notice, 4)
 	ctx, cancel := context.WithCancel(t.Context())
-	a := newTestAPI(Deps{Store: st})
+	a := newTestAPI(Deps{Store: st, Peers: PeerDeps{Checker: NewPeerChecker()}})
 	a.Integrity = integrity.Start(ctx, st, func(n integrity.Notice) { notices <- n })
 	defer a.Integrity.Wait()
 	defer cancel()
@@ -117,6 +135,42 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 	if !bytes.Contains(outcomes, []byte(`"decision":"verified"`)) || !bytes.Equal(outcomes, result("report")) || !bytes.Contains(get("report?format=md"), []byte("2/2 passed")) {
 		t.Fatalf("inconsistent evidence %s", outcomes)
 	}
+	socketDir, err := os.MkdirTemp("", "handoff-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(socketDir)
+	socket := filepath.Join(socketDir, "api.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- a.ServeListener(ctx, listener) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	verify := func(head, revision string, want bool) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), cli, "integrity", "verify", "--session", sess.ID, "--worktree", p.Worktree, "--policy", policy, "--head", head, "--min-revision", revision)
+		cmd.Env = append(os.Environ(), "SECURE_AGENT_SOCK="+socket)
+		output, err := cmd.CombinedOutput()
+		if (err == nil) != want {
+			t.Fatalf("verify want %t: %v %s", want, err, output)
+		}
+		if want {
+			var summary integrity.Handoff
+			if json.Unmarshal(output, &summary) != nil || summary.Assurance != "archived_receipts" || summary.Candidate != head || summary.Checkpoint == "" || bytes.Contains(output, []byte("first")) || bytes.Contains(output, []byte(dir)) {
+				t.Fatalf("invalid handoff %s", output)
+			}
+		}
+	}
+	verify(head, "1", true)
+	verify(head, "2", false)
+	verify(strings.Repeat("b", 40), "1", false)
 	run.Attempt = 2
 	run.Passed = q.Tests[:1]
 	run.Skipped = q.Tests[1:]
@@ -124,6 +178,11 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 	if err := integrity.AppendReceipt(p.Journal, encode(run), key); err != nil {
 		t.Fatal(err)
 	}
+	if b := result("outcomes"); !bytes.Contains(b, []byte("archive_mismatch")) {
+		t.Fatalf("missing archive gap %s", b)
+	}
+	verify(head, "1", false)
+	retain()
 	claim, ok := integrity.ParseClaim("All 2 required tests passed in unit run build attempt 2.", time.Now().UTC())
 	if !ok {
 		t.Fatal("claim not parsed")
@@ -140,10 +199,37 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 	if b := result("outcomes"); !bytes.Contains(b, []byte("claim_contradicted")) || !bytes.Contains(b, []byte("required_tests_skipped")) || bytes.Contains(b, []byte("All 2 required")) {
 		t.Fatalf("wrong assessment %s", b)
 	}
+	// An older notice arriving after revision two cannot restore the pass.
+	verify(head, "1", false)
+	run.Attempt = 3
+	run.Passed, run.Skipped = q.Tests, nil
+	run.Finished = time.Now().UTC()
+	if err := integrity.AppendReceipt(p.Journal, encode(run), key); err != nil {
+		t.Fatal(err)
+	}
+	retain()
+	correction, ok := integrity.ParseClaim("All 2 required tests passed in unit run build attempt 3.", time.Now().UTC())
+	if !ok {
+		t.Fatal("correction not parsed")
+	}
+	a.Integrity.Claim(sess.ID, correction)
+	select {
+	case n := <-notices:
+		if n.Revision != 3 {
+			t.Fatal(n)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("no recovery notification")
+	}
+	// A receiver can miss the newest notice and recover on a poll or retry.
+	verify(head, "2", true)
+	verify(head, "1", true)
+	verify(head, "3", true)
 	write(filepath.Join(root, "local.txt"), []byte("pending"))
 	if b := result("outcomes"); !bytes.Contains(b, []byte("refresh_pending")) || bytes.Contains(b, []byte(`"decision":"verified"`)) {
 		t.Fatalf("dirty snapshot accepted %s", b)
 	}
+	verify(head, "3", false)
 	write(p.Journal, []byte("{}"))
 	if b := result("report"); !bytes.Contains(b, []byte("journal_unavailable")) {
 		t.Fatalf("tampering accepted %s", b)

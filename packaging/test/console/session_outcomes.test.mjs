@@ -44,6 +44,8 @@ test('integrity exposes skipped tests and never reuses stale passes', () => {
   assert.doesNotMatch(ctx.sessionOutcomesHTML(data,{error:true}), /Required checks passed/);
   data.project_integrity.partial = true;
   assert.doesNotMatch(ctx.sessionOutcomesHTML(data), /Required checks passed/);
+  record.gaps = ['archive_mismatch'];
+  assert.match(ctx.sessionOutcomesHTML(data), /Receipt archive unavailable or out of sync/);
 });
 
 test('a hosted job and a reported success leave removed assertions visible for review', () => {

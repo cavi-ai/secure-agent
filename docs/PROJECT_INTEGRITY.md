@@ -82,6 +82,39 @@ Run `secure-agent-receipt /protected/ci-key.pem /evidence/sample/checks-v1.jsonl
 
 Each line contains Base64 `body` and `signature` fields. The signature covers the exact decoded body. Its `previous` value is the lowercase SHA-256 digest of the preceding decoded body, empty for the first entry. Keep an independent append-only archive. A local checkpoint detects loss of previously observed entries while local history survives. A party controlling the local daemon, policy and database could replace that history. Consumers requiring independent proof must compare against the trusted producer's latest checkpoint and verify the signed run.
 
+## Verify a downstream handoff
+
+For an independent copy, add `"receipt_archive": "/archive/sample/checks-v1.jsonl"` to the signed policy. Give the archive writer a trusted policy and read access to the producer journal. Keep the archive on separately controlled storage. The daemon and receiver need read access to both files. Use canonical absolute paths outside every checkout. The local policy also requires an existing checkout root. The archive writer needs no signing key.
+
+After the trusted CI producer appends its result, run the following command under the archive writer's account.
+
+```sh
+secure-agent-receipt retain /etc/secure-agent/policy.json primary
+```
+
+The writer verifies the signature chain, locks the files and appends only new complete entries. A repeat leaves the contents unchanged. A shorter or divergent source fails. Preserve both histories for inspection if they disagree. An absent archive can be initialized from the trusted journal, so control creation and deletion separately. File permissions and separate paths alone cannot prevent someone with control of both copies from rolling them back.
+
+Each record identifies the evidence available in `assurance`.
+
+| Value | Evidence |
+|---|---|
+| `workspace` | Local observation only |
+| `hosted_jobs` | Current hosted job response for this commit |
+| `signed_journal` | Valid CI signature chain |
+| `archived_receipts` | Valid chain and a byte-identical, separate archive |
+
+Check the decision as well. A correctly signed run may have failed. A configured archive that cannot be matched adds `archive_mismatch` and prevents verification. The next observation records the restored evidence.
+
+On a trusted receiver, select the authorized daemon socket, receiver-owned policy, exact session and expected full Git commit independently. For a GitHub check use the SHA of the revision being handed off. Run the installed verifier outside candidate-controlled code.
+
+```sh
+secure-agent integrity verify --policy /etc/secure-agent/policy.json \
+  --worktree primary --session example-session \
+  --head 0123456789abcdef0123456789abcdef01234567 --min-revision 3
+```
+
+The verifier reads current session outcomes over the socket and rechecks the signed receipts and archive against the selected policy. It requires a clean exact commit, one complete verified record, a matching checkpoint and current results for every requirement. Success prints the record ID, revision, candidate, checkpoint, earliest expiry and assurance as JSON. A nonzero exit holds the handoff. Neither cached output nor an unsigned `--archive` report is input to verification. The signed evidence covers the CI run. Session observations still depend on the trusted daemon.
+
 ## Interpret the decision
 
 | Decision | Meaning |

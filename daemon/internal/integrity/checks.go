@@ -32,6 +32,7 @@ type Policy struct {
 	Claims          bool          `json:"claims"`
 	PublicKey       []byte        `json:"public_key"`
 	Journal         string        `json:"journal"`
+	Archive         string        `json:"receipt_archive,omitempty"`
 	Protected       []string      `json:"protected"`
 	Required        []Requirement `json:"required"`
 }
@@ -43,22 +44,27 @@ type Requirement struct {
 	AllowedSkips []string `json:"allowed_skips,omitempty"`
 }
 
-func readBounded(path string) ([]byte, error) {
+const maxEvidenceFileBytes = 4 << 20
+
+func readBounded(path string) ([]byte, os.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
+	return readBoundedFile(f)
+}
+
+func readBoundedFile(f *os.File) ([]byte, os.FileInfo, error) {
 	st, err := f.Stat()
-	const maxBytes = 4 << 20
-	if err != nil || !st.Mode().IsRegular() || st.Size() > maxBytes {
-		return nil, invalid
+	if err != nil || !st.Mode().IsRegular() || st.Size() > maxEvidenceFileBytes {
+		return nil, nil, invalid
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	b, err := io.ReadAll(io.LimitReader(f, maxEvidenceFileBytes+1))
 	if err != nil || int64(len(b)) != st.Size() {
-		return nil, invalid
+		return nil, nil, invalid
 	}
-	return b, nil
+	return b, st, nil
 }
 
 func strict(data []byte, v any) error {
@@ -71,7 +77,7 @@ func strict(data []byte, v any) error {
 }
 
 func policies(path string) ([]Policy, error) {
-	data, err := readBounded(path)
+	data, _, err := readBounded(path)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +100,7 @@ func policies(path string) ([]Policy, error) {
 		}
 		files := []string{path}
 		if p.Observe {
-			if len(p.Required) != 0 || len(p.PublicKey) != 0 || p.Journal != "" || p.CI != nil && !p.CI.valid() {
+			if len(p.Required) != 0 || len(p.PublicKey) != 0 || p.Journal != "" || p.Archive != "" || p.CI != nil && !p.CI.valid() {
 				return nil, invalid
 			}
 		} else {
@@ -102,6 +108,17 @@ func policies(path string) ([]Policy, error) {
 				return nil, invalid
 			}
 			files = append(files, p.Journal)
+			if p.Archive != "" {
+				if p.Archive == path {
+					return nil, invalid
+				}
+				for _, other := range ps {
+					if p.Archive == other.Journal {
+						return nil, invalid
+					}
+				}
+				files = append(files, p.Archive)
+			}
 		}
 		for _, file := range files {
 			parent, err := filepath.EvalSymlinks(filepath.Dir(file))
@@ -167,11 +184,15 @@ type signed struct {
 }
 
 func receipts(p Policy, known string, now time.Time) ([]Receipt, string, error) {
-	data, err := readBounded(p.Journal)
+	data, journal, err := readBounded(p.Journal)
 	if err != nil {
 		return nil, known, err
 	}
-	return validateJournal(p, known, now, data)
+	runs, tip, err := validateJournal(p, known, now, data)
+	if err == nil && p.Archive != "" && !archiveMatches(p.Archive, journal, data) {
+		return runs, tip, errArchive
+	}
+	return runs, tip, err
 }
 
 func validateJournal(p Policy, known string, now time.Time, data []byte) ([]Receipt, string, error) {

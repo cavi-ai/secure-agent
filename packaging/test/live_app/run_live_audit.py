@@ -415,6 +415,7 @@ def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: 
           const panel = document.querySelector('#session-detail [data-session-part^="integrity:"]');
           panel.querySelector('summary').click();
           return panel.querySelector('details').open && panel.innerText.includes('Unverified')
+            && panel.innerText.includes('Receipt archive unavailable or out of sync')
             && panel.innerText.includes('suite-v1') && panel.scrollWidth <= panel.clientWidth + 1;
         })()""")
         assert integrity, "Missing CI evidence must open as unverified with the correct suite"
@@ -681,7 +682,9 @@ def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: 
         # Follow the menubar's credential handoffs in the already-open console.
         _set_viewport(cdp, 720, 800)
         cdp.call("Page.navigate", {"url": console_url + "&tab=agent%2Fqueue"})
-        queue_visible = ("location.hash === '#agent/queue' && document.querySelector('#session-ended').hidden"
+        # Reload exposes the new time origin and hash before the DOM is parsed.
+        queue_visible = ("document.readyState !== 'loading' && location.hash === '#agent/queue'"
+                         " && document.querySelector('#session-ended').hidden"
                          " && document.querySelector('#agent-recommendations').getClientRects().length > 0"
                          " && !document.querySelector('#agent-recommendations .loading')")
         _wait_for(cdp, queue_visible, desc="Agent review queue")
