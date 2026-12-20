@@ -39,6 +39,7 @@ type Config struct {
 type pendingCall struct {
 	Method string
 	Target string
+	Cursor string
 }
 
 func blockToolPoisoningEnabled(cfg Config) bool {
@@ -71,8 +72,8 @@ type jsonRPCEnvelope struct {
 }
 
 type toolsCallParams struct {
-	Name string `json:"name"`
-	URI  string `json:"uri"`
+	Name   string `json:"name"`
+	Cursor string `json:"cursor"`
 }
 
 type jsonRPCErrorResponse struct {
@@ -102,11 +103,10 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.ReadCloser, clientOut io.Wr
 	if pinStore == nil && !p.cfg.DisablePinning {
 		pinStore = NewMemoryPinStore()
 	}
-	trustUpdateRemaining := p.cfg.TrustUpdate
+	catalogs := catalogSession{store: pinStore, trustUpdate: p.cfg.TrustUpdate, pages: make(map[string]catalogPage)}
 	var (
 		clientOutMu  sync.Mutex
 		pendingMu    sync.Mutex
-		pinMu        sync.Mutex
 		pendingCalls = make(map[string]pendingCall)
 	)
 
@@ -196,7 +196,7 @@ func (p *Proxy) Run(ctx context.Context, clientIn io.ReadCloser, clientOut io.Wr
 		for {
 			line, err := readBoundedLine(reader, p.cfg.MaxLineBytes)
 			if len(line) > 0 {
-				if procErr := p.handleServerLine(ctx, line, &pendingMu, pendingCalls, &pinMu, pinStore, &trustUpdateRemaining, &clientOutMu, clientOut, writeLine, writeRPCError); procErr != nil {
+				if procErr := p.handleServerLine(ctx, line, &pendingMu, pendingCalls, &catalogs, &clientOutMu, clientOut, writeLine, writeRPCError); procErr != nil {
 					serverDone <- procErr
 					return
 				}
@@ -244,38 +244,34 @@ func (p *Proxy) handleClientLine(
 	}
 
 	switch env.Method {
-	case "tools/list":
-		if idKey := normalizeIDKey(env.ID); idKey != "" {
-			pendingMu.Lock()
-			if len(pendingCalls) < maxPendingCalls {
-				pendingCalls[idKey] = pendingCall{Method: "tools/list"}
-			}
-			pendingMu.Unlock()
-		}
-		return writeLine(nil, serverIn, line)
-	case "tools/call", "resources/read", "prompts/get":
+	case "tools/list", "tools/call", "resources/read", "prompts/get":
 	default:
 		return writeLine(nil, serverIn, line)
 	}
 
 	var params toolsCallParams
 	if len(env.Params) > 0 {
-		_ = json.Unmarshal(env.Params, &params)
+		if err := json.Unmarshal(env.Params, &params); err != nil && env.Method == "tools/list" {
+			return writeRPCError(env.ID, -32602, "invalid tools/list parameters", nil)
+		}
 	}
 	target := params.Name
-	if env.Method == "resources/read" && params.URI != "" {
-		target = params.URI
+	if env.Method == "resources/read" {
+		target = "resource"
 	}
 	idKey := normalizeIDKey(env.ID)
 	if idKey != "" {
 		pendingMu.Lock()
-		if len(pendingCalls) < maxPendingCalls {
-			pendingCalls[idKey] = pendingCall{Method: env.Method, Target: target}
+		_, duplicate := pendingCalls[idKey]
+		if duplicate || len(pendingCalls) >= maxPendingCalls {
+			pendingMu.Unlock()
+			return writeRPCError(env.ID, -32001, "cannot track MCP request: duplicate ID or too many pending calls", nil)
 		}
+		pendingCalls[idKey] = pendingCall{Method: env.Method, Target: target, Cursor: params.Cursor}
 		pendingMu.Unlock()
 	}
 
-	if p.cfg.Inspector == nil {
+	if env.Method == "tools/list" || p.cfg.Inspector == nil {
 		return writeLine(nil, serverIn, line)
 	}
 
@@ -328,9 +324,7 @@ func (p *Proxy) handleServerLine(
 	line []byte,
 	pendingMu *sync.Mutex,
 	pendingCalls map[string]pendingCall,
-	pinMu *sync.Mutex,
-	pinStore PinStore,
-	trustUpdateRemaining *bool,
+	catalogs *catalogSession,
 	clientOutMu *sync.Mutex,
 	clientOut io.Writer,
 	writeLine func(*sync.Mutex, io.Writer, []byte) error,
@@ -375,7 +369,7 @@ func (p *Proxy) handleServerLine(
 	}
 
 	if pending.Method == "tools/list" {
-		return p.handleToolsListResponse(ctx, env, line, pinMu, pinStore, trustUpdateRemaining, clientOutMu, clientOut, writeLine, writeRPCError)
+		return p.handleToolsListResponse(ctx, env, line, pending.Cursor, catalogs, clientOutMu, clientOut, writeLine, writeRPCError)
 	}
 
 	if p.cfg.Inspector == nil {
@@ -403,7 +397,11 @@ func (p *Proxy) handleServerLine(
 	}
 
 	if resp.InjectionRule != "" || resp.Action == "block" {
-		p.logf("prompt injection detected %s target=%q rule=%s excerpt=%q", pending.Method, pending.Target, resp.InjectionRule, resp.InjectionExcerpt)
+		if pending.Method == "resources/read" {
+			p.logf("prompt injection detected %s rule=%s", pending.Method, resp.InjectionRule)
+		} else {
+			p.logf("prompt injection detected %s target=%q rule=%s excerpt=%q", pending.Method, pending.Target, resp.InjectionRule, resp.InjectionExcerpt)
+		}
 		if resp.Action == "block" || p.cfg.BlockInjections {
 			return writeRPCError(env.ID, -32002, "blocked prompt injection in MCP tool response", map[string]any{
 				"action":         "block",
@@ -419,9 +417,8 @@ func (p *Proxy) handleToolsListResponse(
 	ctx context.Context,
 	env jsonRPCEnvelope,
 	line []byte,
-	pinMu *sync.Mutex,
-	pinStore PinStore,
-	trustUpdateRemaining *bool,
+	cursor string,
+	catalogs *catalogSession,
 	clientOutMu *sync.Mutex,
 	clientOut io.Writer,
 	writeLine func(*sync.Mutex, io.Writer, []byte) error,
@@ -430,22 +427,28 @@ func (p *Proxy) handleToolsListResponse(
 	if len(env.Error) > 0 && !bytes.Equal(bytes.TrimSpace(env.Error), []byte("null")) {
 		return writeLine(clientOutMu, clientOut, line)
 	}
-	tools, err := parseToolsListResult(env.Result)
-	if err != nil || len(tools) == 0 {
-		return writeLine(clientOutMu, clientOut, line)
+	page, ok := catalogs.take(cursor)
+	if !ok {
+		return writeRPCError(env.ID, -32003, "unknown MCP tool catalog cursor", nil)
+	}
+	var result mcpToolsListResult
+	if err := json.Unmarshal(env.Result, &result); err != nil || result.Tools == nil {
+		return writeRPCError(env.ID, -32002, "invalid MCP tool catalog", nil)
 	}
 
-	findings := ScanToolCatalog(tools)
+	tools := result.Tools
+	findings, err := ScanToolCatalog(tools)
+	if err != nil {
+		return writeRPCError(env.ID, -32002, "incomplete MCP tool catalog scan", map[string]any{"reason": err.Error()})
+	}
 	if len(findings) > 0 {
 		first := findings[0]
-		p.logf("poisoned MCP tool catalog server=%q tool=%q rule=%s excerpt=%q", p.cfg.Server, first.Tool, first.Rule, first.Excerpt)
+		p.logf("poisoned MCP tool catalog server=%q tool=%q rule=%s", p.cfg.Server, catalogLabel(first.Tool), first.Rule)
 		if blockToolPoisoningEnabled(p.cfg) {
 			return writeRPCError(env.ID, -32002, "blocked poisoned MCP tool catalog", map[string]any{
-				"action":  "block",
-				"tool":    first.Tool,
-				"rule":    first.Rule,
-				"reason":  first.Rule,
-				"excerpt": first.Excerpt,
+				"action": "block",
+				"tool":   catalogLabel(first.Tool),
+				"rule":   first.Rule,
 			})
 		}
 	}
@@ -455,58 +458,48 @@ func (p *Proxy) handleToolsListResponse(
 			if strings.TrimSpace(t.Description) == "" {
 				continue
 			}
+			label := catalogLabel(t.Name)
 			resp, err := p.cfg.Inspector.Inspect(ctx, InspectRequest{
 				Direction: "response",
 				Method:    "tools/list",
-				Tool:      t.Name,
+				Tool:      label,
 				Server:    p.cfg.Server,
 				SessionID: p.cfg.SessionID,
 				Payload:   t.Description,
 			})
 			if err != nil {
 				if p.cfg.FailClosed {
-					p.logf("blocked tools/list tool=%q fail-closed: %v", t.Name, err)
+					p.logf("blocked tools/list tool=%q fail-closed: %v", label, err)
 					return writeRPCError(env.ID, -32002, "blocked MCP tool catalog (inspector unavailable)", map[string]any{
 						"action": "block",
 						"reason": "inspector unavailable",
-						"tool":   t.Name,
+						"tool":   label,
 					})
 				}
-				p.logf("warning: tools/list inspection failed for tool=%q (fail-open): %v", t.Name, err)
+				p.logf("warning: tools/list inspection failed for tool=%q (fail-open): %v", label, err)
 				continue
 			}
 			if resp.Action == "block" || resp.InjectionRule != "" {
-				p.logf("poisoned MCP tool description server=%q tool=%q rule=%s excerpt=%q", p.cfg.Server, t.Name, resp.InjectionRule, resp.InjectionExcerpt)
+				rule := catalogLabel(resp.InjectionRule)
+				p.logf("poisoned MCP tool description server=%q tool=%q rule=%s", p.cfg.Server, label, rule)
 				if blockToolPoisoningEnabled(p.cfg) {
 					return writeRPCError(env.ID, -32002, "blocked poisoned MCP tool catalog", map[string]any{
 						"action":         "block",
-						"tool":           t.Name,
-						"rule":           resp.InjectionRule,
-						"injection_rule": resp.InjectionRule,
-						"reason":         resp.Reason,
+						"tool":           label,
+						"rule":           rule,
+						"injection_rule": rule,
 					})
 				}
 			}
 		}
 	}
 
-	if !p.cfg.DisablePinning && pinStore != nil {
-		current, err := HashToolCatalog(tools)
-		if err != nil {
-			if p.cfg.FailClosed {
-				return writeRPCError(env.ID, -32003, "blocked MCP tool catalog (hash error)", map[string]any{
-					"action": "block",
-					"reason": err.Error(),
-				})
-			}
-			p.logf("warning: failed to hash tools/list for server=%q: %v", p.cfg.Server, err)
-			return writeLine(clientOutMu, clientOut, line)
-		}
-
-		pinMu.Lock()
-		pinned, exists, loadErr := pinStore.Load(p.cfg.Server)
+	if err := page.add(tools); err != nil {
+		return writeRPCError(env.ID, -32003, "invalid MCP tool catalog", map[string]any{"reason": err.Error()})
+	}
+	if !p.cfg.DisablePinning && catalogs.store != nil {
+		pinned, exists, loadErr := catalogs.store.Load(p.cfg.Server)
 		if loadErr != nil {
-			pinMu.Unlock()
 			if p.cfg.FailClosed {
 				p.logf("blocked tools/list server=%q pin load error: %v", p.cfg.Server, loadErr)
 				return writeRPCError(env.ID, -32003, "blocked MCP tool catalog (pin store error)", map[string]any{
@@ -515,12 +508,15 @@ func (p *Proxy) handleToolsListResponse(
 				})
 			}
 			p.logf("warning: failed to load MCP pins for server=%q: %v", p.cfg.Server, loadErr)
-			return writeLine(clientOutMu, clientOut, line)
-		}
-		if exists && !*trustUpdateRemaining {
-			changed, added := DiffToolPins(pinned, current)
-			pinMu.Unlock()
+		} else if exists && !catalogs.trustUpdate {
+			changed, added := DiffToolPins(pinned, page.hashes)
 			if len(changed) > 0 || len(added) > 0 {
+				for i, name := range changed {
+					changed[i] = catalogLabel(name)
+				}
+				for i, name := range added {
+					added[i] = catalogLabel(name)
+				}
 				p.logf("blocked MCP rug pull server=%q changed=%v added=%v", p.cfg.Server, changed, added)
 				return writeRPCError(env.ID, -32003, "blocked MCP rug pull: tool catalog changed since pinning", map[string]any{
 					"action":        "block",
@@ -529,10 +525,9 @@ func (p *Proxy) handleToolsListResponse(
 					"added_tools":   added,
 				})
 			}
-		} else {
-			saveErr := pinStore.Save(p.cfg.Server, current)
-			*trustUpdateRemaining = false
-			pinMu.Unlock()
+		} else if result.NextCursor == "" {
+			saveErr := catalogs.store.Save(p.cfg.Server, page.hashes)
+			catalogs.trustUpdate = false
 			if saveErr != nil {
 				if p.cfg.FailClosed {
 					p.logf("blocked tools/list server=%q pin save error: %v", p.cfg.Server, saveErr)
@@ -544,6 +539,9 @@ func (p *Proxy) handleToolsListResponse(
 				p.logf("warning: failed to save MCP pins for server=%q: %v", p.cfg.Server, saveErr)
 			}
 		}
+	}
+	if result.NextCursor != "" && !catalogs.remember(result.NextCursor, page) {
+		return writeRPCError(env.ID, -32003, "ambiguous or oversized MCP tool catalog continuation", nil)
 	}
 
 	return writeLine(clientOutMu, clientOut, line)

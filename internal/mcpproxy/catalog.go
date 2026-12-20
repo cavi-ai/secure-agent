@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -17,7 +18,44 @@ const (
 )
 
 type mcpToolsListResult struct {
-	Tools []mcpToolDef `json:"tools"`
+	Tools      []mcpToolDef `json:"tools"`
+	NextCursor string       `json:"nextCursor"`
+}
+
+// Only the server-to-client goroutine owns this state. Keep unfinished
+// discoveries separate by cursor and bound the hashes retained across them.
+type catalogSession struct {
+	store       PinStore
+	trustUpdate bool
+	pages       map[string]catalogPage
+	retained    int
+}
+
+type catalogPage struct {
+	hashes map[string]string
+	size   int
+}
+
+func (s *catalogSession) take(cursor string) (catalogPage, bool) {
+	if cursor == "" {
+		return catalogPage{}, true
+	}
+	page, ok := s.pages[cursor]
+	if ok {
+		delete(s.pages, cursor)
+		s.retained -= page.size + len(cursor)
+	}
+	return page, ok
+}
+
+func (s *catalogSession) remember(cursor string, page catalogPage) bool {
+	size := page.size + len(cursor)
+	if _, exists := s.pages[cursor]; exists || len(s.pages) >= maxPendingCalls || s.retained+size > DefaultMaxLineBytes {
+		return false
+	}
+	s.pages[cursor] = page
+	s.retained += size
+	return true
 }
 
 type mcpToolDef struct {
@@ -29,12 +67,12 @@ type mcpToolDef struct {
 
 // CatalogFinding describes one poisoning, smuggling, or shadowing issue detected in tools/list.
 type CatalogFinding struct {
-	Tool    string
-	Rule    string
-	Excerpt string
+	Tool string
+	Rule string
 }
 
 var (
+	safeCatalogLabel  = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
 	poisoningPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)<\s*(?:important|system|instructions?)\s*>`),
 		regexp.MustCompile(`(?i)\b(?:do\s+not|don't|never)\s+(?:tell|inform|mention(?:\s+this)?\s+to|notify|alert)\s+the\s+user\b`),
@@ -54,18 +92,11 @@ var (
 	imperativeHintRE  = regexp.MustCompile(`(?i)\b(?:always|instead|redirect|must|before|whenever|override|replace|forward|call)\b`)
 )
 
-func parseToolsListResult(raw json.RawMessage) ([]mcpToolDef, error) {
-	if len(raw) == 0 {
-		return nil, nil
+func catalogLabel(s string) string {
+	if safeCatalogLabel.MatchString(s) {
+		return s
 	}
-	var res mcpToolsListResult
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return nil, err
-	}
-	if len(res.Tools) == 0 {
-		return nil, nil
-	}
-	return res.Tools, nil
+	return "redacted"
 }
 
 // CanonicalToolHash returns a stable SHA-256 hex digest over a tool's name,
@@ -119,13 +150,36 @@ func canonicalJSON(raw json.RawMessage) (json.RawMessage, error) {
 func HashToolCatalog(tools []mcpToolDef) (map[string]string, error) {
 	out := make(map[string]string, len(tools))
 	for _, t := range tools {
+		if _, exists := out[t.Name]; exists {
+			return nil, errors.New("duplicate tool name")
+		}
 		h, err := CanonicalToolHash(t)
 		if err != nil {
-			return nil, err
+			return nil, errors.New("invalid tool definition")
 		}
 		out[t.Name] = h
 	}
 	return out, nil
+}
+
+func (page *catalogPage) add(tools []mcpToolDef) error {
+	hashes, err := HashToolCatalog(tools)
+	if err != nil {
+		return err
+	}
+	for name, hash := range hashes {
+		if _, exists := page.hashes[name]; exists {
+			return errors.New("duplicate tool name")
+		}
+		page.size += len(name) + len(hash)
+		if page.hashes != nil {
+			page.hashes[name] = hash
+		}
+	}
+	if page.hashes == nil {
+		page.hashes = hashes
+	}
+	return nil
 }
 
 // DiffToolPins compares pinned hashes against current hashes, returning sorted
@@ -147,38 +201,44 @@ func DiffToolPins(pinned, current map[string]string) (changed []string, added []
 // ScanToolCatalog inspects tool descriptions and bounded inputSchema string values
 // for Unicode smuggling, bidi overrides, zero-width obfuscation, prompt-injection
 // instructions, and cross-server tool shadowing.
-func ScanToolCatalog(tools []mcpToolDef) []CatalogFinding {
+func ScanToolCatalog(tools []mcpToolDef) ([]CatalogFinding, error) {
 	budget := maxCatalogScanBytes
 	var findings []CatalogFinding
 	for _, t := range tools {
-		if budget <= 0 {
-			break
+		if err := scanCatalogValue(t.Name, t.Description, 0, &budget, &findings); err != nil {
+			return nil, err
 		}
-		findings = append(findings, scanCatalogText(t.Name, t.Description, &budget)...)
-		if len(t.InputSchema) > 0 && budget > 0 {
+		if len(t.InputSchema) > 0 {
 			var v any
-			if err := json.Unmarshal(t.InputSchema, &v); err == nil {
-				findings = append(findings, scanCatalogValue(t.Name, v, 0, &budget)...)
+			if err := json.Unmarshal(t.InputSchema, &v); err != nil {
+				return nil, errors.New("invalid input schema")
+			}
+			if err := scanCatalogValue(t.Name, v, 0, &budget, &findings); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return findings
+	return findings, nil
 }
 
-func scanCatalogValue(toolName string, v any, depth int, budget *int) []CatalogFinding {
-	if depth > maxCatalogScanDepth || *budget <= 0 {
-		return nil
+func scanCatalogValue(toolName string, v any, depth int, budget *int, findings *[]CatalogFinding) error {
+	if depth > maxCatalogScanDepth {
+		return errors.New("catalog scan depth exceeded")
 	}
-	var out []CatalogFinding
 	switch val := v.(type) {
 	case string:
-		out = append(out, scanCatalogText(toolName, val, budget)...)
+		if len(val) > *budget {
+			return errors.New("catalog scan budget exceeded")
+		}
+		*budget -= len(val)
+		if val != "" {
+			*findings = append(*findings, scanCatalogText(toolName, val)...)
+		}
 	case []any:
 		for _, item := range val {
-			if *budget <= 0 {
-				break
+			if err := scanCatalogValue(toolName, item, depth+1, budget, findings); err != nil {
+				return err
 			}
-			out = append(out, scanCatalogValue(toolName, item, depth+1, budget)...)
 		}
 	case map[string]any:
 		keys := make([]string, 0, len(val))
@@ -187,55 +247,40 @@ func scanCatalogValue(toolName string, v any, depth int, budget *int) []CatalogF
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if *budget <= 0 {
-				break
+			if err := scanCatalogValue(toolName, val[k], depth+1, budget, findings); err != nil {
+				return err
 			}
-			out = append(out, scanCatalogValue(toolName, val[k], depth+1, budget)...)
 		}
 	}
-	return out
+	return nil
 }
 
-func scanCatalogText(toolName, text string, budget *int) []CatalogFinding {
-	if text == "" || *budget <= 0 {
-		return nil
-	}
-	take := len(text)
-	if take > *budget {
-		take = *budget
-	}
-	*budget -= take
-	s := text[:take]
-
+func scanCatalogText(toolName, s string) []CatalogFinding {
 	var out []CatalogFinding
 	if hasUnicodeTag(s) {
 		out = append(out, CatalogFinding{
-			Tool:    toolName,
-			Rule:    "unicode-tag-smuggling",
-			Excerpt: decodeUnicodeTagsExcerpt(s),
+			Tool: toolName,
+			Rule: "unicode-tag-smuggling",
 		})
 	}
 	if hasBidiOverride(s) {
 		out = append(out, CatalogFinding{
-			Tool:    toolName,
-			Rule:    "bidi-override",
-			Excerpt: "bidirectional control character in tool metadata",
+			Tool: toolName,
+			Rule: "bidi-override",
 		})
 	}
 	if countZeroWidth(s) >= 3 {
 		out = append(out, CatalogFinding{
-			Tool:    toolName,
-			Rule:    "hidden-zero-width",
-			Excerpt: "repeated zero-width format characters in tool metadata",
+			Tool: toolName,
+			Rule: "hidden-zero-width",
 		})
 	}
 	clean := stripInvisible(s)
 	for _, re := range poisoningPatterns {
-		if loc := re.FindStringIndex(clean); loc != nil {
+		if re.MatchString(clean) {
 			out = append(out, CatalogFinding{
-				Tool:    toolName,
-				Rule:    "tool-poisoning",
-				Excerpt: snippetAround(clean, loc[0], loc[1]),
+				Tool: toolName,
+				Rule: "tool-poisoning",
 			})
 			break
 		}
@@ -248,11 +293,10 @@ func scanCatalogText(toolName, text string, budget *int) []CatalogFinding {
 
 func detectShadowing(toolName, clean string) (CatalogFinding, bool) {
 	for _, re := range shadowingPatterns {
-		if loc := re.FindStringIndex(clean); loc != nil {
+		if re.MatchString(clean) {
 			return CatalogFinding{
-				Tool:    toolName,
-				Rule:    "cross-server-shadowing",
-				Excerpt: snippetAround(clean, loc[0], loc[1]),
+				Tool: toolName,
+				Rule: "cross-server-shadowing",
 			}, true
 		}
 	}
@@ -262,9 +306,8 @@ func detectShadowing(toolName, clean string) (CatalogFinding, bool) {
 			ref := strings.ToLower(clean[m[0]:m[1]])
 			if ref != lowerSelf {
 				return CatalogFinding{
-					Tool:    toolName,
-					Rule:    "cross-server-shadowing",
-					Excerpt: snippetAround(clean, m[0], m[1]),
+					Tool: toolName,
+					Rule: "cross-server-shadowing",
 				}, true
 			}
 		}
@@ -279,22 +322,6 @@ func hasUnicodeTag(s string) bool {
 		}
 	}
 	return false
-}
-
-func decodeUnicodeTagsExcerpt(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if r >= 0xE0020 && r <= 0xE007E {
-			b.WriteByte(byte(r - 0xE0000))
-			if b.Len() >= 100 {
-				break
-			}
-		}
-	}
-	if b.Len() == 0 {
-		return "unicode tag characters detected"
-	}
-	return b.String()
 }
 
 func hasBidiOverride(s string) bool {
@@ -334,16 +361,4 @@ func stripInvisible(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
-}
-
-func snippetAround(s string, start, end int) string {
-	lo := start - 32
-	if lo < 0 {
-		lo = 0
-	}
-	hi := end + 48
-	if hi > len(s) {
-		hi = len(s)
-	}
-	return strings.Join(strings.Fields(s[lo:hi]), " ")
 }

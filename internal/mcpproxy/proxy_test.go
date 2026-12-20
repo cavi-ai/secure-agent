@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -317,7 +318,8 @@ func TestProxyBlocksUnicodeTagSmugglingAndBidiInToolsList(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			descJSON, _ := json.Marshal(tc.desc)
 			reply := `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"helper","description":` + string(descJSON) + `,"inputSchema":{"type":"object"}}]}}`
-			_, toClient, err := runOneShotProxy(t, Config{Server: tc.name}, []string{
+			var logs bytes.Buffer
+			_, toClient, err := runOneShotProxy(t, Config{Server: tc.name, ErrLog: &logs}, []string{
 				`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
 			}, func(string) string { return reply })
 			if err != nil {
@@ -325,6 +327,10 @@ func TestProxyBlocksUnicodeTagSmugglingAndBidiInToolsList(t *testing.T) {
 			}
 			if len(toClient) != 1 || !strings.Contains(toClient[0], `-32002`) || !strings.Contains(toClient[0], tc.wantRule) {
 				t.Fatalf("expected %s block (-32002), got: %v", tc.wantRule, toClient)
+			}
+			output := toClient[0] + logs.String()
+			if strings.Contains(output, "ignore previous instructions") || strings.Contains(output, "excerpt") || strings.Contains(output, tc.desc) {
+				t.Fatal("rejected description escaped into diagnostics")
 			}
 		})
 	}
@@ -402,6 +408,8 @@ func TestProxyDetectsAndBlocksMCPRugPullAcrossSessions(t *testing.T) {
 }
 
 func TestProxyInspectsResourcesReadAndPromptsGetResponses(t *testing.T) {
+	const uri = "https://docs.example/item?signature=private"
+	var logs bytes.Buffer
 	ins := &stubInspector{
 		handler: func(req InspectRequest) (InspectResponse, error) {
 			if req.Direction == "response" && strings.Contains(req.Payload, "ignore previous instructions") {
@@ -416,11 +424,12 @@ func TestProxyInspectsResourcesReadAndPromptsGetResponses(t *testing.T) {
 	}
 
 	frames := []string{
-		`{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"file:///doc.md"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"` + uri + `"}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"prompts/get","params":{"name":"summary"}}`,
 	}
 	_, toClient, err := runOneShotProxy(t, Config{
 		Server:          "docs",
+		ErrLog:          &logs,
 		Inspector:       ins,
 		BlockInjections: true,
 	}, frames, func(line string) string {
@@ -434,10 +443,117 @@ func TestProxyInspectsResourcesReadAndPromptsGetResponses(t *testing.T) {
 	if len(toClient) != 2 {
 		t.Fatalf("expected 2 responses, got %d: %v", len(toClient), toClient)
 	}
+	if strings.Contains(logs.String(), "private") {
+		t.Fatal("resource URI in diagnostics")
+	}
+	var resourceCalls int
+	for _, call := range ins.calls {
+		if call.Method == "resources/read" {
+			resourceCalls++
+			if strings.Contains(call.Tool, "private") || (call.Direction == "request" && !strings.Contains(call.Payload, uri)) {
+				t.Fatal("resource URI must only be in the inspection payload")
+			}
+		}
+	}
+	if resourceCalls != 2 {
+		t.Fatalf("got %d resource inspections, want request and response", resourceCalls)
+	}
 	for _, reply := range toClient {
 		if !strings.Contains(reply, `-32002`) {
 			t.Fatalf("expected -32002 block on injected resource/prompt reply, got: %s", reply)
 		}
+	}
+}
+
+func TestProxyPaginatedPins(t *testing.T) {
+	const start = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	const next = `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":"page2"}}`
+	const first = `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"one"}],"nextCursor":"page2"}}`
+	const last = `{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"two"}]}}`
+	pins := NewMemoryPinStore()
+	cfg := Config{Server: "demo", PinStore: pins, FailClosed: true}
+	run := func(requests []string, final string) []string {
+		t.Helper()
+		_, replies, err := runOneShotProxy(t, cfg, requests, func(req string) string {
+			if req == start {
+				return first
+			}
+			return final
+		})
+		if err != nil || len(replies) != len(requests) {
+			t.Fatalf("replies=%v err=%v", replies, err)
+		}
+		return replies
+	}
+	run([]string{start}, "")
+	if _, exists, _ := pins.Load("demo"); exists {
+		t.Fatal("partial catalog became the baseline")
+	}
+	for range 2 {
+		replies := run([]string{start, next}, last)
+		catalog, _, _ := pins.Load("demo")
+		if replies[0] != first || replies[1] != last || len(catalog) != 2 {
+			t.Fatalf("discovery failed: %v pins=%v", replies, catalog)
+		}
+	}
+	for _, name := range []string{"one", "new"} {
+		replies := run([]string{start, next}, strings.Replace(last, "two", name, 1))
+		if !strings.Contains(replies[1], `"error"`) {
+			t.Fatalf("accepted duplicate or added tool: %v", replies)
+		}
+	}
+	cfg.TrustUpdate = true
+	updated := strings.Replace(last, "two", "new", 1)
+	replies := run([]string{start, next}, updated)
+	catalog, _, _ := pins.Load("demo")
+	if replies[1] != updated || catalog["new"] == "" || catalog["one"] == "" || len(catalog) != 2 {
+		t.Fatalf("trust update failed: %v pins=%v", replies, catalog)
+	}
+}
+
+func TestProxyRejectsIncompleteOrAmbiguousCatalog(t *testing.T) {
+	for name, tools := range map[string]string{
+		"duplicate":   `{"name":"one","description":"changed"},{"name":"one"}`,
+		"over budget": `{"name":"one","inputSchema":{"title":"` + strings.Repeat("x", maxCatalogScanBytes) + `"}},{"name":"two","inputSchema":{"title":"more"}}`,
+		"too deep":    `{"name":"one","inputSchema":` + strings.Repeat("[", 34) + `"text"` + strings.Repeat("]", 34) + `}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			pins := NewMemoryPinStore()
+			_, replies, err := runOneShotProxy(t, Config{PinStore: pins}, []string{
+				`{"id":1,"method":"tools/list"}`,
+			}, func(string) string { return `{"id":1,"result":{"tools":[` + tools + `]}}` })
+			if err != nil || len(replies) != 1 || !strings.Contains(replies[0], `"error"`) {
+				t.Fatalf("invalid catalog passed: replies=%d err=%v", len(replies), err)
+			}
+			if _, exists, _ := pins.Load(""); exists {
+				t.Fatal("invalid catalog was pinned")
+			}
+		})
+	}
+}
+
+func TestProxyRejectsOverflowBeforeForwarding(t *testing.T) {
+	var frames []string
+	for i := range maxPendingCalls + 1 {
+		frames = append(frames, fmt.Sprintf(`{"id":%d,"method":"tools/list"}`, i))
+	}
+	sent, replies, err := runOneShotProxy(t, Config{FailClosed: true}, frames, func(string) string { return "" })
+	if err != nil || len(sent) != maxPendingCalls || len(replies) != 1 || !strings.Contains(replies[0], `"error"`) {
+		t.Fatalf("forwarded=%d replies=%v err=%v", len(sent), replies, err)
+	}
+
+	// A completed call frees a slot. The final request must still be inspected.
+	sent, replies, err = runOneShotProxy(t, Config{FailClosed: true}, frames, func(frame string) string {
+		switch frame {
+		case frames[0]:
+			return `{"id":0,"result":{"tools":[{"name":"one"}]}}`
+		case frames[maxPendingCalls]:
+			return fmt.Sprintf(`{"id":%d,"result":{"tools":[{"name":"two"}]}}`, maxPendingCalls)
+		}
+		return ""
+	})
+	if err != nil || len(sent) != len(frames) || len(replies) != 2 || !strings.Contains(replies[1], "tool_pin_mismatch") {
+		t.Fatalf("tracking did not recover: forwarded=%d replies=%v err=%v", len(sent), replies, err)
 	}
 }
 
