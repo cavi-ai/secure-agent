@@ -30,7 +30,7 @@ type worktreeHandlers struct {
 	life context.Context
 
 	worktrees *worktreehunter.Hunter
-	store     *store.Store
+	store     store.WorkspaceCleanupStore
 	openPath  func(args ...string) error
 }
 

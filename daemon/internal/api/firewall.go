@@ -19,7 +19,7 @@ type firewallHandlers struct {
 	fwIngest      func() ([]string, error)
 	fwSources     *firewall.SourceStore
 	fwBaseSources []string
-	store         *store.Store
+	store         store.AuditWriter
 	writeMu       *sync.Mutex
 }
 
