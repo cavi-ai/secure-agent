@@ -1,8 +1,9 @@
 // Live local-model activity distinguishes residency, sockets and routed requests.
 function createLocalInference({request,drawer,generation,ended}) {
-  let active=null, timer=null;
+  let active=null, inline=null;
   const text=value=>String(value??'Not reported');
-  const current=state=>active===state && !ended() && state.generation===generation() && state.seq===drawer.seq();
+  const current=state=>!ended() && state.generation===generation()
+    && (state.container ? inline===state : active===state && state.seq===drawer.seq());
   const stateName=value=>String(value||'unknown').replaceAll('_',' ');
   function valid(report) {
     const string=value=>typeof value==='string';
@@ -21,12 +22,12 @@ function createLocalInference({request,drawer,generation,ended}) {
       const report=state.report, coverage=report.coverage;
       const serverCount=report.servers.length;
       const modelCount=report.servers.reduce((n,s)=>n+s.loaded_models.length,0);
-      const clientCount=report.connections.length;
+      const connectionCount=report.connections.length;
       const gwCount=report.gateways.length;
       body+=html`<div class="models-kpi-strip">`
         + html`<div class="models-kpi"><span class="models-kpi-val">${serverCount}</span><span class="models-kpi-label">Server${serverCount===1?'':'s'}</span></div>`
         + html`<div class="models-kpi"><span class="models-kpi-val">${modelCount}</span><span class="models-kpi-label">Loaded model${modelCount===1?'':'s'}</span></div>`
-        + html`<div class="models-kpi"><span class="models-kpi-val">${clientCount}</span><span class="models-kpi-label">Client${clientCount===1?'':'s'}</span></div>`
+        + html`<div class="models-kpi"><span class="models-kpi-val">${connectionCount}</span><span class="models-kpi-label">Connection${connectionCount===1?'':'s'}</span></div>`
         + html`<div class="models-kpi"><span class="models-kpi-val">${gwCount}</span><span class="models-kpi-label">Gateway${gwCount===1?'':'s'}</span></div>`
         + `</div>`;
       body+=html`<div class="models-coverage-line"><span class="models-status-pill" data-state="${coverage.discovery}">Discovery: ${stateName(coverage.discovery)}</span><span class="models-status-pill" data-state="${coverage.connections}">Connections: ${stateName(coverage.connections)}</span></div>`;
@@ -41,7 +42,7 @@ function createLocalInference({request,drawer,generation,ended}) {
         body+=server.loaded_models.length?html`<div class="models-chip-row">${server.loaded_models.map(m=>raw(html`<span class="models-chip">${text(m.name)}</span>`))}</div>`:'<p class="models-meta">No loaded models reported.</p>';
         body+='</article>';
       }
-      body+='</div></section><section class="panel"><div class="panel-head"><h3>Connected clients</h3><span class="badge">'+clientCount+'</span></div><div class="panel-body">';
+      body+='</div></section><section class="panel"><div class="panel-head"><h3>Client connections</h3><span class="badge">'+connectionCount+'</span></div><div class="panel-body">';
       body+='<p class="policy-effect">A connection can be idle and does not prove inference.</p>';
       body+=report.connections.length?report.connections.map(c=>html`<div class="mute-row"><span><strong>${text(c.process||'App not identified')}</strong> <span class="models-meta">PID ${text(c.pid)}</span></span><code>${text(c.endpoint)}</code></div>`).join(''):'<div class="empty"><span>No client connections observed in the latest sample.</span></div>';
       const running=report.requests.filter(r=>!r.ended_at), recent=report.requests.filter(r=>r.ended_at).slice(-20).reverse();
@@ -57,7 +58,9 @@ function createLocalInference({request,drawer,generation,ended}) {
   }
   function paint(state) {
     const body=bodyHTML(state);
-    if(drawer.body && current(state)) {
+    if(state.container) {
+      state.container.innerHTML=body;
+    } else if(drawer.body && current(state)) {
       const scroll=drawer.body.scrollTop;drawer.body.innerHTML=body;drawer.body.scrollTop=scroll;
     } else {
       drawer.setMode('local-inference');
@@ -67,6 +70,7 @@ function createLocalInference({request,drawer,generation,ended}) {
   }
   async function load(state) {
     if(!current(state) || state.busy)return;
+    clearTimeout(state.timer);
     state.busy=true;
     try {
       const response=await request('/local-inference');
@@ -77,32 +81,28 @@ function createLocalInference({request,drawer,generation,ended}) {
     } catch(error) {if(current(state))state.error=error.message?.startsWith('Local inference')?error.message:'Local inference monitoring is unavailable.';}
     finally {
       state.busy=false;
-      if(current(state)) {paint(state);timer=setTimeout(()=>load(state),5000);}
+      if(current(state)) {
+        paint(state);
+        state.onBadge?.(state.error ? 0 : state.report.servers.length);
+        state.timer=setTimeout(()=>load(state),5000);
+      }
     }
   }
   async function open({back}={}) {
-    clearTimeout(timer);
+    clearTimeout(active?.timer);
     const state=active={back,generation:generation(),report:null,error:'',busy:false};
-    paint(state);drawer.afterClose?.(()=>clearTimeout(timer));await load(state);
+    paint(state);drawer.afterClose?.(()=>clearTimeout(state.timer));await load(state);
   }
-  async function renderInline(container, onBadge) {
-    if(!container)return;
-    const state={report:null,error:'',busy:true};
-    container.innerHTML=bodyHTML(state);
-    try {
-      const response=await request('/local-inference');
-      if(!response.ok)throw new Error('Local inference monitoring is unavailable. Check that it is enabled and the daemon is running.');
-      const report=await response.json();
-      if(!valid(report))throw new Error('Local inference observations are incomplete. Refresh before relying on this view.');
-      state.report=report;state.error='';
-      onBadge?.(report.servers.length);
-    } catch(error) {
-      state.error=error.message?.startsWith('Local inference')?error.message:'Local inference monitoring is unavailable.';
-      onBadge?.(0);
-    } finally {
-      state.busy=false;
-      container.innerHTML=bodyHTML(state);
-    }
+  function stopInline() {
+    clearTimeout(inline?.timer);
+    inline=null;
   }
-  return {open,renderInline,refresh:()=>{clearTimeout(timer);return active&&current(active)?load(active):undefined;}};
+  function renderInline(container, onBadge) {
+    if(!container || ended() || (inline && current(inline)))return;
+    stopInline();
+    const state=inline={container,onBadge,generation:generation(),report:null,error:'',busy:false};
+    paint(state);
+    return load(state);
+  }
+  return {open,renderInline,stopInline,refreshInline:()=>inline && load(inline),refresh:()=>active && load(active)};
 }

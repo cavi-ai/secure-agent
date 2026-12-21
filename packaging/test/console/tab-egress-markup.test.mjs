@@ -47,6 +47,24 @@ function drawer(rows, status = {}) {
 }
 
 const firewall = ['firewall-container', 'badge-firewall-mode'];
+test('Active Shield confirms blocking only when vendor rules exist and all block', () => {
+  const shield = {};
+  const els = { 'firewall-container':container(), 'badge-firewall-mode':{}, 'btn-active-shield':shield };
+  ctx.document = { activeElement:null, getElementById:id => els[id] || null };
+  const status = { firewall_stats:{ other:{type:'custom', mode:'block'} } };
+  ctx.window = { SA:{ t:{status}, reducedMotion:true } };
+  ctx.renderFirewall();
+  assert.equal(shield.textContent, 'No vendor-key rules reported');
+  els['firewall-container'] = container();
+  status.firewall_stats.vendor = {type:'vendor-key', mode:'monitor'};
+  ctx.renderFirewall();
+  assert.equal(shield.disabled, false);
+  els['firewall-container'] = container();
+  status.firewall_stats.vendor.mode = 'block';
+  ctx.renderFirewall();
+  assert.equal(shield.textContent, 'Vendor keys blocking');
+  assert.equal(shield.disabled, true);
+});
 const seen = { first_seen: '2026-01-01T00:00:00Z', last_seen: '2026-01-01T01:30:00Z' };
 const vendorInput = { agent: H, host: H, count: 2, first_seen: seen.first_seen, identity: { class: 'vendor', org: H } };
 const uninspected = [

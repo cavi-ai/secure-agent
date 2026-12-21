@@ -497,13 +497,14 @@
         </div>
       </div>
 
-      <!-- Clean: agent worktrees and local clutter. -->
+      <!-- Clean: agent worktrees, local clutter and resource history. -->
       <div class="tabpanel" id="tab-system" role="tabpanel" hidden>
         <nav class="subtabs" role="tablist" aria-label="Clean views">
           <button type="button" class="subtab-btn active" id="system-tab-worktrees" data-system-subtab="worktrees" role="tab" aria-selected="true" aria-controls="system-worktrees">Worktrees</button>
           <button type="button" class="subtab-btn" id="system-tab-clutter" data-system-subtab="clutter" role="tab" aria-selected="false" aria-controls="system-clutter">Clutter</button>
+          <button type="button" class="subtab-btn" id="system-tab-resources" data-system-subtab="resources" role="tab" aria-selected="false" aria-controls="sub-resources">Resources</button>
         </nav>
-        <div class="system-subview" id="sub-resources" data-system-view="resources" role="region" aria-labelledby="resources-title" hidden>
+        <div class="system-subview" id="sub-resources" data-system-view="resources" role="tabpanel" aria-labelledby="system-tab-resources" hidden>
         <section class="panel resource-panel" id="resource-mission-control">
           <div class="panel-head">
             <h2 id="resources-title"><svg class="icon"><use href="#i-activity"/></svg>Resources now</h2>

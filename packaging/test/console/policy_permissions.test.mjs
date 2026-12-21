@@ -66,6 +66,22 @@ test('revocation names the exact saved scope, requires confirmation, and prevent
   assert.match(t.html(), /data-action="revoke-scope"/);
 });
 
+test('category permissions name distinct scopes in the list and the revocation prompt', async () => {
+  const t = controller();
+  const guard = {operation:'guard:Bash', rule_id:'untrusted-egress', resource_path:'', destination:''};
+  await t.load([
+    scope({...guard, category:'git-push'}),
+    scope({...guard, id:'scope-b', category:'network-send'}),
+  ]);
+  assert.match(t.html(), /All git pushes/);
+  assert.match(t.html(), /All network sends/);
+  let prompt;
+  t.c.window.saConfirm = async message => { prompt = message; return false; };
+  await t.c.window.revokeScope('scope-b');
+  assert.match(prompt, /All network sends/);
+  assert.equal(t.requests.length, 5);
+});
+
 test('only an exact successful receipt confirms revocation; failed rereads retain that confirmation', async () => {
   const t = controller(); await t.load();
   const pending = t.c.window.revokeScope('scope-a'); await settle();

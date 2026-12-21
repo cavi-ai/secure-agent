@@ -484,6 +484,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (activeTab === 'protection' && activeProtection === 'rules') loadPolicy();
     detailDrawer.syncMode();
     if (handoff.has('tab')) switchTab(route, { skipHash: true });
+    else if (activeTab === 'models') startInlineInference();
     if (recoveryFocus?.isConnected) recoveryFocus.focus({ preventScroll: true });
     telemetryStore.invalidate();
     if (liveUpdates) liveUpdates.stop();
@@ -928,6 +929,9 @@ document.addEventListener('DOMContentLoaded', () => {
     copy:text => navigator.clipboard.writeText(text),toast:showToast});
   const localInference = createLocalInference({request:apiFetch,drawer:detailDrawer,
     generation:() => handoffGeneration,ended:() => sessionEnded});
+  function startInlineInference() {
+    localInference.renderInline(document.getElementById('models-inference-container'), count => setTabBadge('models', count));
+  }
   const serviceRemediation = createServiceRemediation({request:apiFetch,drawer:detailDrawer,
     generation:() => handoffGeneration,ended:() => sessionEnded,confirm:(...args) => window.saConfirm(...args)});
   const monitoringController = createMonitoringController({
@@ -1144,7 +1148,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const mutation = { auth: handoffGeneration, status: 'confirming' };
     const current = () => !sessionEnded && mutation.auth === handoffGeneration && policyState.scopeMutations.get(id) === mutation;
     policyState.scopeMutations.set(id, mutation);
-    const confirmed = await window.saConfirm(`Revoke this saved permission for ${record.resource_path}${record.destination ? ' → ' + record.destination : ''}?\nPermission: ${record.id}\nWorkspace: ${record.workspace || 'Not recorded'}\nOperation: ${record.operation}\nOther permissions and policies may still allow matching activity. This does not undo past access or remediate past exposure.`, { title: 'Revoke permission', okLabel: 'Revoke permission', focusCancel:true });
+    const confirmed = await window.saConfirm(`Revoke this saved permission for ${decisionScopeTargetLabel(record)}?\nPermission: ${record.id}\nWorkspace: ${record.workspace || 'Not recorded'}\nOperation: ${record.operation}\nOther permissions and policies may still allow matching activity. This does not undo past access or remediate past exposure.`, { title: 'Revoke permission', okLabel: 'Revoke permission', focusCancel:true });
     if (!current()) return;
     if (!confirmed) { policyState.scopeMutations.delete(id); return; }
     if (!policyReady('scope') || !decisionScopeApplicability(policyState.scopes?.find(r => r.id === id)).revoke) {
@@ -1353,9 +1357,8 @@ document.addEventListener('DOMContentLoaded', () => {
     renderDirty();
     if (activeTab === 'system') worktreeController.activate(activeSystemSub);
     if (activeTab === 'protection' && activeProtection === 'rules') loadPolicy();
-    if (activeTab === 'models') {
-      localInference.renderInline(document.getElementById('models-inference-container'), count => setTabBadge('models', count));
-    }
+    if (activeTab === 'models') startInlineInference();
+    else if (from === 'models') localInference.stopInline();
     if (activeTab === 'agent' && from !== 'agent') agentPanel?.load();
     if (activeTab === 'agent' && r.sub) agentPanel?.setPanel(r.sub === 'queue' ? 'queue' : '');
     requestAnimationFrame(syncSidebarControls);
@@ -1410,6 +1413,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // counts also sit on their sub-view buttons.
   const BADGE_ELS = {
     home: ['tab-badge-home'],
+    models: ['tab-badge-models'],
     sessions: ['tab-badge-sessions', 'subtab-badge-board'], processes: ['subtab-badge-processes']
   };
   function setTabBadge(id, n) {
@@ -3038,7 +3042,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'local-inference-refresh': ({ e }) => { e.preventDefault(); localInference.refresh(); },
     'models-refresh': ({ e }) => {
       e.preventDefault();
-      localInference.renderInline(document.getElementById('models-inference-container'), count => setTabBadge('models', count));
+      localInference.refreshInline();
     },
     'models-check-servers': ({ e }) => {
       e.preventDefault();
@@ -3059,7 +3063,10 @@ document.addEventListener('DOMContentLoaded', () => {
     'service-remediation-apply': ({ e }) => { e.preventDefault(); serviceRemediation.apply(); },
     'service-remediation-rollback': ({ e }) => { e.preventDefault(); serviceRemediation.rollback(); },
     'local-services-refresh': ({ e }) => { e.preventDefault(); localServices.refresh(); },
-    'local-services-copy': ({ e, d }) => { e.preventDefault(); localServices.copySettings(d.runtime); },
+    'local-services-copy': ({ e, el, d }) => {
+      e.preventDefault();
+      localServices.copySettings(d.runtime, { fromInline: !!el.closest('#models-services-container') });
+    },
     'monitoring-diagnostics': ({ e, back }) => { e.preventDefault(); monitoringDiagnostics.open({ back: back() }); },
     'monitoring-diagnostics-refresh': ({ e }) => { e.preventDefault(); monitoringDiagnostics.refresh(); },
     'monitoring-loss-seen': ({ e }) => { e.preventDefault(); monitoringDiagnostics.acknowledge(); },

@@ -22,7 +22,13 @@ function renderFirewall() {
   const monitorVendors = monitorVendorKeyIDs(stats);
   const shieldBtn = document.getElementById('btn-active-shield');
   if (shieldBtn) {
-    if (rules.length > 0 && monitorVendors.length === 0) {
+    const hasVendorRules = rules.some(r => stats[r].type === 'vendor-key');
+    if (!hasVendorRules) {
+      shieldBtn.disabled = true;
+      shieldBtn.className = 'btn btn-ghost btn-sm';
+      shieldBtn.textContent = 'No vendor-key rules reported';
+      shieldBtn.title = '';
+    } else if (monitorVendors.length === 0) {
       shieldBtn.disabled = true;
       shieldBtn.className = 'btn btn-ghost btn-sm active-shield-on';
       shieldBtn.textContent = 'Vendor keys blocking';
@@ -42,7 +48,7 @@ function renderFirewall() {
   }
 
   const parts = [];
-  const vendor = vendorKeyPromoteHTML(monitorVendorKeyIDs(stats));
+  const vendor = vendorKeyPromoteHTML(monitorVendors);
   if (vendor) parts.push({ key: 'vendor', html: vendor });
   // Egress suggestions: recurring uninspected endpoints the user can approve
   // into the vendor allowlist with one click (drives the blind spot to zero).

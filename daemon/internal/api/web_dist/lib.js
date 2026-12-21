@@ -2282,6 +2282,12 @@ function validExpectedPatterns(records) {
     new Set(records.map(r => r.key)).size === records.length;
 }
 
+function decisionScopeTargetLabel(record) {
+  const path = String(record.resource_path || '').trim();
+  if (path) return record.destination ? `${path} → ${record.destination}` : path;
+  return record.category ? `All ${sendKindLabel(record.category)}` : 'All matching commands';
+}
+
 function policyListHTML(kind, rows, st) {
   const s = st || {};
   const removal = kind === 'expected' && s.expectedRemoval;
@@ -2320,11 +2326,9 @@ function policyListHTML(kind, rows, st) {
         : mutation?.status === 'saving' ? html`<p role="status">Saving revocation…</p>` : '';
       const rawWorkspace = r.workspace || '';
       const wsLabel = rawWorkspace === '/' ? '' : rawWorkspace ? (rawWorkspace.split('/').filter(Boolean).pop() || rawWorkspace) : '';
-      const recipient = r.destination ? ` → ${r.destination}` : '';
       const opKind = r.operation.startsWith('guard:') ? r.operation.slice(6) : r.operation === 'read-connect' ? 'egress' : 'other';
       const opLabel = r.operation.startsWith('guard:') ? `Guarded ${r.operation.slice(6)}` : r.operation === 'read-connect' ? 'Read → Connect' : 'Operation unavailable';
-      const targetText = String(r.resource_path || '').trim();
-      const targetDisplay = targetText ? targetText + recipient : 'All matching commands';
+      const targetDisplay = decisionScopeTargetLabel(r);
       const workspaceChip = wsLabel
         ? html`<span class="policy-ws-chip" title="${rawWorkspace}">${wsLabel}</span>`
         : rawWorkspace === '/' ? '' : html`<span class="policy-ws-chip policy-ws-muted">Workspace not recorded</span>`;

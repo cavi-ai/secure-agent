@@ -574,17 +574,20 @@ def run_checks(console_url: str, *, db_path: Path, harness: LiveAppHarness, dumm
         cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"models\"]').click()")
         _wait_for(cdp, "!document.getElementById('tab-models')?.hidden && (document.getElementById('models-inference-container')?.textContent || '').includes('Loaded models')", 6.0, "Local Models inline inference loaded")
         results.append("PASS  Local Models tab renders live inference inline")
+        cdp.eval("document.querySelector('[data-action=\"models-check-servers\"]').click()")
+        _wait_for(cdp, "!!document.querySelector('#models-services-container [data-action=\"local-services-copy\"]')", 8.0, "Local Models inline hardening profiles")
+        results.append("PASS  Local Models loads hardening profiles from the live daemon")
 
         cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"system\"]').click()")
         _wait_for(cdp, "!document.getElementById('tab-system')?.hidden", 5.0, "Clean tab active")
-        cdp.eval("window.location.hash = '#system/resources'")
+        cdp.eval("document.querySelector('[data-system-subtab=\"resources\"]').click()")
         _wait_for(cdp, "!document.getElementById('sub-resources').hidden && !!document.querySelector('[data-action=\"edit-resource-policy\"]')", 8.0, "Resource history and policy entry")
         cdp.eval("document.querySelector('[data-action=\"edit-resource-policy\"]').click()")
         _wait_for(cdp, "!!document.querySelector('#drawer [data-action=\"policy-cancel\"]')", 5.0, "Resource policy editor")
         cdp.eval("document.querySelector('#drawer [data-action=\"policy-cancel\"]').click()")
         results.append("PASS  Clean Resources opens resource history and the resource policy editor")
 
-        # 5. Clean tab -> Worktrees: ONLY Worktrees & Clutter subtabs, actionable missing repos, visible row Prune, orphan trash
+        # 5. Clean tab -> Worktrees: actionable missing repos, visible row Prune, orphan trash
         _wait_for(cdp, "!document.getElementById('drawer')?.classList.contains('open')", 5.0, "drawer closed")
         cdp.eval("document.querySelector('[data-tab=\"system\"]').click()")
         cdp.eval("document.querySelector('[data-system-subtab=\"worktrees\"]').click()")
@@ -602,7 +605,7 @@ def run_checks(console_url: str, *, db_path: Path, harness: LiveAppHarness, dumm
           const summaryPrune = pruneDetails.querySelector(':scope > summary [data-action="worktree-prune"]');
           const subtabs = [...document.querySelectorAll('#tab-system [data-system-subtab]')].map(b => b.dataset.systemSubtab);
           return {
-            cleanSubtabsOk: JSON.stringify(subtabs) === JSON.stringify(['worktrees', 'clutter']),
+            cleanSubtabsOk: JSON.stringify(subtabs) === JSON.stringify(['worktrees', 'clutter', 'resources']),
             hasTrashAll: !!errors.querySelector('[data-action="worktrees-trash-all-orphans"]'),
             hasTrashRepo: errors.querySelectorAll('[data-action="worktrees-trash-repo-orphans"]').length >= 2,
             hasHideRepo: errors.querySelectorAll('[data-action="worktree-hide"]').length >= 2,
@@ -611,7 +614,7 @@ def run_checks(console_url: str, *, db_path: Path, harness: LiveAppHarness, dumm
           };
         })()""")
         assert all(wt_state.values()), f"Clean -> Worktrees actionable controls/subtabs failed: {wt_state}"
-        results.append("PASS  Clean shows ONLY Worktrees & Clutter subtabs, orphan cleanup, and visible summary Prune")
+        results.append("PASS  Clean shows Worktrees, Clutter and Resources, orphan cleanup, and visible summary Prune")
 
         # Click summary Prune and confirm real POST /worktrees/remove without opening details
         cdp.eval("document.querySelector('#worktrees-container details.wt-row.wt-prune > summary [data-action=\"worktree-prune\"]').click()")

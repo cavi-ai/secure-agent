@@ -1,7 +1,8 @@
 // On-demand local service evidence. Profiles are never applied by this view.
 function createLocalServices({ request, drawer, generation, ended, copy, toast }) {
-  let active = null;
-  const current = state => active === state && !ended() && state.generation === generation() && state.seq === drawer.seq();
+  let active = null, inline = null;
+  const current = state => !ended() && state.generation === generation()
+    && (state.container ? inline === state : active === state && state.seq === drawer.seq());
   const text = value => String(value ?? 'Not reported');
   const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
   function valid(report) {
@@ -58,13 +59,16 @@ function createLocalServices({ request, drawer, generation, ended, copy, toast }
   }
   function paint(state) {
     const body = bodyHTML(state);
+    if (state.container) {
+      state.container.innerHTML = body;
+      return;
+    }
     drawer.setMode('local-services');
     drawer.open({title:'Local model servers',icon:'server',back:state.back,body,
       foot:html`<button type="button" class="btn btn-primary" data-action="local-services-refresh"${state.busy ? ' disabled' : ''}>${state.busy ? 'Checking…' : 'Recheck servers'}</button>`});
     state.seq = drawer.seq();
   }
-  async function open({back} = {}) {
-    const state = active = {back,generation:generation(),report:null,busy:true,error:''};
+  async function load(state) {
     paint(state);
     try {
       const response = await request('/local-services');
@@ -79,25 +83,18 @@ function createLocalServices({ request, drawer, generation, ended, copy, toast }
       if (current(state)) { state.busy = false; paint(state); }
     }
   }
-  async function renderInline(container) {
-    if (!container) return;
-    const state = {report:null,busy:true,error:''};
-    container.innerHTML = bodyHTML(state);
-    try {
-      const response = await request('/local-services');
-      if (!response.ok) throw new Error('Local service evidence could not be loaded. Recheck to try again.');
-      const report = await response.json();
-      if (!valid(report)) throw new Error('Local service evidence is incomplete. Recheck before relying on this report.');
-      state.report = report;
-    } catch (error) {
-      state.error = error.message?.startsWith('Local service evidence') ? error.message : 'Local service evidence could not be loaded. Recheck to try again.';
-    } finally {
-      state.busy = false;
-      container.innerHTML = bodyHTML(state);
-    }
+  function open({back} = {}) {
+    if (ended()) return;
+    active = {back,generation:generation(),report:null,busy:true,error:''};
+    return load(active);
   }
-  async function copySettings(runtime) {
-    const state = active;
+  function renderInline(container) {
+    if (!container || ended()) return;
+    inline = {container,generation:generation(),report:null,busy:true,error:''};
+    return load(inline);
+  }
+  async function copySettings(runtime, { fromInline = false } = {}) {
+    const state = fromInline ? inline : active;
     if (!state || !current(state) || !state.report || state.busy) return;
     const settings = state.report.hardening.find(profile => profile.runtime === runtime)?.settings;
     if (!settings) return;

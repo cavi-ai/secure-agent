@@ -59,3 +59,21 @@ test('late responses cannot replace another drawer or a new console session',asy
     assert.equal(state.copies.length,0);
   }
 });
+
+test('inline copy uses the latest hardening report without opening the drawer', async () => {
+  const responses = [];
+  const { api, state } = setup(() => new Promise(resolve => responses.push(resolve)));
+  const container = {};
+  const old = api.renderInline(container);
+  const latest = api.renderInline(container);
+  responses[1]({ok:true, json:async () => report()});
+  await latest;
+  responses[0]({ok:false});
+  await old;
+  assert.match(container.innerHTML, /Copy settings/);
+  assert.doesNotMatch(container.innerHTML, /could not be loaded/);
+  await api.copySettings('ollama', {fromInline:true});
+  assert.deepEqual(state.copies, ['OLLAMA_HOST=127.0.0.1:11434']);
+  assert.match(state.toasts[0], /Settings copied/);
+  assert.equal(state.view, undefined);
+});
