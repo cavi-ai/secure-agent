@@ -237,7 +237,7 @@ def _stop_chrome(proc: subprocess.Popen, browser_ws: str | None) -> None:
             proc.wait()
 
 
-def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: subprocess.Popen | None = None) -> list[str]:
+def run_checks(console_url: str, *, db_path: Path, harness: LiveAppHarness, dummy_proc: subprocess.Popen | None = None) -> list[str]:
     chrome = _find_chrome()
     user_data = tempfile.TemporaryDirectory(prefix="sa-live-chrome-")
     chrome_args = [
@@ -426,6 +426,8 @@ def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: 
         })()"""), "Project evidence clipped or closed on a narrow viewport"
         _set_viewport(cdp, 1280, 800)
         results.append("PASS  Project integrity identifies missing CI evidence and opens check details")
+        test_file = harness.repos_dir / "repo-alpha" / "test_value.py"
+        original = test_file.read_bytes()
         test_file.write_text("def test_value():\n    pass\n", encoding="utf-8")
         # Wait through one real monitoring interval. No manual refresh or
         # database write should be necessary to expose a removed assertion.
@@ -435,6 +437,23 @@ def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: 
             && panel.innerText.includes('base line 2') && panel.innerText.includes('Independent evidence unavailable');
         })()""", 75.0, "Removed assertion in live session results")
         results.append("PASS  Live workspace changes expose the removed assertion and original line")
+        test_file.write_bytes(original)
+        harness.publish_retry()
+        _wait_for(cdp, """document.querySelector('#session-detail [data-session-part^="integrity:"] summary')
+          ?.textContent.includes('2 of 2 passed · 2 attempts')""", 75.0, "Signed retry history",
+          """document.querySelector('#session-detail [data-session-part^="integrity:"]')?.innerText""")
+        cdp.eval("""(() => {
+          const check = document.querySelector('#session-detail [data-session-part^="integrity:"] details');
+          if (!check.open) check.querySelector('summary').click();
+        })()""")
+        for width in (375, 1280):
+            _set_viewport(cdp, width, 800)
+            assert cdp.eval("""(() => {
+              const panel = document.querySelector('#session-detail [data-session-part^="integrity:"]');
+              return panel.innerText.includes('Run build · attempt 2') && panel.innerText.includes('attempt 1 · incomplete')
+                && panel.innerText.includes('1 passed, 0 failed, 1 skipped') && panel.scrollWidth <= panel.clientWidth + 1;
+            })()"""), f"Prior skip or current retry missing at {width}px"
+        results.append("PASS  Signed retry retains the earlier skipped test at desktop and narrow widths")
 
         cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"home\"]').click()")
         _wait_for(cdp, "!document.getElementById('tab-home').hidden", 5.0, "Back on Live tab")
@@ -752,7 +771,7 @@ def run_checks(console_url: str, *, db_path: Path, test_file: Path, dummy_proc: 
 def main() -> int:
     with LiveAppHarness() as harness:
         url = f"http://127.0.0.1:{harness.port}/dashboard/#ct={harness.console_token}"
-        results = run_checks(url, db_path=harness.db_path, test_file=harness.repos_dir / "repo-alpha" / "test_value.py",
+        results = run_checks(url, db_path=harness.db_path, harness=harness,
                              dummy_proc=harness._dummy_proc)
     for line in results:
         print(line)

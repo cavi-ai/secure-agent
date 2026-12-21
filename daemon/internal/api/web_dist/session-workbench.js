@@ -1066,13 +1066,31 @@ function sessionFollowUpHTML(data, state = {}) {
   </section>`;
 }
 
+function integrityReportsHTML(reports) {
+  if (!reports?.length) return '';
+  return html`<ul>${raw(reports.map(r => html`<li>${r.correction ? 'Correction' : 'Reported'} · ${r.passed} passed, ${r.failed} failed, ${r.skipped} skipped · ${r.assessment}</li>`).join(''))}</ul>`;
+}
+
+function earlierAttemptsHTML(check) {
+  if (!check.previous_attempts?.length) return '';
+  return html`<ul>${raw(check.previous_attempts.map(a => html`<li>Run ${a.run_id} · attempt ${a.attempt} · ${a.result}
+    <br>${a.passed} passed, ${a.failed} failed, ${a.skipped} skipped
+    ${raw(integrityReportsHTML(a.reports))}</li>`).join(''))}</ul>
+    ${raw(check.omitted_attempts ? html`<p>${check.omitted_attempts} older attempts omitted</p>` : '')}`;
+}
+
 function projectIntegrityHTML(value, state) {
   if (value == null) return '';
+  const validReports = a => a.reports === undefined || (Array.isArray(a.reports) &&
+    a.reports.every(r => r && ['supported', 'contradicted', 'unclear'].includes(r.assessment) &&
+      [r.passed, r.failed, r.skipped].every(n => Number.isSafeInteger(n) && n >= 0)));
   if (value.schema_version !== 1 || typeof value.partial !== 'boolean' || !Array.isArray(value.records) || !value.records.length ||
       !value.records.every(r => typeof r?.candidate?.id === 'string' && Array.isArray(r.checks) &&
         (!r.signals || Array.isArray(r.signals) && r.signals.every(s => s && typeof s.kind === 'string')) &&
         (!r.hosted || Array.isArray(r.hosted.jobs) && r.hosted.jobs.every(j => j && typeof j.name === 'string')) &&
-        Array.isArray(r.reasons) && Array.isArray(r.gaps) && r.checks.every(c => c && (!c.affected_tests || Array.isArray(c.affected_tests))))) {
+        Array.isArray(r.reasons) && Array.isArray(r.gaps) && r.checks.every(c => c && validReports(c) &&
+          (c.previous_attempts === undefined || (Array.isArray(c.previous_attempts) && c.previous_attempts.every(a => a && validReports(a)))) &&
+          (!c.affected_tests || Array.isArray(c.affected_tests))))) {
     return '<p data-session-part="integrity" role="status">Project evidence unavailable</p>';
   }
   const reasons = {
@@ -1113,14 +1131,16 @@ function projectIntegrityHTML(value, state) {
     const stale = state.error || state.loading || (hosted && Date.parse(hosted.checked_at) + 120000 <= Date.now()) ||
       checks.some(c => c.expires_at && Date.parse(c.expires_at) <= Date.now());
     const verified = !stale && !value.partial && record.decision === 'verified' && !issues.length && checks.length &&
-      checks.every(c => c.source === 'trusted_ci' && c.result === 'passed' && c.freshness === 'current' && Date.parse(c.expires_at) > Date.now());
+      checks.every(c => c.source === 'trusted_ci' && c.result === 'passed' && c.claim !== 'contradicted' && c.freshness === 'current' && Date.parse(c.expires_at) > Date.now());
     const title = stale ? 'Refresh required' : record.decision === 'review' ? 'Review required' : verified ? 'Required checks passed' : 'Unverified';
     const rows = checks.map(c => html`<details data-session-part="integrity-check:${record.id}:${c.id}">
-      <summary>${c.id} · ${c.result === 'missing' ? 'No current result' : `${c.passed} of ${c.required} passed`}${c.failed ? ` · ${c.failed} failed` : ''}${c.skipped ? ` · ${c.skipped} skipped` : ''}</summary>
+      <summary>${c.id} · ${c.result === 'missing' && !c.finished_at ? 'No current result' : `${c.passed} of ${c.required} passed`}${c.failed ? ` · ${c.failed} failed` : ''}${c.skipped ? ` · ${c.skipped} skipped` : ''}${c.previous_attempts?.length ? ` · ${c.previous_attempts.length + 1 + (c.omitted_attempts || 0)} attempts` : ''}</summary>
       <p>${c.definition_id} · ${c.environment_id}</p>
       ${raw(c.run_id ? html`<p>Run ${c.run_id} · attempt ${c.attempt}</p>` : '')}
-      ${raw(c.claim === 'contradicted' ? '<p>Reported result conflicts with this attempt</p>' : '')}
+      ${raw(c.claim === 'contradicted' && !c.reports?.length ? '<p>Reported result conflicts with this attempt</p>' : '')}
+      ${raw(integrityReportsHTML(c.reports))}
       ${raw(c.affected_tests?.length ? html`<ul>${raw(c.affected_tests.map(id => html`<li>${id}</li>`).join(''))}</ul>` : '')}
+      ${raw(earlierAttemptsHTML(c))}
     </details>`).join('');
     return html`<section class="sd-follow-up" data-session-part="integrity:${record.id}">
       <h4>Project integrity · ${title}</h4>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timedelta, timezone
 import http.client
 import json
@@ -140,6 +141,9 @@ class LiveAppHarness:
         _run_git(wt_open, "add", "feature.txt")
         _run_git(wt_open, "commit", "-m", "wip feature")
 
+        # Clutter fixtures must not change the candidate covered by CI.
+        with (alpha / ".git/info/exclude").open("a", encoding="utf-8") as excludes:
+            excludes.write("\n/.tmp/\n/.quarantine/\n")
         for name in (".tmp", ".quarantine"):
             d = alpha / name
             d.mkdir(parents=True, exist_ok=True)
@@ -176,6 +180,32 @@ worktrees:
 """,
             encoding="utf-8",
         )
+
+    def publish_retry(self) -> None:
+        """Sign the two test fixture outcomes with the real producer and retain both."""
+        producer = self.root / "secure-agent-receipt"
+        subprocess.run(["go", "build", "-o", producer, "./daemon/cmd/secure-agent-receipt"], cwd=REPO_ROOT, check=True)
+        key = self.root / "fixture-key.pem"
+        # Public RFC 8032 test vector 1 seed in PKCS#8. For this fixture only.
+        key_der = bytes.fromhex("302e020100300506032b657004220420"
+                                "9d61b19deffd5a60ba844af492ec2cc4"
+                                "4449c5697b326919703bac031cae7f60")
+        key.write_bytes(b"-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(key_der) + b"\n-----END PRIVATE KEY-----\n")
+        alpha = self.repos_dir / "repo-alpha"
+        assert not _run_git(alpha, "status", "--porcelain"), "Expected a clean retry candidate"
+        head = _run_git(alpha, "rev-parse", "HEAD")
+        now = datetime.now(timezone.utc)
+        for attempt in (1, 2):
+            receipt = {
+                "project_id": "alpha", "policy_id": "checks-v1", "candidate": head, "id": "unit",
+                "definition_id": "suite-v1", "environment_id": "runner", "run_id": "build", "attempt": attempt,
+                "finished_at": _iso(now - timedelta(seconds=3 - attempt)), "expires_at": _iso(now + timedelta(hours=1)),
+                "conclusion": "passed", "passed": ["first"] if attempt == 1 else ["first", "second"],
+                "skipped": ["second"] if attempt == 1 else [], "failed": [],
+            }
+            subprocess.run([producer, key, self.root / "ci.jsonl"],
+                           input=json.dumps(receipt), text=True, check=True)
+        subprocess.run([producer, "retain", (self.root / "integrity.json").resolve(), "primary"], check=True)
 
     def _daemon_env(self) -> dict[str, str]:
         env = os.environ.copy()

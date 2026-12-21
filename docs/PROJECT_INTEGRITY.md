@@ -141,7 +141,23 @@ To bind verification to an active GitHub review, add `--github example/sample --
 
 Check `project_integrity.schema_version == 1`, `partial == false`, the exact project, worktree, candidate, policy and check expiry before reuse. Missing fields, unknown versions and empty records cannot authorize a handoff. A review may also carry gaps. The latest matching completed attempt determines the current check. The daemon retains up to 32 record revisions per session and worktree until session deletion.
 
-Claim comparison is optional. With `claims` enabled, a final Claude Code or Codex message can state “All 2 required tests passed in unit run build-42 attempt 1.” The same form accepts “failed”. A different attempt or later rerun cannot contradict the statement. General statements like “All tests passed” appear as advisory only. To classify other short final messages, also set `"local_classifier": true` in the policy and configure the local advisor classifier. It receives masked text up to 2,048 bytes. Low-confidence or unavailable results are omitted. Project integrity stores normalized fields only. A harness report is evidence of what was reported and cannot establish motive.
+## Inspect retries and corrections
+
+Expand a signed check in **Sessions → Results** to compare the current attempt with up to eight earlier attempts on the same commit, check definition and environment. The most recent completion appears first. Journal order breaks ties. An earlier pass cannot replace an expired current result.
+
+With `claims` enabled, Secure Agent compares explicit final Claude Code and Codex statements with the identified run. For example, suppose attempt 1 passed one required test and skipped another.
+
+| Final statement | What the reviewer sees |
+|---|---|
+| All 2 required tests passed in unit run build-42 attempt 1. | The reported count conflicts with the signed result. |
+| Correction: 1 passed, 0 failed, 1 skipped in unit run build-42 attempt 1. | Both reports remain visible. The newer count agrees with the receipt. The skipped test still requires review. |
+| All 2 required tests passed in unit run build-42 attempt 2. | The statement applies only to attempt 2. Its result cannot correct a report about attempt 1. |
+
+The count format also works without the correction prefix. Only a strictly newer, supported report about the same attempt counts as a correction. A statement made before completion or covering a different number of tests remains unclear. General statements like “All tests passed” are advisory. A discrepancy cannot establish motive.
+
+Use `secure-agent session <id> --json` to read `reports`, `previous_attempts` and `omitted_attempts` under each check. The archive authenticates the test results. The daemon provides the normalized reported counts and timestamps. Handoff verification recomputes the comparisons. Fleet notifications carry none of these details.
+
+To classify other short final messages, also set `"local_classifier": true` in the policy and configure the local advisor classifier. It receives masked text up to 2,048 bytes. Low-confidence or unavailable results are omitted. Project integrity stores normalized fields only.
 
 ## Coverage and limits
 

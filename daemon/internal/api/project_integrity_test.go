@@ -208,11 +208,11 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	retain()
-	correction, ok := integrity.ParseClaim("All 2 required tests passed in unit run build attempt 3.", time.Now().UTC())
+	retry, ok := integrity.ParseClaim("All 2 required tests passed in unit run build attempt 3.", time.Now().UTC())
 	if !ok {
-		t.Fatal("correction not parsed")
+		t.Fatal("retry not parsed")
 	}
-	a.Integrity.Claim(sess.ID, correction)
+	a.Integrity.Claim(sess.ID, retry)
 	select {
 	case n := <-notices:
 		if n.Revision != 3 {
@@ -225,13 +225,72 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 	verify(head, "2", true)
 	verify(head, "1", true)
 	verify(head, "3", true)
+	afterRetry := result("outcomes")
+	if !bytes.Contains(afterRetry, []byte(`"assessment":"contradicted"`)) || bytes.Contains(afterRetry, []byte(`"correction":true`)) {
+		t.Fatalf("a retry obscured the original conflict: %s", afterRetry)
+	}
+	correction, ok := integrity.ParseClaim("Correction: 1 passed, 0 failed, 1 skipped in unit run build attempt 2.", time.Now().UTC())
+	if !ok {
+		t.Fatal("correction not parsed")
+	}
+	a.Integrity.Claim(sess.ID, correction)
+	select {
+	case n := <-notices:
+		if n.Revision != 4 {
+			t.Fatal(n)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("missing correction")
+	}
+	fixed := result("outcomes")
+	var projection integrity.Projection
+	if err := json.Unmarshal(fixed, &projection); err != nil || len(projection.Records) != 1 || len(projection.Records[0].Checks) != 1 || !bytes.Equal(fixed, result("report")) {
+		t.Fatal("inconsistent history")
+	}
+	check := projection.Records[0].Checks[0]
+	if check.Attempt != 3 || check.Claim != "supported" || len(check.Previous) != 2 || check.Previous[0].Attempt != 2 || check.Previous[0].Skipped != 1 ||
+		len(check.Previous[0].Reports) != 2 || check.Previous[0].Reports[0].Assessment != "contradicted" || !check.Previous[0].Reports[1].Correction {
+		t.Fatal(check)
+	}
+	md := get("report?format=md")
+	if !bytes.Contains(md, []byte("Correction · 1 passed, 0 failed, 1 skipped")) || !bytes.Contains(md, []byte("contradicted")) ||
+		bytes.Contains(md, []byte("Correction: 1 passed")) || bytes.Contains(fixed, []byte("All 2 required")) {
+		t.Fatal("incomplete or unredacted history")
+	}
+	verify(head, "4", true)
 	write(filepath.Join(root, "local.txt"), []byte("pending"))
 	if b := result("outcomes"); !bytes.Contains(b, []byte("refresh_pending")) || bytes.Contains(b, []byte(`"decision":"verified"`)) {
 		t.Fatalf("dirty snapshot accepted %s", b)
 	}
 	verify(head, "3", false)
+	if err := os.Remove(filepath.Join(root, "local.txt")); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := st.LoadIntegrity(ctx, sess.ID, p.Worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacy integrity.State
+	if err := json.Unmarshal(stored, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacy.Closed = true
+	legacy.Record.Revision++
+	legacyCheck := &legacy.Record.Checks[0]
+	legacyCheck.Finished, legacyCheck.Reports, legacyCheck.Previous, legacyCheck.Omitted = nil, nil, nil, 0
+	if err := st.EndSession(sess.ID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveIntegrity(ctx, sess.ID, p.Worktree, legacy.Record.Revision, encode(legacy)); err != nil {
+		t.Fatal(err)
+	}
+	if b := result("outcomes"); !bytes.Contains(b, []byte(`"decision":"verified"`)) || !bytes.Contains(b, []byte(`"previous_attempts"`)) || bytes.Contains(b, []byte("refresh_pending")) {
+		t.Fatalf("legacy record lost verification or retry details: %s", b)
+	}
+	verify(head, "5", true)
 	write(p.Journal, []byte("{}"))
 	if b := result("report"); !bytes.Contains(b, []byte("journal_unavailable")) {
 		t.Fatalf("tampering accepted %s", b)
 	}
+	verify(head, "5", false)
 }

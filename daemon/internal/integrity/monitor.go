@@ -289,8 +289,11 @@ func (m *Monitor) observe(ctx context.Context, p Policy, s model.Session, claim 
 			}
 		}
 	}
-	if claim != nil && p.Claims && !slices.Contains(state.Claims, *claim) {
-		if len(state.Claims) >= 64 {
+	if !p.Claims || prev.Policy != p.ID {
+		state.Claims = nil
+	}
+	if claim != nil && p.Claims && !claim.At.IsZero() && !claim.At.After(now) && !slices.Contains(state.Claims, *claim) {
+		if len(state.Claims) >= maxClaims {
 			state.Late = true
 			state.Claims = state.Claims[1:]
 		}
@@ -323,6 +326,9 @@ func (m *Monitor) observe(ctx context.Context, p Policy, s model.Session, claim 
 }
 
 func evaluate(p Policy, state State, id string, now time.Time) IntegrityRecord {
+	if state.Record.Revision > 0 && state.Record.Policy != p.ID {
+		state.Claims = nil
+	}
 	s := state.Current
 	r := IntegrityRecord{ID: recordID(id, p.Worktree), Assurance: "workspace", Project: p.Project, Worktree: p.Worktree, Base: state.Base.Head, Policy: p.ID,
 		Decision: "verified", Reasons: []string{}, Gaps: []string{}, Checks: []Check{}, Candidate: Candidate{"commit", s.Head}, Staged: s.Staged, Unstaged: s.Unstaged, Untracked: s.Untracked}
@@ -419,6 +425,23 @@ func (r *IntegrityRecord) signedChecks(p Policy, state State, now time.Time) {
 	}
 }
 
+func sameObservedRecord(current, saved IntegrityRecord) bool {
+	if len(current.Checks) != len(saved.Checks) {
+		return false
+	}
+	current.Checks = slices.Clone(current.Checks)
+	for i, stored := range saved.Checks {
+		if stored.Source == "trusted_ci" && stored.Finished == nil {
+			// Older signed check records predate the attempt history fields.
+			check := &current.Checks[i]
+			check.Finished, check.Reports, check.Previous, check.Omitted = nil, nil, nil, 0
+		}
+	}
+	a, _ := json.Marshal(current)
+	b, _ := json.Marshal(saved)
+	return string(a) == string(b)
+}
+
 // Read re-checks the external signature chain. A saved local decision alone
 // never establishes a pass. Reads must not start jobs or change history.
 func (m *Monitor) Read(ctx context.Context, id string) *Projection {
@@ -457,14 +480,12 @@ func (m *Monitor) Read(ctx context.Context, id string) *Projection {
 	}
 	r := evaluate(*p, state, id, time.Now().UTC())
 	r.Observed, r.Revision = state.Record.Observed, state.Record.Revision
-	a, _ := json.Marshal(r)
-	b, _ := json.Marshal(state.Record)
 	changed := false
 	if !state.Closed || s.Status != model.SessionEnded {
 		current, err := scan(ctx, *p)
 		changed = err != nil || current.Digest != state.Current.Digest
 	}
-	if string(a) != string(b) || changed {
+	if changed || !sameObservedRecord(r, state.Record) {
 		r.Gaps = append(r.Gaps, "refresh_pending")
 		if r.Decision == "verified" {
 			r.Decision = "unverified"

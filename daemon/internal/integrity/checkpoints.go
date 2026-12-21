@@ -141,16 +141,15 @@ func VerifyCurrent(body []byte, path, worktree, session, head string, minimum in
 	}
 	result := Handoff{ID: r.ID, Revision: r.Revision, Candidate: head, Checkpoint: tip, Assurance: r.Assurance}
 	for i, q := range p.Required {
-		want, reason := check(q, head, runs, now, nil)
 		got := r.Checks[i]
-		// Transcript classification isn't part of the signed test result.
-		switch got.Claim {
-		case "absent", "supported", "unclear":
-			got.Claim = "absent"
-		default:
-			return Handoff{}, invalid
+		// The daemon supplies normalized reports. Recompute their assessments
+		// and every attempt's counts from the independent signed journal.
+		claims, err := got.reportedClaims(r.Observed)
+		if err != nil {
+			return Handoff{}, err
 		}
-		if reason != "" || want.Expires == nil || !reflect.DeepEqual(got, want) {
+		want, reason := check(q, head, runs, now, claims)
+		if reason != "" || want.Claim == "contradicted" || want.Expires == nil || !reflect.DeepEqual(got, want) {
 			return Handoff{}, errors.New("signed check differs or is no longer current")
 		}
 		if result.Expires.IsZero() || want.Expires.Before(result.Expires) {

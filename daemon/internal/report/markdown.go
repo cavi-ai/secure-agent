@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/integrity"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/store"
 )
@@ -16,6 +17,16 @@ const (
 	mdFilesShown    = 25
 	mdTimelineShown = 100
 )
+
+func writeAttemptReports(b *strings.Builder, reports []integrity.AttemptReport, indent string) {
+	for _, r := range reports {
+		label := "Reported"
+		if r.Correction {
+			label = "Correction"
+		}
+		fmt.Fprintf(b, "%s- %s · %d passed, %d failed, %d skipped · %s · %s\n", indent, label, r.Passed, r.Failed, r.Skipped, mdText(r.Assessment), r.At.UTC().Format(time.RFC3339))
+	}
+}
 
 // SessionMarkdown renders a SessionReport as markdown for a PR body or
 // a ticket: a title line, a summary, then one section per list. Empty
@@ -75,6 +86,14 @@ func SessionMarkdown(rep store.SessionReport) string {
 			}
 			for _, c := range r.Checks {
 				fmt.Fprintf(&b, "- %s · %s · %d/%d passed, %d failed, %d skipped · run %s attempt %d · claim %s\n", mdCode(c.ID), mdText(c.Result), c.Passed, c.Required, c.Failed, c.Skipped, mdCode(c.Run), c.Attempt, mdText(c.Claim))
+				writeAttemptReports(&b, c.Reports, "  ")
+				for _, a := range c.Previous {
+					fmt.Fprintf(&b, "  - Earlier run %s attempt %d · %s · %d passed, %d failed, %d skipped · %s\n", mdCode(a.Run), a.Attempt, mdText(a.Result), a.Passed, a.Failed, a.Skipped, a.Finished.UTC().Format(time.RFC3339))
+					writeAttemptReports(&b, a.Reports, "    ")
+				}
+				if c.Omitted > 0 {
+					fmt.Fprintf(&b, "  - %d older attempts omitted\n", c.Omitted)
+				}
 			}
 		}
 	}

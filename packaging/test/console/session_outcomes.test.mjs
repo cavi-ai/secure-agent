@@ -46,6 +46,34 @@ test('integrity exposes skipped tests and never reuses stale passes', () => {
   assert.doesNotMatch(ctx.sessionOutcomesHTML(data), /Required checks passed/);
   record.gaps = ['archive_mismatch'];
   assert.match(ctx.sessionOutcomesHTML(data), /Receipt archive unavailable or out of sync/);
+  Object.assign(check, {result:'missing', freshness:'stale', finished_at:at, expires_at:at, claim:'absent', reports:[
+    {passed:214, failed:0, skipped:0, assessment:'supported', correction:true},
+  ]});
+  Object.assign(record, {decision:'unverified', gaps:['check_expired']});
+  const expired = ctx.sessionOutcomesHTML(data);
+  for (const text of ['Verification expired', '214 of 214 passed', 'Correction · 214 passed']) assert.ok(expired.includes(text), text);
+  assert.doesNotMatch(expired, /Required checks passed/);
+});
+
+test('a passing retry keeps the previous report, correction and test counts in the same check', () => {
+  const data = canonicalFollowUpData();
+  const earlier = {run_id:'build<1>', attempt:1, result:'incomplete', passed:202, failed:0, skipped:12, reports:[
+    {passed:214, failed:0, skipped:0, assessment:'contradicted'},
+    {passed:202, failed:0, skipped:12, assessment:'supported', correction:true},
+  ]};
+  const check = {id:'unit', run_id:'build2', attempt:2, result:'passed', passed:214, required:214, claim:'absent',
+    definition_id:'suite', environment_id:'runner', source:'trusted_ci', freshness:'current',
+    expires_at:'2099-01-01T00:00:00Z', previous_attempts:[earlier]};
+  data.project_integrity = {schema_version:1, partial:false, records:[{
+    id:'record', candidate:{kind:'commit', id:'a83f420'}, decision:'verified', reasons:[], gaps:[], checks:[check],
+  }]};
+  const rendered = ctx.sessionOutcomesHTML(data);
+  for (const text of ['Required checks passed', '214 of 214 passed · 2 attempts', 'build&lt;1&gt; · attempt 1',
+    'Reported · 214 passed, 0 failed, 0 skipped · contradicted', 'Correction · 202 passed, 0 failed, 12 skipped · supported']) {
+    assert.ok(rendered.includes(text), text);
+  }
+  earlier.reports = [null];
+  assert.match(ctx.sessionOutcomesHTML(data), /Project evidence unavailable/);
 });
 
 test('a hosted job and a reported success leave removed assertions visible for review', () => {

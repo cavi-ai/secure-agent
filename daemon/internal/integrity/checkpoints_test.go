@@ -95,6 +95,14 @@ func TestIntegrityArchiveRollback(t *testing.T) {
 	}
 	current := reply()
 	verify(current, true)
+	got.Checks[0].Previous[0].Skipped = 1
+	verify(reply(), false)
+	got.Checks[0].Previous[0].Skipped = 0
+	got.Checks[0].Reports = []AttemptReport{{At: now, Failed: 1, Assessment: "supported"}}
+	got.Checks[0].Claim = "supported"
+	verify(reply(), false)
+	got.Checks[0].Claim = "absent"
+	got.Checks[0].Reports = nil
 	write(p.Journal, append(bytes.Clone(full), '\n'))
 	verify(current, false)
 	write(p.Journal, full)

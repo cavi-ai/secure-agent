@@ -225,26 +225,30 @@ func validateJournal(p Policy, known string, now time.Time, data []byte) ([]Rece
 }
 
 type Check struct {
-	ID          string     `json:"id"`
-	Definition  string     `json:"definition_id"`
-	Environment string     `json:"environment_id"`
-	Run         string     `json:"run_id,omitempty"`
-	Attempt     int        `json:"attempt,omitempty"`
-	Source      string     `json:"source"`
-	Result      string     `json:"result"`
-	Freshness   string     `json:"freshness"`
-	Required    int        `json:"required"`
-	Passed      int        `json:"passed"`
-	Failed      int        `json:"failed"`
-	Skipped     int        `json:"skipped"`
-	Issues      []string   `json:"affected_tests,omitempty"`
-	Claim       string     `json:"claim"`
-	Expires     *time.Time `json:"expires_at,omitempty"`
+	Finished    *time.Time      `json:"finished_at,omitempty"`
+	Reports     []AttemptReport `json:"reports,omitempty"`
+	Previous    []PriorAttempt  `json:"previous_attempts,omitempty"`
+	Omitted     int             `json:"omitted_attempts,omitempty"`
+	ID          string          `json:"id"`
+	Definition  string          `json:"definition_id"`
+	Environment string          `json:"environment_id"`
+	Run         string          `json:"run_id,omitempty"`
+	Attempt     int             `json:"attempt,omitempty"`
+	Source      string          `json:"source"`
+	Result      string          `json:"result"`
+	Freshness   string          `json:"freshness"`
+	Required    int             `json:"required"`
+	Passed      int             `json:"passed"`
+	Failed      int             `json:"failed"`
+	Skipped     int             `json:"skipped"`
+	Issues      []string        `json:"affected_tests,omitempty"`
+	Claim       string          `json:"claim"`
+	Expires     *time.Time      `json:"expires_at,omitempty"`
 }
 
 func check(q Requirement, head string, runs []Receipt, now time.Time, claims []Claim) (Check, string) {
 	c := Check{ID: q.ID, Definition: q.Definition, Environment: q.Environment, Required: len(q.Tests), Result: "missing", Freshness: "unknown", Source: "none", Claim: "absent"}
-	var r *Receipt
+	var matching []*Receipt
 	for i := range runs {
 		a := &runs[i]
 		if a.ID != q.ID {
@@ -254,18 +258,50 @@ func check(q Requirement, head string, runs []Receipt, now time.Time, claims []C
 			c.Freshness = "stale"
 			continue
 		}
-		if r == nil || !a.Finished.Before(r.Finished) {
-			r = a
-		}
+		matching = append(matching, a)
 	}
-	if r == nil {
+	if len(matching) == 0 {
 		return c, "check_missing"
 	}
-	c.Run, c.Attempt, c.Source, c.Expires = r.Run, r.Attempt, "trusted_ci", &r.Expires
-	if !now.Before(r.Expires) {
-		c.Freshness = "stale"
-		return c, "check_expired"
+	// Keep the journal's append order as the tie-breaker for equal finish times.
+	slices.SortStableFunc(matching, func(a, b *Receipt) int { return a.Finished.Compare(b.Finished) })
+	last := len(matching) - 1
+	latest := matching[last]
+	current, reason := attemptResult(q, c, latest, claims)
+	if !now.Before(latest.Expires) {
+		// Counts and reports still describe the completed attempt.
+		current.Freshness, current.Result, current.Claim = "stale", c.Result, c.Claim
+		reason = "check_expired"
 	}
+	current.Omitted = max(0, last-maxPrevious)
+	for i := last - 1; i >= current.Omitted; i-- {
+		r := matching[i]
+		// A previous result describes what happened at completion. It can
+		// never supply a current decision or replace an expired latest run.
+		prior, _ := attemptResult(q, c, r, claims)
+		current.Previous = append(current.Previous, PriorAttempt{
+			Run: prior.Run, Attempt: prior.Attempt, Finished: r.Finished, Result: prior.Result,
+			Passed: prior.Passed, Failed: prior.Failed, Skipped: prior.Skipped, Reports: prior.Reports,
+		})
+	}
+	return current, reason
+}
+
+const maxPrevious = 8
+
+type PriorAttempt struct {
+	Run      string          `json:"run_id"`
+	Attempt  int             `json:"attempt"`
+	Finished time.Time       `json:"finished_at"`
+	Result   string          `json:"result"`
+	Passed   int             `json:"passed"`
+	Failed   int             `json:"failed"`
+	Skipped  int             `json:"skipped"`
+	Reports  []AttemptReport `json:"reports,omitempty"`
+}
+
+func attemptResult(q Requirement, c Check, r *Receipt, claims []Claim) (Check, string) {
+	c.Run, c.Attempt, c.Source, c.Expires, c.Finished = r.Run, r.Attempt, "trusted_ci", &r.Expires, &r.Finished
 	c.Freshness = "current"
 	outcomes := map[string]string{}
 	for state, ids := range map[string][]string{"pass": r.Passed, "fail": r.Failed, "skip": r.Skipped} {
@@ -298,7 +334,7 @@ func check(q Requirement, head string, runs []Receipt, now time.Time, claims []C
 			c.Issues = append(c.Issues, id)
 		}
 	}
-	c.Claim = compare(claims, c, *r)
+	c.Claim, c.Reports = compare(claims, c, *r)
 	switch {
 	case c.Failed > 0 || r.Conclusion == "failed" || len(r.Failed) > 0:
 		c.Result = "failed"
