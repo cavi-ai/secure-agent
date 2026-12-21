@@ -289,7 +289,7 @@ struct GuardPromptView: View {
             }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                (Text(p.agent.capitalized).fontWeight(.semibold).foregroundColor(.primary) +
+                (Text(AgentIdentity.displayName(p.agent)).fontWeight(.semibold).foregroundColor(.primary) +
                  Text(sends ? " wants to send data to" : " wants \(p.tool) access to").foregroundColor(.secondary))
                     .font(.title3)
                 Text(p.path)

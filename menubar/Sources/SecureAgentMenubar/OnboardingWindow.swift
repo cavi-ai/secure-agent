@@ -63,7 +63,6 @@ public final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     public func windowWillClose(_ notification: Notification) {
-        preferences.set(true, forKey: "setupWizardDismissed")
         window = nil
         flow = nil
     }

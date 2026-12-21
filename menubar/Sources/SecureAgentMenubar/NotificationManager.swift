@@ -64,9 +64,16 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     /// detected in request body to logs.example.com" would leak posture detail
     /// to a shoulder-surfer. The full evidence is one click away in the console.
     static func redactedBody(for flag: FlagModel) -> String {
-        let title = Self.title(for: flag)
-        if title != flag.rule { return title }
+        if let served = flag.title, !served.isEmpty, served != flag.rule {
+            return "Open the console to review."
+        }
         return flag.rule.replacingOccurrences(of: "-", with: " ")
+    }
+
+    static func notificationText(for flag: FlagModel) -> (title: String, subtitle: String, body: String) {
+        (title: Self.title(for: flag),
+         subtitle: "\(AgentIdentity.displayName(flag.agent)) · PID \(flag.pid)",
+         body: Self.redactedBody(for: flag))
     }
 
     /// The payload a flag banner carries. `started_at` is the flagged
@@ -87,7 +94,7 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
         guard let pid = userInfo["pid"] as? Int, pid > 0, pid <= Int(Int32.max),
               let startedAt = userInfo["started_at"] as? String, !startedAt.isEmpty else { return nil }
         let agent = (userInfo["agent"] as? String) ?? ""
-        let title = (userInfo["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? agent.capitalized
+        let title = (userInfo["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? AgentIdentity.displayName(agent)
         return TerminateTarget(pid: Int32(pid), startedAt: startedAt, title: title)
     }
 
@@ -96,10 +103,11 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
             print("[secure-agent-menubar] Alert [\(flag.rule)]: \(flag.evidence.map(\.displayText).joined(separator: ", "))")
             return
         }
+        let text = Self.notificationText(for: flag)
         let content = UNMutableNotificationContent()
-        content.title = Self.title(for: flag)
-        content.subtitle = "\(flag.agent.capitalized) · PID \(flag.pid)"
-        content.body = Self.redactedBody(for: flag)
+        content.title = text.title
+        content.subtitle = text.subtitle
+        content.body = text.body
         content.categoryIdentifier = Self.flagCategory
         content.userInfo = Self.userInfo(for: flag, process: process)
         content.interruptionLevel = flag.assessmentSeverity >= 3 ? .timeSensitive : .active
@@ -123,7 +131,7 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
         }
         let content = UNMutableNotificationContent()
         content.title = notice.error == nil ? "Agent resource intervention" : "Resource intervention failed"
-        content.subtitle = notice.sessionName.capitalized
+        content.subtitle = AgentIdentity.displayName(notice.sessionName)
         content.body = notice.error == nil ? action.capitalized : "Open the console to review the failure."
         content.interruptionLevel = notice.error == nil ? .active : .timeSensitive
         content.sound = notice.error == nil ? .default : .defaultCritical

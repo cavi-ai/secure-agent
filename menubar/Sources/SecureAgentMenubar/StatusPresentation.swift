@@ -29,6 +29,12 @@ struct StatusPresentation: Equatable {
     /// Accessibility label and tooltip.
     let label: String
 
+    /// Normal and paused states use native macOS template glyphs; attention and
+    /// disconnected states keep explicit semantic colors.
+    var isTemplate: Bool {
+        glyph == .protected || glyph == .paused
+    }
+
     static let appName = "Secure Agent"
 
     static func make(connected: Bool, isPaused: Bool, needsAttention: Bool, activeAgents: Int?) -> StatusPresentation {

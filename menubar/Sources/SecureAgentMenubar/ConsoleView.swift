@@ -66,11 +66,11 @@ struct ConsoleView: View {
             if let result = state.guardResult { guardResultCard(result) }
             if let result = actionResultModel { actionResultCard(result) }
             if !state.agentRoots.isEmpty { sessionCards }
-            if let incident = state.incidents.first(where: { $0.remediation?.steps.contains { $0.status == "reported" } == true }), let remediation = incident.remediation {
+            if let item = activeRemediation {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Incident remediation · \(incident.agent)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(remediation.summary).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                    Button("Review remediation") { state.openDashboard(destination: .incident(id: incident.id, sessionID: incident.sessionId)) }.font(.subheadline)
+                    Text("Incident remediation · \(item.incident.agent)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(item.remediation.summary).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    Button("Review remediation") { state.openDashboard(destination: .incident(id: item.incident.id, sessionID: item.incident.sessionId)) }.font(.subheadline)
                 }
             }
             if let result = state.resources?.interventions?.last {
@@ -78,10 +78,82 @@ struct ConsoleView: View {
                     Text("Last resource action").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     Text(result.summary).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     if let error = result.error { Text(error).font(.subheadline).foregroundStyle(Color.warn) }
-                    Text("Observed effects do not establish recovery or task completion.").font(.subheadline).foregroundStyle(.secondary)
                 }
+                .help("Observed effects do not establish recovery or task completion.")
+            }
+            if let clear = allClearModel {
+                allClearBlock(clear)
             }
         }
+    }
+
+    private var activeRemediation: (incident: IncidentReportModel, remediation: IncidentRemediationModel)? {
+        guard let incident = state.incidents.first(where: { $0.remediation?.steps.contains { $0.status == "reported" } == true }),
+              let remediation = incident.remediation else { return nil }
+        return (incident, remediation)
+    }
+
+    struct AllClearModel: Equatable {
+        let title: String
+        let statusLine: String
+    }
+
+    var allClearModel: AllClearModel? {
+        guard state.connected, !state.isPaused, !showsHero,
+              state.pendingGuard == nil,
+              state.agentRoots.isEmpty,
+              state.lastError == nil,
+              state.advisorNotice == nil,
+              state.abandonedCollectors?.isEmpty != false,
+              state.guardRequestNotice == nil,
+              state.guardResult == nil,
+              actionResultModel == nil,
+              activeRemediation == nil,
+              state.resources?.interventions?.last == nil else {
+            return nil
+        }
+        return AllClearModel(
+            title: "No pending decisions",
+            statusLine: Self.allClearStatusLine(
+                agentCount: state.activeAgentCount,
+                isEnforcing: state.isEnforcing,
+                lastRefreshedAt: state.lastRefreshedAt
+            )
+        )
+    }
+
+    static func allClearStatusLine(agentCount: Int, isEnforcing: Bool, lastRefreshedAt: Date?, now: Date = Date()) -> String {
+        let monitored = "\(agentCount) agent\(agentCount == 1 ? "" : "s") monitored · firewall \(isEnforcing ? "enforcing" : "monitoring")"
+        guard let lastRefreshedAt else { return monitored }
+        let age = relativeTime(from: lastRefreshedAt, now: now)
+        let refreshLabel = age == "now" ? "updated just now" : "updated \(age) ago"
+        return "\(monitored) · \(refreshLabel)"
+    }
+
+    private func allClearBlock(_ model: AllClearModel) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Color.ok)
+                .frame(width: 34, height: 34)
+                .background(Color.ok.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.title)
+                    .font(.callout.weight(.semibold))
+                Text(model.statusLine)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ok.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .help("No pending decisions or active alerts. Zero queued items is not a safety verdict.")
     }
 
     /// A shared banner row: icon, message, optional action.
@@ -246,8 +318,7 @@ struct ConsoleView: View {
                     }
                     Button("Review attention in console") { state.openDashboard(tab: "home") }
                         .buttonStyle(.bordered).controlSize(.small)
-                    Text("Zero queued items is not a safety verdict.")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .help("Zero queued items is not a safety verdict.")
                 }
             }
             if let flag = m.flag {
@@ -284,9 +355,6 @@ struct ConsoleView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let action, let label, state.connected {
-                Text(Self.actionHelp(action))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Button {
                     switch action {
                     case .perform(let a):
@@ -367,10 +435,14 @@ struct ConsoleView: View {
                 Spacer(minLength: 0)
                 if result.canDismiss {
                     Button { state.dismissInPlaceResult() } label: {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(minWidth: 22, minHeight: 22)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .accessibilityLabel("Close action result")
+                    .help("Close action result")
                 }
             }
             Text(result.findingTitle).font(.subheadline.weight(.semibold))
@@ -497,9 +569,6 @@ struct ConsoleView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Text("Once answers only this request. Inspection leaves it unanswered; its timeout continues.")
-                .font(.subheadline).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             if let advice = p.advisor {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: Self.advisorSymbol(advice.recommendation))
@@ -516,6 +585,7 @@ struct ConsoleView: View {
                 Button { Task { await state.resolvePendingGuard(id: p.id, verdict: "allow", scope: "once") } } label: {
                     Text("Allow Once").font(.subheadline.weight(.semibold))
                 }.buttonStyle(.bordered).controlSize(.small).tint(.brand)
+                    .help("Once answers only this request.")
 				if let scopes = p.availableScopes, scopes.contains(where: { $0.kind != "once" }) {
 					Menu("Future access") {
 						ForEach(scopes.filter { $0.kind != "once" }) { choice in
@@ -532,7 +602,7 @@ struct ConsoleView: View {
             Button("Inspect session") { state.inspectPendingGuard(id: p.id) }
                 .font(.subheadline).buttonStyle(.bordered).controlSize(.small)
                 .disabled(p.sessionID?.isEmpty != false || state.dashboardUnavailableReason != nil)
-                .help(p.sessionID?.isEmpty == false ? state.dashboardUnavailableReason ?? "Open this session without answering" : "Session identity unavailable")
+                .help(p.sessionID?.isEmpty == false ? state.dashboardUnavailableReason ?? "Open this session without answering; its timeout continues." : "Session identity unavailable")
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -580,7 +650,7 @@ struct ConsoleView: View {
         let agent = row.agent
         let rss = row.familyRSSBytes.flatMap(ByteCount.short)
         let seen = relativeTime(row.familyLastSeenAt ?? agent.lastSeenAt ?? "")
-        let working = seen?.hasSuffix("s") ?? false
+        let working = Self.isWorkingRelativeTime(seen)
         return HStack(spacing: 8) {
             Button { state.openDashboard(tab: "sessions", destination: ConsoleDestination.session(for: agent)) } label: {
                 HStack(spacing: 8) {
@@ -619,8 +689,8 @@ struct ConsoleView: View {
                     state.requestTerminate(TerminateTarget(pid: agent.pid, startedAt: startedAt, title: agent.cardTitle))
                 }
             } label: {
-                Image(systemName: "power")
-                    .font(.system(size: 10, weight: .semibold))
+                Image(systemName: "stop.circle")
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.bad)
                     .frame(minWidth: 24, minHeight: 24)
                     .contentShape(Rectangle())
@@ -651,16 +721,18 @@ struct ConsoleView: View {
             Spacer()
             if state.connected {
                 VStack(alignment: .trailing, spacing: 3) {
-                    if let host = state.resources?.host,
-                       let available = ByteCount.short(host.availableMemoryBytes) {
-                        Label("\(available) available · \(host.headroomScore)/100", systemImage: "gauge.with.dots.needle.33percent")
+                    if let host = state.resources?.host {
+                        let available = ByteCount.short(host.availableMemoryBytes)
+                        Label(Self.headroomLabel(for: host), systemImage: "gauge.with.dots.needle.33percent")
                             .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .monospacedDigit()
                             .foregroundStyle(host.capacity == "critical" ? Color.bad : host.capacity == "constrained" ? Color.warn : Color.ok)
-                            .help("Machine headroom · \(host.memoryPressure) memory pressure · \(host.thermalState) thermal · agents \(ByteCount.short(host.agentMemoryBytes) ?? "unavailable") · other apps \(ByteCount.short(host.nonAgentMemoryBytes) ?? "unavailable")")
+                            .help("Machine headroom · \(available ?? "unknown") available · \(host.memoryPressure) memory pressure · \(host.thermalState) thermal · agents \(ByteCount.short(host.agentMemoryBytes) ?? "unavailable") · other apps \(ByteCount.short(host.nonAgentMemoryBytes) ?? "unavailable")")
                     }
                     if let mem = ByteCount.short(state.totalAgentMemory) {
                         Label(mem, systemImage: "memorychip")
                             .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .monospacedDigit()
                             .help("Total resident memory across all agent processes")
                     }
                 }
@@ -826,6 +898,23 @@ struct ConsoleView: View {
         }
     }
 
+    static func headroomLabel(for host: HostPressureModel) -> String {
+        switch host.capacity {
+        case "critical": return "Headroom \(host.headroomScore) · Critical"
+        case "constrained": return "Headroom \(host.headroomScore) · Constrained"
+        default:
+            if let available = ByteCount.short(host.availableMemoryBytes) {
+                return "\(available) · Headroom \(host.headroomScore)"
+            }
+            return "Headroom \(host.headroomScore)"
+        }
+    }
+
+    static func isWorkingRelativeTime(_ seen: String?) -> Bool {
+        guard let seen else { return false }
+        return seen == "now" || seen.hasSuffix("s")
+    }
+
     static func advisorColor(_ recommendation: String) -> Color {
         switch recommendation {
         case "allow": return .ok
@@ -864,11 +953,15 @@ private struct HeartbeatDot: View {
     }
 }
 
-/// Compact relative time for session cards: "14s", "3m", "2h", "5d".
+/// Compact relative time for session cards: "now", "14s", "3m", "2h", "5d".
 func relativeTime(_ iso: String, now: Date = Date()) -> String? {
     guard let t = EventTime.parse(iso) else { return nil }
+    return relativeTime(from: t, now: now)
+}
+
+func relativeTime(from t: Date, now: Date = Date()) -> String {
     let d = Int(now.timeIntervalSince(t))
-    if d < 0 { return "now" }
+    if d <= 0 { return "now" }
     if d < 60 { return "\(d)s" }
     if d < 3600 { return "\(d / 60)m" }
     if d < 86400 { return "\(d / 3600)h" }

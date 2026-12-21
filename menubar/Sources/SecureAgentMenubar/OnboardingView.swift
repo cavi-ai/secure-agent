@@ -366,15 +366,6 @@ struct OnboardingView: View {
     }
 
     static func title(_ harness: String) -> String {
-        switch harness {
-        case "claude": return "Claude Code"
-        case "cursor": return "Cursor"
-        case "codex": return "Codex"
-        case "openclaw": return "OpenClaw"
-        case "antigravity": return "Antigravity"
-        case "hermes": return "Hermes"
-        case "opencode": return "OpenCode"
-        default: return harness
-        }
+        AgentIdentity.displayName(harness)
     }
 }

@@ -71,4 +71,31 @@ final class NotificationReconcileTests: XCTestCase {
         manager.reconcileDeliveredNotifications(acknowledgedIDs: ["flag-a", "flag-b"])
         XCTAssertEqual(runs, 3, "same set a minute after the last run")
     }
+
+    func testServedTitleIsNotDuplicatedInBodyAndUsesCanonicalHarnessNames() {
+        let served = FlagModel(
+            id: "f-opencode",
+            rule: "proxy-secret-leak",
+            severity: 3,
+            ts: "",
+            pid: 4242,
+            agent: "opencode",
+            evidence: [.legacy("secret sent to evil.example.com")],
+            title: "Secret leaving in agent traffic"
+        )
+        let text = NotificationManager.notificationText(for: served)
+        XCTAssertEqual(text.title, "Secret leaving in agent traffic")
+        XCTAssertNotEqual(text.body, text.title)
+        XCTAssertFalse(text.body.contains("evil.example.com"))
+        XCTAssertEqual(text.subtitle, "OpenCode · PID 4242")
+
+        let claw = FlagModel(id: "f-claw", rule: "keychain-access", severity: 2, ts: "", pid: 99, agent: "openclaw", evidence: [])
+        let clawText = NotificationManager.notificationText(for: claw)
+        XCTAssertEqual(clawText.title, "keychain-access")
+        XCTAssertEqual(clawText.body, "keychain access")
+        XCTAssertEqual(clawText.subtitle, "OpenClaw · PID 99")
+
+        let target = NotificationManager.terminateTarget(from: ["pid": 99, "started_at": "2026-12-21T10:00:00Z", "agent": "openclaw"])
+        XCTAssertEqual(target?.title, "OpenClaw")
+    }
 }

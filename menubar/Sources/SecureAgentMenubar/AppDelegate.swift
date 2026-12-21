@@ -176,7 +176,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         let presentation = state.statusPresentation
         let colors = Self.colors(for: presentation.tone)
         guard let button = item.button,
-              let icon = Self.statusIcon(presentation.glyph.rawValue, foreground: colors.foreground, detail: colors.detail) else {
+              let icon = Self.statusIcon(presentation.glyph.rawValue, foreground: colors.foreground, detail: colors.detail, isTemplate: presentation.isTemplate) else {
             NSStatusBar.system.removeStatusItem(item)
             return nil
         }
@@ -255,6 +255,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         let name: String
         let fg: [CGFloat]
         let detail: [CGFloat]
+        let isTemplate: Bool
     }
     private static var iconCache: [StatusIconCacheKey: NSImage] = [:]
     private var lastAppliedStatusIcon: (buttonID: ObjectIdentifier, key: StatusIconCacheKey, title: String, label: String)?
@@ -262,12 +263,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
     /// applied-state cache key, so turning it off restores the count.
     var badgeFlashOn = false
 
-    private static func iconKey(_ name: String, foreground: NSColor, detail: NSColor) -> StatusIconCacheKey {
+    private static func iconKey(_ name: String, foreground: NSColor, detail: NSColor, isTemplate: Bool) -> StatusIconCacheKey {
         func rgba(_ c: NSColor) -> [CGFloat] {
             let s = c.usingColorSpace(.sRGB) ?? c
             return [s.redComponent, s.greenComponent, s.blueComponent, s.alphaComponent]
         }
-        return StatusIconCacheKey(name: name, fg: rgba(foreground), detail: rgba(detail))
+        return StatusIconCacheKey(name: name, fg: rgba(foreground), detail: rgba(detail), isTemplate: isTemplate)
     }
 
     static func colors(for tone: StatusPresentation.Tone) -> (foreground: NSColor, detail: NSColor) {
@@ -286,15 +287,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         let name = presentation.glyph.rawValue
         let (foreground, detail) = Self.colors(for: presentation.tone)
         let title = presentation.title(flashOn: badgeFlashOn)
-        let key = Self.iconKey(name, foreground: foreground, detail: detail)
+        let key = Self.iconKey(name, foreground: foreground, detail: detail, isTemplate: presentation.isTemplate)
         let buttonID = ObjectIdentifier(button)
         if let last = lastAppliedStatusIcon, last.buttonID == buttonID, last.key == key,
            last.title == title, last.label == presentation.label, button.image != nil {
             return
         }
-        button.image = Self.statusIcon(name, foreground: foreground, detail: detail)
-        let titleColor: NSColor = badgeFlashOn ? .systemYellow : Self.statusTint
-        button.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: titleColor])
+        button.image = Self.statusIcon(name, foreground: foreground, detail: detail, isTemplate: presentation.isTemplate)
+        if badgeFlashOn {
+            button.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.systemYellow])
+        } else {
+            button.title = title
+        }
         button.toolTip = presentation.label
         button.setAccessibilityLabel(presentation.label)
         lastAppliedStatusIcon = (buttonID, key, title, presentation.label)
@@ -303,9 +307,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
     static func statusIcon(
         _ name: String,
         foreground: NSColor = statusTint,
-        detail: NSColor = .white
+        detail: NSColor = .white,
+        isTemplate: Bool = false
     ) -> NSImage? {
-        let key = iconKey(name, foreground: foreground, detail: detail)
+        let key = iconKey(name, foreground: foreground, detail: detail, isTemplate: isTemplate)
         if let cached = iconCache[key] {
             return cached
         }
@@ -322,7 +327,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         let scale = NSAffineTransform()
         scale.scale(by: 2)
         scale.concat()
-        foreground.setFill()
+        (isTemplate ? NSColor.black : foreground).setFill()
         let shield = NSBezierPath()
         shield.move(to: NSPoint(x: 9, y: 16.6))
         shield.curve(to: NSPoint(x: 16.2, y: 13.8), controlPoint1: NSPoint(x: 11.2, y: 16.6), controlPoint2: NSPoint(x: 14.4, y: 15.7))
@@ -333,7 +338,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         shield.curve(to: NSPoint(x: 9, y: 16.6), controlPoint1: NSPoint(x: 3.6, y: 15.7), controlPoint2: NSPoint(x: 6.8, y: 16.6))
         shield.close()
         shield.fill()
-        detail.setStroke()
+        if isTemplate {
+            context.compositingOperation = .destinationOut
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+        } else {
+            detail.setStroke()
+        }
         let mark = NSBezierPath()
         mark.lineWidth = 2.1
         mark.lineCapStyle = .round
@@ -356,14 +367,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         }
         mark.stroke()
         if name == "exclamationmark.shield.fill" {
-            detail.setFill()
+            if !isTemplate { detail.setFill() }
             NSBezierPath(ovalIn: NSRect(x: 8, y: 5.1, width: 2, height: 2)).fill()
         }
         context.flushGraphics()
         NSGraphicsContext.restoreGraphicsState()
         let image = NSImage(size: NSSize(width: 18, height: 18))
         image.addRepresentation(bitmap)
-        image.isTemplate = false
+        image.isTemplate = isTemplate
         iconCache[key] = image
         return image
     }

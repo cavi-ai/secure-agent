@@ -19,6 +19,7 @@ public final class AppState: ObservableObject {
     @Published public private(set) var flags: [FlagModel] = []
     @Published public private(set) var incidents: [IncidentReportModel] = []
     @Published public private(set) var connected = false
+    @Published public private(set) var lastRefreshedAt: Date?
     @Published public var isPaused = false
     @Published public private(set) var guardRules: [GuardRuleModel] = []
     /// The oldest pending guard decision, surfaced so the popover can show it
@@ -165,6 +166,10 @@ public final class AppState: ObservableObject {
     func agePendingRetriageForTesting(id: String) {
         pendingRetriage[id] = Date(timeIntervalSinceNow: -120)
     }
+
+    func seedLastRefreshedAtForTesting(_ date: Date?) {
+        lastRefreshedAt = date
+    }
     #endif
     #endif
 
@@ -309,13 +314,19 @@ public final class AppState: ObservableObject {
                 posture = p
                 changed = true
             }
-            if changed { onChange?() }
+            if changed {
+                lastRefreshedAt = Date()
+                onChange?()
+            }
             if need.contains(.guardPending) {
                 let pending = try await refreshSection(.guardDecisions) { try await client.fetchGuardPending() }
                 presentGuardPromptIfNeeded(pending)
             }
         } catch {
-            if changed { onChange?() }
+            if changed {
+                lastRefreshedAt = Date()
+                onChange?()
+            }
             // Retain data; the failed section stays visibly stale until its
 			// next successful stream refresh or poll.
         }
@@ -444,6 +455,7 @@ public final class AppState: ObservableObject {
 			}
             self.reconcilePendingRetriage(flags: flags)
             self.connected = true
+            self.lastRefreshedAt = Date()
             self.lastError = staleDataWarning ?? actionError
             self.transportFailureStreak = 0
             if wasDisconnected { self.scheduleTimer(self.connectedPollInterval) }

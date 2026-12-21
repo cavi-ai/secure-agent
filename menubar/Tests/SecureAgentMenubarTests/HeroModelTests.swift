@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import SecureAgentMenubar
 
@@ -270,5 +271,69 @@ final class HeroModelTests: XCTestCase {
         let summary = ConsoleView.sessionCardsSummary(rowCount: 2, maxCards: 3)
         XCTAssertEqual(summary.headerCount, 2)
         XCTAssertEqual(summary.overflowCount, 0)
+    }
+
+    // MARK: all-clear empty state, headroom, and relative time polish
+
+    func testAllClearModelAppearsOnlyWhenConnectedWithEmptyBody() async throws {
+        let stub = StubDaemonClient()
+        stub.status = StatusResponse(
+            running: true, uptime: "5m", activeAgents: 0, agents: [],
+            proxyEnabled: true, proxyPort: 8443, uninspectedEgress: 0,
+            firewallStats: ["anthropic-key": RuleStatModel(wouldBlock: 0, blocked: 1, legit: 4, mode: "block")]
+        )
+        let state = AppState(client: stub)
+        XCTAssertNil(ConsoleView(state: state, scrollable: false).allClearModel, "disconnected must show hero, not all-clear")
+
+        await state.performFetch()
+        let clear = try XCTUnwrap(ConsoleView(state: state, scrollable: false).allClearModel)
+        XCTAssertEqual(clear.title, "No pending decisions")
+        XCTAssertTrue(clear.statusLine.contains("0 agents monitored"))
+        XCTAssertTrue(clear.statusLine.contains("firewall enforcing"))
+        XCTAssertTrue(clear.statusLine.contains("updated"))
+
+        let renderer = ImageRenderer(content: ConsoleView(state: state, scrollable: false))
+        renderer.scale = 2.0
+        let img = try XCTUnwrap(renderer.nsImage)
+        XCTAssertGreaterThan(img.size.height, 80)
+
+        state.isPaused = true
+        XCTAssertNil(ConsoleView(state: state, scrollable: false).allClearModel, "paused must hide all-clear")
+        state.isPaused = false
+
+        stub.status = StatusResponse(
+            running: true, uptime: "5m", activeAgents: 1,
+            agents: [AgentSummaryModel(pid: 12, name: "claude", cwd: "/tmp/app")],
+            proxyEnabled: true, proxyPort: 8443, uninspectedEgress: 0, firewallStats: nil
+        )
+        await state.performFetch()
+        XCTAssertNil(ConsoleView(state: state, scrollable: false).allClearModel, "active sessions replace all-clear")
+    }
+
+    func testHeadroomLabelIncludesStateWordOnConstrainedAndCritical() {
+        let healthy = HostPressureModel(availableMemoryBytes: 8 * 1024 * 1024 * 1024, headroomScore: 72, capacity: "healthy")
+        let healthyLabel = ConsoleView.headroomLabel(for: healthy)
+        XCTAssertTrue(healthyLabel.contains("Headroom 72"), healthyLabel)
+        XCTAssertFalse(healthyLabel.contains("Constrained"))
+        XCTAssertFalse(healthyLabel.contains("Critical"))
+
+        let constrained = HostPressureModel(availableMemoryBytes: 2 * 1024 * 1024 * 1024, headroomScore: 38, capacity: "constrained")
+        XCTAssertEqual(ConsoleView.headroomLabel(for: constrained), "Headroom 38 · Constrained")
+
+        let critical = HostPressureModel(availableMemoryBytes: 512 * 1024 * 1024, headroomScore: 11, capacity: "critical")
+        XCTAssertEqual(ConsoleView.headroomLabel(for: critical), "Headroom 11 · Critical")
+    }
+
+    func testNowAndSubSecondRecencyMarkSessionActive() {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoSubSecond = fmt.string(from: now.addingTimeInterval(-0.2))
+        let seenSubSecond = relativeTime(isoSubSecond, now: now)
+        XCTAssertEqual(seenSubSecond, "now")
+        XCTAssertTrue(ConsoleView.isWorkingRelativeTime(seenSubSecond))
+        XCTAssertTrue(ConsoleView.isWorkingRelativeTime("14s"))
+        XCTAssertFalse(ConsoleView.isWorkingRelativeTime("1m"))
+        XCTAssertFalse(ConsoleView.isWorkingRelativeTime(nil))
     }
 }

@@ -251,6 +251,36 @@ final class HarnessHookSetupTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: guardModes, encoding: .utf8), "{corrupt json")
     }
 
+    func testRedCloseButtonDoesNotPermanentlyDismissSetupWizard() async throws {
+        let policy = activateApplication()
+        defer { NSApp.setActivationPolicy(policy) }
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let controller = OnboardingWindowController(setup: fixture.setup, preferences: fixture.defaults)
+        controller.appState = AppState(client: StubDaemonClient())
+        let prior = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { controller.close() }
+
+        controller.showOnceIfNeeded()
+        let firstWindow = try XCTUnwrap(NSApp.windows.first { !prior.contains(ObjectIdentifier($0)) })
+        await settle(try XCTUnwrap(firstWindow.contentView))
+        firstWindow.performClose(nil)
+        await settle(NSView())
+
+        XCTAssertFalse(fixture.defaults.bool(forKey: "setupWizardDismissed"),
+                       "clicking the window close button must not permanently dismiss first-use setup")
+
+        // Still re-opens via showOnceIfNeeded until explicitly finished/dismissed.
+        controller.showOnceIfNeeded()
+        let reopened = try XCTUnwrap(NSApp.windows.first { !prior.contains(ObjectIdentifier($0)) && $0.isVisible })
+        await settle(try XCTUnwrap(reopened.contentView))
+        XCTAssertTrue(reopened.isVisible)
+
+        // Explicit close (Finish Later / Close setup) persists dismissal.
+        controller.close()
+        XCTAssertTrue(fixture.defaults.bool(forKey: "setupWizardDismissed"))
+    }
+
     @MainActor
     private struct Fixture {
         let root: URL

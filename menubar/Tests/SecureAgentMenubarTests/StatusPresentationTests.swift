@@ -149,4 +149,43 @@ final class StatusPresentationTests: XCTestCase {
         state.requestTerminate(TerminateTarget(pid: 1, startedAt: "t", title: "x"))
         XCTAssertNil(state.terminateConfirmation)
     }
+
+    func testStatusIconUsesTemplateForNormalAndPausedAndColorForAttentionAndDisconnected() async throws {
+        XCTAssertFalse(StatusPresentation.make(connected: false, isPaused: false, needsAttention: false, activeAgents: 0).isTemplate)
+        XCTAssertTrue(StatusPresentation.make(connected: true, isPaused: true, needsAttention: false, activeAgents: 0).isTemplate)
+        XCTAssertFalse(StatusPresentation.make(connected: true, isPaused: false, needsAttention: true, activeAgents: 1).isTemplate)
+        XCTAssertTrue(StatusPresentation.make(connected: true, isPaused: false, needsAttention: false, activeAgents: 0).isTemplate)
+        XCTAssertTrue(StatusPresentation.make(connected: true, isPaused: false, needsAttention: false, activeAgents: 2).isTemplate)
+
+        let stub = StubDaemonClient()
+        let state = AppState(client: stub)
+        let delegate = AppDelegate(state: state)
+        let item = try XCTUnwrap(delegate.makeStatusItem())
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let button = try XCTUnwrap(item.button)
+
+        // Disconnected at launch -> non-template.
+        XCTAssertFalse(try XCTUnwrap(button.image).isTemplate)
+
+        // Connected normal -> template with transparent inner checkmark cutout.
+        await state.performFetch()
+        delegate.applyStatusIcon(to: button)
+        let normalImage = try XCTUnwrap(button.image)
+        XCTAssertTrue(normalImage.isTemplate)
+        let normalBitmap = try XCTUnwrap(normalImage.representations.compactMap { $0 as? NSBitmapImageRep }.first)
+        XCTAssertEqual(normalBitmap.colorAt(x: 18, y: 18)?.alphaComponent ?? 1, 0, accuracy: 0.05,
+                       "template shield must punch out the inner mark so macOS doesn't render a solid blob")
+
+        // Paused -> template.
+        state.isPaused = true
+        delegate.applyStatusIcon(to: button)
+        XCTAssertTrue(try XCTUnwrap(button.image).isTemplate)
+
+        // Attention -> non-template semantic color.
+        state.isPaused = false
+        state.seedPostureForTesting(PostureModel(state: "attention", needsYou: 1, summary: "Needs a look", connected: true))
+        XCTAssertTrue(state.needsAttention)
+        delegate.applyStatusIcon(to: button)
+        XCTAssertFalse(try XCTUnwrap(button.image).isTemplate)
+    }
 }
