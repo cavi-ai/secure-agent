@@ -152,7 +152,7 @@ See [resource policy configuration](CONFIGURATION.md#resource_control-map) for b
 
 ## Manage worktrees and disk space
 
-`secure-agent worktrees` lists every Git worktree found through agent sessions, agent worktree directories and a saved repo list, each marked remove, review, keep or prune with the reasons. The console's System tab shows these worktrees and disk usage per project, including what cleanups have reclaimed (`secure-agent cleanup log`).
+`secure-agent worktrees` lists every Git worktree found through agent sessions, agent worktree directories and a saved repo list, each marked remove, review, keep or prune with the reasons. The console's **Clean** tab shows these worktrees and disk usage per project, including what cleanups have reclaimed (`secure-agent cleanup log`).
 
 “Ask <harness>” appears only for a live, resumable agent session; “Ask advisor” requests an advisory note; “Discuss” puts the question to the agent in a panel docked beside the page. A clean review worktree can offer **Review permanent deletion…**: its ignored `.tmp` scratch files go with the folder, freeing space while its branch and committed source stay in Git. Uncommitted source, local secrets, agent state, active sessions and locks prevent this action. Other reviewed folders can move to Trash while keeping the Git branch, commits and stashes; conflicts and partly staged files prevent that move.
 
@@ -167,8 +167,6 @@ secure-agent cleanup log
 `secure-agent worktrees add <repository>` saves a repository for discovery; `hide` hides it from reports. `remove <path>` acts only on a fresh `remove` verdict without `--force`, leaving the branch intact. `prune <repository>` removes Git records for missing worktree directories. The console separately supports reviewed permanent deletion for clean folders and reviewed Trash moves for folders holding local files. Both recheck the displayed inspection before proceeding.
 
 `secure-agent cleanup remove <path>` permanently deletes a regenerable repository cache and frees its space without moving it to Trash. The console offers **Delete cache** for the same action. Git must ignore the cache and track none of its files; active agent workspaces and running Unity editors are protected. Unity `Library` caches are included when the directory belongs to a Unity project. `cleanup trash <path>` moves other inventoried items to Trash; `cleanup clean <tool>` uses the tool's own cache-clean command. `cleanup advise <repository|machine>` requests a local advisory plan before action. See [worktree configuration](CONFIGURATION.md#worktrees-map) and the [API contracts](API.md).
-
-Repository clutter is removable only when Git confirms the folder is ignored and contains no tracked files, and no agent session is active there. A failed Git check reports its cause and keeps removal unavailable until a successful rescan. Canceled refreshes retain the previous inventory. Each removal rechecks eligibility before moving the folder to Trash.
 
 Repository clutter is removable only when Git confirms the folder is ignored and contains no tracked files, and no agent session is active there. A failed Git check reports its cause and keeps removal unavailable until a successful rescan. Canceled refreshes retain the previous inventory. Each removal rechecks eligibility before moving the folder to Trash.
 
@@ -189,7 +187,7 @@ triage verdict (`advisor: benign / suspicious / malicious` chip on the flag
 card, with the rationale as its tooltip). The posture banner and menubar hero
 summarize how many critical flags look benign, and each incident card gains a
 plain-English narrative. On request, it also writes a one-line note on a
-worktree from the console's System tab or `secure-agent worktrees advise`,
+worktree from the console's **Clean** tab or `secure-agent worktrees advise`,
 and a short cleanup plan for a project's worktrees and clutter from the same tab
 or `secure-agent cleanup advise`; neither changes a verdict or an action. The advisor runs asynchronously. If the model is unavailable, detection and enforcement continue independently; advisor health and retry state show why recommendations are unavailable.
 
@@ -214,6 +212,9 @@ Install the CLI from Setup's Optional capabilities. A source build places it at 
 | Review findings and incidents | `secure-agent flags`, `secure-agent incidents` |
 | Read raw events or policy audit | `secure-agent events --limit 20`, `secure-agent audit --limit 20` |
 | Check the findings log for changes | `secure-agent verify-mirror` |
+| Review checkout changes and CI evidence | `secure-agent integrity [--base ref]` |
+| Run an agent inside the OS sandbox | `secure-agent run --sandbox -- <cmd>` |
+| Inspect stdio MCP traffic and pin tool catalogs | `secure-agent mcp-proxy --server <name> -- <cmd>` |
 | List sessions | `secure-agent sessions` |
 | Export one retained session | `secure-agent session <id-or-prefix>` |
 | Review decisions and actions to check | `secure-agent session <id-or-prefix> --follow-up [--json]` |
@@ -262,7 +263,7 @@ Expected connections include the program and file path recorded on this machine.
 
 ### Review local model servers
 
-Open **Monitoring → Check local model servers** or run `secure-agent local-services`
+Open **Rules & Secrets → Local inference activity** (also reachable from **Monitoring → Check local model servers**) or run `secure-agent local-services`
 to assess visible listeners and metadata exposure. Follow [Local model
 protection](LOCAL_MODELS.md) to set up private MLX analysis, review hardening of
 an existing service, read verification receipts or restore original settings

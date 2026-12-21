@@ -178,7 +178,7 @@ func printUsage() {
 	fmt.Println("  secure-agent policy export [--output <path>] [--name <name>] [--state-dir <dir>] [--config <path>]  Export allowlist, expected egress, and firewall pattern modes as checksummed YAML")
 	fmt.Println("  secure-agent policy import --dry-run [--json] [--state-dir <dir>] [--config <path>] <file>  Validate a YAML policy pack and preview rule changes without modifying disk")
 	fmt.Println("  secure-agent run [--sandbox] [--workspace DIR] [--proxy-port N] -- CMD [ARGS...]  Run a command routed through the local proxy inside an OS sandbox isolating writes and network egress")
-	fmt.Println("  secure-agent mcp-proxy [--server NAME] [--block-injections] -- CMD [ARGS...]  Inspect stdio JSON-RPC MCP tools/call arguments and responses through the daemon firewall")
+	fmt.Println("  secure-agent mcp-proxy [--server NAME] [--pin-dir DIR] [--no-pin] [--trust-update] [--block-injections] -- CMD [ARGS...]  Pin tools/list catalogs and inspect stdio JSON-RPC MCP calls and responses")
 }
 
 // queryFlag parses a "--name value" pair from args; returns def when absent.

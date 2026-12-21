@@ -7,19 +7,29 @@ All notable changes to `secure-agent` are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- MCP Shield: `secure-agent mcp-proxy` SHA-256 TOFU-pins `tools/list` catalogs (`--pin-dir`, `--no-pin`, `--trust-update`), rejects unapproved catalog drift, and blocks poisoned tool descriptions and cross-server tool shadowing.
+- Rules-file backdoor guard: `instruction_scanner.py` covers `SKILL.md`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md` and detects hidden Unicode tag characters, bidi overrides, and zero-width sequences.
+- Active Shield & 1-click proxy blocking: monitor-only `proxy-secret-leak` findings offer **Block `<rule>` in proxy**, and **Rules & Secrets** adds **Active Shield: block vendor keys**.
+- Zero-trust credential brokering: top-level `brokered_secrets` replaces `sa_tok_` placeholders with secrets read from owner-only (`0600`) files only on matching verified HTTPS hosts and refuses mismatched-host replays with `403`.
+- Workspace capability budgets: `directory_guard.cwd_overrides` supports `capability_profile` (`read-only`, `local-dev`, `release`) and `allowed_egress_hosts` across hooks and the proxy taint gate.
+- Project integrity & CI evidence: `secure-agent integrity` reviews checkout changes against GitHub Actions and Forgejo checks, compares pull-request base and head checks, verifies handoffs against archived receipts (`secure-agent-receipt`), and preserves CI retries and corrections.
+- Live console metrics & browser audit gate: live agent RAM/CPU metrics, process-tree Terminate controls, and `make test-live-app` isolated daemon + Chrome CDP gate.
 - CLI: `secure-agent verify-mirror` checks the findings log `events.jsonl`. Each record stores the hash of the record before it, so an edited or reordered record, or a gap, is reported with its line number; `--expected-head` compares the log with a hash recorded earlier.
 - CLI: `secure-agent policy export` writes the allowlist, expected connections, firewall modes and configured firewall patterns to one YAML file with a checksum. `secure-agent policy import --dry-run` checks such a file and counts what it would change; it does not apply it.
 - Fleet collector: `-storage sqlite` keeps envelopes in one database, `collector.db`, and the newest 50,000 per node; JSONL files stay the default.
 - Tests: `plugin/hooks/test_injection_eval.py` checks the prompt-injection detector offline against direct, disguised and harmless samples.
 
 ### Changed
+- Console navigation & UX: redesigned console around **Live**, **Sessions**, **Rules & Secrets**, and **Clean** tabs with top-layer clamped action popovers, **Local inference activity** and **Session sandbox & MCP proxy** controls in **Rules & Secrets**, actionable **Move orphan(s) to Trash** controls for missing-repo worktrees, and cloud/CDN carrier folding in recurring traffic.
+- GitHub hosting & updates: release links, update checks, and published docs target `github.com/cavi-ai/secure-agent`.
+- Internal decomposition: extracted `capability_policy.py` and `instruction_scanner.py` from `secret_guard.py`, added narrow store interfaces (`daemon/internal/store/interfaces.go`), grouped API dependencies behind `LocalModelService`, `CleanupService`, and `SecurityService` (`daemon/internal/api/services.go`), and extracted `render-scheduler.js` and `sparkline-controller.js` from `app.js`.
 - Findings log: at start, an `events.jsonl` that has no hash chain or fails its check is kept as `events.jsonl.unverified-*` and a new log begins.
 - Fleet collector: startup fails on a malformed secrets file, an empty node id or an empty secret, and the error names the line instead of printing it.
 - Hooks: the guard's shell parsing moved to its own file, `guard_rules.py`, installed and removed with the other hook files. Upgrades replace the guard's entry files last, so installed hooks keep working while files are copied.
 - Hooks: `harness_guard.py`, the adapter for Codex, OpenClaw, Antigravity, Hermes and OpenCode, calls the guard directly instead of redirecting its input and output.
 - Egress firewall: text without encoded content skips the decoders it does not need, and gzip readers are closed after each scan.
 - Console, event store and control API: the Agent panel, the queries for findings, the audit log and guard rules, and the firewall routes are in separate files; behavior is unchanged.
-- CI: one Linux job runs the Go, hook, attack replay and agent scenario checks on pull requests. The documentation, Linux build, console, govulncheck, secret scan and macOS jobs and the runs on pushes to main are removed. Documentation-only pull requests start no run.
+- CI: GitHub Actions runs `docs`, `go`, `hooks`, `linux`, `govulncheck`, `console`, `live-app`, and `secrets` jobs on pushes and pull requests.
 
 ### Fixed
 - Proxy: requests to loopback and unspecified addresses are refused with 403, including host names that resolve to them.

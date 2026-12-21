@@ -35,6 +35,8 @@ An AI agent process (or a prompt-injected tool call within one) attempting to:
   A session whose tool result matched the injection detector also takes
   `untrusted-egress-injected` when it is stricter.
 - Read an image whose text matches the injection detector (`image-injection`).
+- Load poisoned instruction or skill files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `SKILL.md`, `.cursor/rules/*.mdc`, `.github/copilot-instructions.md`) containing hidden Unicode tag characters, bidi overrides, or zero-width sequences (`instruction_scanner.py`).
+- Exceed workspace capability budgets (`read-only`, `local-dev`, `release`, and `allowed_egress_hosts` under `directory_guard.cwd_overrides`), enforced across hooks and the proxy taint gate (`capability_policy.py` and `daemon/internal/taint/gate.go`).
 
 Enforcement points, honestly labeled:
 

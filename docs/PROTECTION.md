@@ -5,8 +5,11 @@
 [Getting started](GETTING_STARTED.md) installs the app and the selected hooks. Enable each protection deliberately: hook registration, named guard modes, secret fingerprints and proxy routing are separate controls.
 
 - [Egress firewall and routing](#egress-secret-leak-firewall)
+- [Zero-trust credential brokering](#zero-trust-credential-brokering)
 - [Review recurring connections](#review-recurring-connections)
 - [Directory Guard and approvals](#directory-guard)
+- [Workspace capability budgets](#workspace-capability-budgets)
+- [Session sandbox and MCP Shield](#session-sandbox-and-mcp-shield)
 - [Configuration reference](CONFIGURATION.md)
 - [Firewall limits](FIREWALL_THREAT_MODEL.md) · [Guard limits](GUARD_THREAT_MODEL.md)
 
@@ -32,7 +35,7 @@ Screenshot uses synthetic demonstration data.
 
 **See the control result.** New payload findings distinguish registered fingerprints from typed pattern matches and show the resolved request outcome: **Blocked before forwarding** or **Observed only; delivery unknown**. A monitor-only match can share a request that another rule blocked. Incident reports preserve mixed outcomes as counts of recorded findings, and session exports retain review state, control results, and evidence limits. Older findings retain an unknown outcome. Acknowledgment or reported resolution does not prove credential revocation, repair earlier exposure, or establish remote delivery.
 
-**Monitor by default; earn enforcement.** Every rule runs in `monitor` mode: leaks are reported, nothing is blocked. Promote a rule to blocking once you trust it, through Settings → Egress Firewall or the CLI (applies live):
+**Monitor by default; earn enforcement.** Every rule runs in `monitor` mode: leaks are reported, nothing is blocked. Promote a rule to blocking once you trust it, through Settings → Egress Firewall, the **Active Shield: block vendor keys** control in **Rules & Secrets**, a one-click **Block `<rule>` in proxy** action on monitor-only `proxy-secret-leak` findings, or the CLI (applies live):
 
 ```bash
 secure-agent firewall mode aws-key block
@@ -74,9 +77,13 @@ With file telemetry enabled, three rules flag changes that outlast a session. Th
 
 The daemon records how each run ended. Quitting the app and `secure-agent stop` record an owner stop. At the next start, a run since the last boot that ended any other way (a signal with no stop intent, the owning app's exit, a control API or start failure, or no ending recorded) raises the severity-3 finding `monitor-stopped`, which names the pid, how the run ended and its times. Directory Guard denies agent commands that stop Secure Agent's processes or services (rule `guard-control-stop`). The event store keeps each run's start and stop intent: a record that reports an owner stop the store holds no stop intent for raises the same finding. With file telemetry enabled, an agent that writes, replaces or deletes a file in the state directory, other than the activity log and session markers its hooks write, raises the severity-3 finding `monitor-state-write`.
 
+## Zero-trust credential brokering
+
+Top-level `brokered_secrets` lets routed agents carry opaque `sa_tok_` placeholders instead of real credentials. When an inspected HTTPS request goes to a host listed in `allowed_hosts`, the proxy substitutes the secret read from an owner-only (`0600`) file. If a placeholder appears on an unallowed host or mismatched route, the proxy refuses the request with `403`. Configure entries under [`brokered_secrets`](CONFIGURATION.md#brokered_secrets-list).
+
 ## Review recurring connections
 
-The console's **Protection → Traffic** view groups observed outbound connections by agent activity and destination. A recurring connection from a known agent appears for review when no saved expectation covers it. These observations contain connection metadata; they do not establish what a request contained or whether a destination is safe. Any advisor explanation is labeled as an inference.
+The console's **Rules & Secrets → Traffic** view groups observed outbound connections by agent activity and destination. A recurring connection from a known agent appears for review when no saved expectation covers it. These observations contain connection metadata; they do not establish what a request contained or whether a destination is safe. Any advisor explanation is labeled as an inference.
 
 Choose an expectation from the observed episode:
 
@@ -139,7 +146,7 @@ Untrusted input:
 - any MCP tool except `code-review-graph` and the Claude app's own `ccd_*` tools; `ccd_session_mgmt`, which reads other sessions' transcripts, counts
 - `Read` of an image file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tif`, `.tiff`, `.heic`)
 - `curl`, `wget`, `http`, `xh` output from a non-loopback host, and `gh` reads (`view`, `diff`, `list`, `checks`, `status`, `api`, `search`)
-- an instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`) whose last commit is by someone other than the repository's configured user (by email or name). The files in the session's working directory and repository root are checked once per session, since harnesses load them without a tool call; a `Read` of one elsewhere is checked when it happens. Untracked files, your own commits, and repositories with no user configured do not count.
+- an instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `SKILL.md`, `.cursor/rules/*.mdc`, `.github/copilot-instructions.md`) whose last commit is by someone other than the repository's configured user (by email or name) or that contains hidden Unicode tag characters, bidi overrides, or zero-width sequences. The files in the session's working directory and repository root are checked once per session, since harnesses load them without a tool call; a `Read` of one elsewhere is checked when it happens. Untracked files, your own commits, and repositories with no user configured do not count for git-origin checks.
 
 Egress sinks:
 
@@ -240,4 +247,19 @@ secure-agent guard revoke claude ssh-keys
 
 Revocation forces a new decision for that cached agent/rule pair; it does not undo prior access. Per-project policies and prompt deadlines are documented in [Configuration](CONFIGURATION.md#directory_guard-map).
 
-In **Protection → Rules & permissions**, review session and timed records under **Saved permissions**. **Legacy guard decisions** lists older agent/rule-wide decisions without expiry. File exceptions, expected activity and notification settings have separate effects explained beside each list; revoking one record does not remove other matching policies.
+In **Rules & Secrets → Rules & permissions**, review session and timed records under **Saved permissions**. Older agent/rule-wide decisions without expiry remain listed separately. File exceptions, expected activity and notification settings have separate effects explained beside each list; revoking one record does not remove other matching policies.
+
+## Workspace capability budgets
+
+Each `directory_guard.cwd_overrides` entry accepts an optional `capability_profile` (`read-only`, `local-dev`, or `release`) and `allowed_egress_hosts` list. Both the harness hooks and the proxy taint gate enforce these limits so workspaces can deny outbound hosts after untrusted input or restrict egress to approved destinations. See [Configuration](CONFIGURATION.md#directory_guard-map).
+
+## Session sandbox and MCP Shield
+
+**Rules & Secrets** surfaces copyable commands for both runtime isolation tools:
+
+```bash
+secure-agent run --sandbox -- claude
+secure-agent mcp-proxy --server '<name>' -- '<mcp-command>'
+```
+
+`secure-agent run --sandbox` launches a command inside a macOS Seatbelt sandbox that denies credential directories and routes network egress through the local proxy. `secure-agent mcp-proxy` wraps a stdio JSON-RPC MCP server, SHA-256 TOFU-pins the first clean `tools/list` catalog (`--pin-dir`, `--no-pin`, `--trust-update`), rejects unapproved catalog drift, and blocks poisoned tool descriptions and cross-server tool shadowing.

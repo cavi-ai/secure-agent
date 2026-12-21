@@ -71,6 +71,10 @@ overlap and decoding limits. No prompts or responses enter the activity records.
 Direct access to the raw backend remains outside this protection. See
 [local model gateways](LOCAL_MODELS.md#track-requests-through-an-ollama-gateway).
 
+### Credential brokering and MCP Shield
+
+When `brokered_secrets` is configured, the proxy replaces opaque `sa_tok_` placeholders with secrets loaded from owner-only (`0600`) files only on matching verified HTTPS hosts, and returns `403` when a placeholder is replayed to any unallowed host. For stdio MCP servers wrapped with `secure-agent mcp-proxy`, `tools/list` catalogs are SHA-256 TOFU-pinned by default; unapproved catalog drift, poisoning instructions, and cross-server tool shadowing are blocked before reaching the client.
+
 ## What it does NOT defend against (out of scope)
 
 - **A determined malicious agent.** An agent that actively wants to exfiltrate
