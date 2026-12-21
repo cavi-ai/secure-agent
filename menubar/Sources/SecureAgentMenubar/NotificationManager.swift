@@ -6,7 +6,7 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     public static let shared = NotificationManager()
 
     public static let flagCategory = "secure-agent.flag"
-    public static let killAction = "secure-agent.kill"
+    public static let terminateAction = "secure-agent.terminate"
     public static let openAction = "secure-agent.open"
 
     /// The notification center needs an app bundle; a test runner or a bare
@@ -46,12 +46,15 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     }
 
     /// Register the actionable category once, so flag notifications carry inline
-    /// "Kill agent" and "Open console" buttons.
+    /// "Terminate session…" and "Open console" buttons. Terminate brings the
+    /// app forward to the popover confirmation; it never kills from the
+    /// banner, and it needs an unlocked Mac.
     public func registerCategories() {
         guard isSupported else { return }
-        let kill = UNNotificationAction(identifier: Self.killAction, title: "Kill agent", options: [.destructive])
+        let terminate = UNNotificationAction(identifier: Self.terminateAction, title: "Terminate session…",
+                                             options: [.foreground, .authenticationRequired])
         let open = UNNotificationAction(identifier: Self.openAction, title: "Open console", options: [.foreground])
-        let category = UNNotificationCategory(identifier: Self.flagCategory, actions: [kill, open],
+        let category = UNNotificationCategory(identifier: Self.flagCategory, actions: [terminate, open],
                                               intentIdentifiers: [], options: [])
         UNUserNotificationCenter.current().setNotificationCategories([category])
     }
@@ -66,7 +69,29 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
         return flag.rule.replacingOccurrences(of: "-", with: " ")
     }
 
-    public func sendNotification(for flag: FlagModel) {
+    /// The payload a flag banner carries. `started_at` is the flagged
+    /// process's start time from /status; without it the terminate action
+    /// cannot prove the PID still names the same process.
+    static func userInfo(for flag: FlagModel, process: AgentSummaryModel?) -> [String: Any] {
+        var info: [String: Any] = ["pid": Int(flag.pid), "agent": flag.agent, "rule": flag.rule]
+        if let process, process.pid == flag.pid, let startedAt = process.startedAt, !startedAt.isEmpty {
+            info["started_at"] = startedAt
+            info["title"] = process.cardTitle
+        }
+        return info
+    }
+
+    /// The termination a banner may ask the popover to confirm; nil unless
+    /// both the PID and its start time are present.
+    static func terminateTarget(from userInfo: [AnyHashable: Any]) -> TerminateTarget? {
+        guard let pid = userInfo["pid"] as? Int, pid > 0, pid <= Int(Int32.max),
+              let startedAt = userInfo["started_at"] as? String, !startedAt.isEmpty else { return nil }
+        let agent = (userInfo["agent"] as? String) ?? ""
+        let title = (userInfo["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? agent.capitalized
+        return TerminateTarget(pid: Int32(pid), startedAt: startedAt, title: title)
+    }
+
+    public func sendNotification(for flag: FlagModel, process: AgentSummaryModel? = nil) {
         guard isSupported else {
             print("[secure-agent-menubar] Alert [\(flag.rule)]: \(flag.evidence.map(\.displayText).joined(separator: ", "))")
             return
@@ -76,7 +101,7 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
         content.subtitle = "\(flag.agent.capitalized) · PID \(flag.pid)"
         content.body = Self.redactedBody(for: flag)
         content.categoryIdentifier = Self.flagCategory
-        content.userInfo = ["pid": Int(flag.pid), "agent": flag.agent, "rule": flag.rule]
+        content.userInfo = Self.userInfo(for: flag, process: process)
         content.interruptionLevel = flag.assessmentSeverity >= 3 ? .timeSensitive : .active
         content.sound = flag.assessmentSeverity >= 3 ? .defaultCritical : .default
 

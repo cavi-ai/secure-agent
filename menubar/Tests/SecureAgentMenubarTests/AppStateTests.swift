@@ -98,7 +98,11 @@ final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
         if let resolveGuardError { throw resolveGuardError }
         return nil
     }
-    func killProcess(pid: Int32, startedAt: String?) async throws -> Bool { true }
+    private(set) var killCalls: [(pid: Int32, startedAt: String?)] = []
+    func killProcess(pid: Int32, startedAt: String?) async throws -> Bool {
+        killCalls.append((pid, startedAt))
+        return true
+    }
     func deleteGuardRule(agent: String, ruleID: String) async throws {}
     var setFirewallModeCalls: [(rule: String, mode: String)] = []
     var refusedFirewallRules: Set<String> = []

@@ -22,7 +22,6 @@ struct ConsoleView: View {
     /// "what is running" without becoming a list.
     private let maxSessionCards = 3
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var confirmKillTarget: (pid: Int32, startedAt: String, title: String)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -41,14 +40,14 @@ struct ConsoleView: View {
         .preferredColorScheme(.dark)
         .confirmationDialog(
             "Terminate session?",
-            isPresented: Binding(get: { confirmKillTarget != nil }, set: { if !$0 { confirmKillTarget = nil } }),
+            isPresented: Binding(get: { state.terminateConfirmation != nil }, set: { if !$0 { state.terminateConfirmation = nil } }),
             titleVisibility: .visible,
-            presenting: confirmKillTarget
+            presenting: state.terminateConfirmation
         ) { target in
             Button("Terminate session", role: .destructive) {
-                state.kill(pid: target.pid, startedAt: target.startedAt)
+                state.confirmTerminate()
             }
-            Button("Cancel", role: .cancel) { confirmKillTarget = nil }
+            Button("Cancel", role: .cancel) { state.terminateConfirmation = nil }
         } message: { target in
             Text("Send a terminate signal to \(target.title) and its child processes?")
         }
@@ -619,7 +618,7 @@ struct ConsoleView: View {
             let canIdentifyProcess = agent.startedAt?.isEmpty == false
             Button {
                 if let startedAt = agent.startedAt, !startedAt.isEmpty {
-                    confirmKillTarget = (agent.pid, startedAt, agent.cardTitle)
+                    state.requestTerminate(TerminateTarget(pid: agent.pid, startedAt: startedAt, title: agent.cardTitle))
                 }
             } label: {
                 Image(systemName: "power")

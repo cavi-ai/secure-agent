@@ -1,0 +1,152 @@
+import AppKit
+import UserNotifications
+import XCTest
+@testable import SecureAgentMenubar
+
+/// The status item must tell the truth about the daemon, and a banner must
+/// never terminate a process on its own.
+@MainActor
+final class StatusPresentationTests: XCTestCase {
+
+    // MARK: presentation
+
+    func testDisconnectedNeverShowsProtectedWhateverElseIsTrue() {
+        for paused in [false, true] {
+            for attention in [false, true] {
+                for agents in [nil, 0, 3] as [Int?] {
+                    let p = StatusPresentation.make(connected: false, isPaused: paused,
+                                                    needsAttention: attention, activeAgents: agents)
+                    XCTAssertEqual(p.glyph, .disconnected)
+                    XCTAssertEqual(p.tone, .neutral)
+                    XCTAssertEqual(p.count, "")
+                    XCTAssertEqual(p.label, "Secure Agent — disconnected")
+                    XCTAssertFalse(p.label.contains("protected"))
+                }
+            }
+        }
+    }
+
+    func testLabelFollowsStateInPriorityOrder() {
+        XCTAssertEqual(StatusPresentation.make(connected: true, isPaused: true, needsAttention: true, activeAgents: 2).label,
+                       "Secure Agent — paused")
+        XCTAssertEqual(StatusPresentation.make(connected: true, isPaused: false, needsAttention: true, activeAgents: 2).label,
+                       "Secure Agent — needs your attention")
+        XCTAssertEqual(StatusPresentation.make(connected: true, isPaused: false, needsAttention: false, activeAgents: 1).label,
+                       "Secure Agent — 1 agent monitored")
+        let many = StatusPresentation.make(connected: true, isPaused: false, needsAttention: false, activeAgents: 4)
+        XCTAssertEqual(many.label, "Secure Agent — 4 agents monitored")
+        XCTAssertEqual(many.count, " 4")
+        XCTAssertEqual(StatusPresentation.make(connected: true, isPaused: false, needsAttention: false, activeAgents: 0).label,
+                       "Secure Agent — protected")
+    }
+
+    /// A launch before the first poll, and a daemon that stops answering,
+    /// both leave the real status item in the disconnected state.
+    func testStatusItemShowsDisconnectedAfterDaemonLoss() async throws {
+        let stub = StubDaemonClient()
+        let state = AppState(client: stub)
+        let delegate = AppDelegate(state: state)
+        let item = try XCTUnwrap(delegate.makeStatusItem())
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let button = try XCTUnwrap(item.button)
+        XCTAssertEqual(button.accessibilityLabel(), "Secure Agent — disconnected")
+
+        await state.performFetch()
+        delegate.applyStatusIcon(to: button)
+        XCTAssertEqual(button.accessibilityLabel(), "Secure Agent — 1 agent monitored")
+        XCTAssertEqual(button.title, " 1")
+
+        stub.statusError = DaemonClientError.transport("gone")
+        await state.performFetch()
+        await state.performFetch()
+        XCTAssertFalse(state.connected)
+        delegate.applyStatusIcon(to: button)
+        XCTAssertEqual(button.accessibilityLabel(), "Secure Agent — disconnected")
+        XCTAssertEqual(button.toolTip, "Secure Agent — disconnected")
+        XCTAssertEqual(button.title, "", "no agent count while disconnected")
+        let gray = AppDelegate.statusIcon("shield.slash", foreground: .systemGray, detail: .white)
+        XCTAssertTrue(button.image === gray, "disconnected must draw the gray slashed shield")
+    }
+
+    func testFlashBadgeRestoresAgentCount() async throws {
+        let stub = StubDaemonClient()
+        stub.status = StatusResponse(running: true, uptime: "1m", activeAgents: 2, agents: [],
+                                     proxyEnabled: false, proxyPort: 0, uninspectedEgress: 0, firewallStats: nil)
+        let state = AppState(client: stub)
+        await state.performFetch()
+        let delegate = AppDelegate(state: state)
+        let item = try XCTUnwrap(delegate.makeStatusItem())
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let button = try XCTUnwrap(item.button)
+        XCTAssertEqual(button.title, " 2")
+        delegate.badgeFlashOn = true
+        delegate.applyStatusIcon(to: button)
+        XCTAssertEqual(button.title, " !")
+        delegate.badgeFlashOn = false
+        delegate.applyStatusIcon(to: button)
+        XCTAssertEqual(button.title, " 2", "the count must come back after the pulse")
+    }
+
+    // MARK: notification terminate
+
+    private func flag(pid: Int32) -> FlagModel {
+        FlagModel(id: "f1", rule: "proxy-secret-leak", severity: 3, ts: "", pid: pid,
+                  agent: "claude", evidence: [.legacy("e")])
+    }
+
+    private func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+
+    func testTerminateWithoutStartTimeNeverKills() async {
+        let stub = StubDaemonClient()
+        let state = AppState(client: stub)
+        await state.performFetch()
+        let delegate = AppDelegate(state: state)
+        // The flagged pid is not in /status, so no start time is known.
+        let info = NotificationManager.userInfo(for: flag(pid: 4242), process: nil)
+        XCTAssertNil(info["started_at"])
+        let target = NotificationManager.terminateTarget(from: info)
+        XCTAssertNil(target)
+        delegate.handleNotificationAction(NotificationManager.terminateAction, target: target)
+        await settle()
+        XCTAssertTrue(stub.killCalls.isEmpty, "a banner without a start time must not kill")
+        XCTAssertNil(state.terminateConfirmation)
+    }
+
+    func testTerminateFromBannerWaitsForConfirmationAndCarriesStartTime() async throws {
+        let stub = StubDaemonClient()
+        let process = AgentSummaryModel(pid: 4242, name: "claude", cwd: "/work/repo", startedAt: "2026-12-21T10:00:00Z")
+        stub.status = StatusResponse(running: true, uptime: "1m", activeAgents: 1, agents: [process],
+                                     proxyEnabled: false, proxyPort: 0, uninspectedEgress: 0, firewallStats: nil)
+        let state = AppState(client: stub)
+        await state.performFetch()
+        let delegate = AppDelegate(state: state)
+        let info = NotificationManager.userInfo(for: flag(pid: 4242), process: process)
+        let target = try XCTUnwrap(NotificationManager.terminateTarget(from: info))
+        delegate.handleNotificationAction(NotificationManager.terminateAction, target: target)
+        await settle()
+        XCTAssertTrue(stub.killCalls.isEmpty, "the banner only asks; the popover confirms")
+        XCTAssertEqual(state.terminateConfirmation, TerminateTarget(pid: 4242, startedAt: "2026-12-21T10:00:00Z", title: "repo"))
+
+        state.confirmTerminate()
+        await settle()
+        XCTAssertEqual(stub.killCalls.count, 1)
+        XCTAssertEqual(stub.killCalls.first?.pid, 4242)
+        XCTAssertEqual(stub.killCalls.first?.startedAt, "2026-12-21T10:00:00Z")
+    }
+
+    func testStartTimeOfADifferentProcessIsNotAttached() {
+        let other = AgentSummaryModel(pid: 7, name: "codex", startedAt: "2026-12-21T09:00:00Z")
+        let info = NotificationManager.userInfo(for: flag(pid: 4242), process: other)
+        XCTAssertNil(info["started_at"])
+        XCTAssertNil(NotificationManager.terminateTarget(from: info))
+    }
+
+    func testTerminateRequestIsDroppedWhileDisconnected() {
+        let state = AppState(client: StubDaemonClient())
+        state.requestTerminate(TerminateTarget(pid: 1, startedAt: "t", title: "x"))
+        XCTAssertNil(state.terminateConfirmation)
+    }
+}

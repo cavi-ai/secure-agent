@@ -27,6 +27,9 @@ public final class AppState: ObservableObject {
     @Published public private(set) var pendingGuard: GuardPending?
     @Published public private(set) var guardResult: GuardDecisionResult?
     @Published public private(set) var guardRequestNotice: String?
+    /// A termination waiting for the operator's confirmation in the popover.
+    /// Both the session card and the notification action route through it.
+    @Published public var terminateConfirmation: TerminateTarget?
 
     public func dismissGuardResult() { guardResult = nil }
     /// Per-rule notification overrides from the daemon (true = always page,
@@ -78,8 +81,11 @@ public final class AppState: ObservableObject {
     /// and made the socket path a per-open computation.
     public lazy var uiClient: DaemonClientProtocol = client
     /// Notification sink — a closure so tests can count deliveries instead of
-    /// touching UNUserNotificationCenter.
-    var notify: (FlagModel) -> Void = { NotificationManager.shared.sendNotification(for: $0) }
+    /// touching UNUserNotificationCenter. The banner carries the flagged
+    /// process's start time so its terminate action survives PID reuse.
+    lazy var notify: (FlagModel) -> Void = { [unowned self] flag in
+        NotificationManager.shared.sendNotification(for: flag, process: self.activeAgents.first { $0.pid == flag.pid })
+    }
     var notifyResource: (ResourceInterventionNotice) -> Void = { NotificationManager.shared.sendResourceNotification($0) }
     private var notifiedFlagIDs: Set<String> = []
     /// False until the first successful fetch seeds the notification baseline —
@@ -502,6 +508,7 @@ public final class AppState: ObservableObject {
             self.posture = nil
             self.pendingGuard = nil
             self.inPlaceAction = nil
+            self.terminateConfirmation = nil
             self.lastError = error.localizedDescription
             if wasConnected { self.scheduleTimer(5.0) }
             self.onChange?()
@@ -780,6 +787,21 @@ public final class AppState: ObservableObject {
             fetch()
         }
         onChange?()
+    }
+
+    /// Ask for confirmation before terminating. Ignored while disconnected:
+    /// the PID came from state that is no longer live.
+    public func requestTerminate(_ target: TerminateTarget) {
+        guard connected, !target.startedAt.isEmpty else { return }
+        terminateConfirmation = target
+    }
+
+    /// The operator confirmed: terminate with the start time, so the daemon
+    /// refuses a PID that now names a different process.
+    public func confirmTerminate() {
+        guard let target = terminateConfirmation else { return }
+        terminateConfirmation = nil
+        kill(pid: target.pid, startedAt: target.startedAt)
     }
 
     public func kill(pid: Int32, startedAt: String? = nil) {
