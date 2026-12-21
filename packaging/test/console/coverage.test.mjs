@@ -79,3 +79,18 @@ test('historical losses and disabled features stay outside home warnings', () =>
   assert.equal(nodes.get('coverage-center').hidden,true);
   assert.equal(nodes.get('coverage-center').dataset.gap,'false');
 });
+
+test('harness coverage status suffix and tooltip use singular and plural forms', () => {
+  const ctx = { window: {} };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(new URL('lib.js', assets), 'utf8'), ctx);
+  assert.equal(ctx.harnessCoverageStatusSuffix(0, 1), ' — seeing 0/1 harness');
+  assert.equal(ctx.harnessCoverageStatusSuffix(1, 1), ' — seeing 1/1 harness');
+  assert.equal(ctx.harnessCoverageStatusSuffix(1, 2), ' — seeing 1/2 harnesses');
+  assert.equal(
+    ctx.harnessCoverageTitle(0, 1),
+    'The daemon is running but seeing no harness activity — hooks may not be registered',
+  );
+  assert.equal(ctx.harnessCoverageTitle(1, 1), '1 of 1 running harness has attributed activity');
+  assert.equal(ctx.harnessCoverageTitle(1, 2), '1 of 2 running harnesses have attributed activity');
+});
