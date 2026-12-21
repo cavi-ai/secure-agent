@@ -760,12 +760,14 @@ function recentWorkRowHTML(s, telemetry = null) {
     <span class="session-daily-workspace"><strong>${name}</strong>${raw(branchHTML)}</span>
     <span class="session-daily-identity">${raw(harnessChipHTML(s.harness))}<span>${harnessMeta(s.harness).label}</span>${raw(rssPill)}${raw(cpuPill)}${m.uninspected ? raw('<span class="session-daily-proxy" data-proxy="uninspected">Uninspected</span>') : ''}</span>
     <span class="session-daily-status" data-status="${s.status}">${s.status}</span>
-    <time datetime="${seen.at || ''}" title="${seen.at ? seen.label + ': ' + new Date(seen.at).toLocaleString() : 'Activity time unavailable'}">${seen.at ? eventTime(new Date(seen.at)) : '—'}</time>
-  </button><span class="session-daily-actions">${raw(killBtn)}<button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${s.id}" aria-label="Review results for ${name} · ${s.id}">Results<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></span></div>`;
+    <time datetime="${seen.at || ''}" title="${seen.at ? seen.label + ': ' + new Date(seen.at).toLocaleString() : 'Activity time unavailable'}">${seen.at ? relativeActivityTime(seen.at) : '—'}</time>
+  </button><span class="session-daily-actions">${raw(killBtn)}<button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${s.id}" aria-label="Review results for ${name} · ${s.id}" title="Review results"><span class="sr-only">Results</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></span></div>`;
 }
 
 function recentWorkFrameHTML(rows, total) {
-  return html`<div class="session-daily-grid"><div class="session-daily-labels" aria-hidden="true"><span>Workspace</span><span>Agent</span><span>Status</span><span>Last activity</span></div><div class="session-daily-rows">${raw(rows)}</div></div><p class="recent-work-count">Showing ${Math.min(6,total)} of ${total} loaded sessions</p>`;
+  const shown = Math.min(6, total);
+  const count = shown < total ? html`<p class="recent-work-count">Showing ${shown} of ${total} loaded sessions</p>` : '';
+  return html`<div class="session-daily-grid"><div class="session-daily-labels" aria-hidden="true"><span>Workspace</span><span>Agent</span><span>Status</span><span>Last activity</span></div><div class="session-daily-rows">${raw(rows)}</div></div>${raw(count)}`;
 }
 
 function sessionDailyHTML(sessions, coverage, search, order = [], telemetry = null) {
@@ -818,10 +820,20 @@ function renderSessionDaily() {
     status.textContent = s.status; status.dataset.status = s.status;
     const time = row.querySelector('time');
     time.dateTime = seen.at || '';
-    time.textContent = seen.at ? eventTime(new Date(seen.at)) : '—';
+    time.textContent = seen.at ? relativeActivityTime(seen.at) : '—';
     time.title = seen.at ? seen.label + ': ' + new Date(seen.at).toLocaleString() : 'Activity time unavailable';
   }
-  el.querySelector('.recent-work-count').textContent = `Showing ${shown.length} of ${ordered.length} loaded sessions`;
+  let countEl = el.querySelector('.recent-work-count');
+  if (shown.length < ordered.length) {
+    if (!countEl) {
+      countEl = document.createElement('p');
+      countEl.className = 'recent-work-count';
+      el.appendChild(countEl);
+    }
+    countEl.textContent = `Showing ${shown.length} of ${ordered.length} loaded sessions`;
+  } else if (countEl) {
+    countEl.remove();
+  }
   if (focused && document.activeElement !== focused && target?.action && target.session) {
     const controls = Array.from(el.querySelectorAll('[data-session]')).filter(node => node.dataset.session === target.session);
     const replacement = controls.find(node => node.dataset.action === target.action

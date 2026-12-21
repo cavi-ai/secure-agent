@@ -247,8 +247,9 @@
             <div class="panel-body" id="session-daily"><p>Loading sessions…</p></div>
           </section>
           </div>
+          <div class="home-summary-strip">
           <details class="home-group" id="home-spend" data-group="spend">
-            <summary><svg class="icon"><use href="#i-activity"/></svg>Usage<span class="home-group-fact" id="home-spend-fact"></span></summary>
+            <summary><span class="home-group-label"><svg class="icon"><use href="#i-activity"/></svg>Usage</span><span class="home-group-fact" id="home-spend-fact"></span></summary>
             <section class="panel chart-panel">
               <div class="panel-head">
                 <h2><svg class="icon"><use href="#i-activity"/></svg>Breakdown</h2>
@@ -275,10 +276,8 @@
               </div>
             </section>
           </details>
-        </div>
-
-        <details class="home-group" id="home-findings" data-group="findings">
-          <summary><svg class="icon"><use href="#i-alert"/></svg>Findings history<span class="home-group-fact" id="home-findings-fact"></span></summary>
+          <details class="home-group" id="home-findings" data-group="findings">
+            <summary><span class="home-group-label"><svg class="icon"><use href="#i-alert"/></svg>Findings history</span><span class="home-group-fact" id="home-findings-fact"></span></summary>
           <div class="history" id="security-findings-grid">
             <div class="col">
                 <section class="panel">
@@ -333,6 +332,8 @@
             </div>
           </div>
         </details>
+        </div>
+        </div>
       </div>
 
       <!-- Sessions: drill-down reached from Live -> View all sessions. -->

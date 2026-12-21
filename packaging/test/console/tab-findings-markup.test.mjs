@@ -167,29 +167,28 @@ test('findings markup: incident body', () => {
 });
 
 const needCtx = () => ({ now: 0, SA: {}, flags: new Map(), patterns: new Map(), routine: new Map(), incidents: new Map(), advisor: null });
-const chev = '<svg class="icon need-chev" aria-hidden="true"><use href="#i-arrow"/></svg>';
 const badge = text => `<span class="need-badge">${text}</span>`;
-const head = (kind, what, why, meta) => `<button type="button" class="need-head" data-action="select-attention" data-need-kind="${kind}" data-need-id="${E}" aria-pressed="false">`
-  + `<i>chip</i><span class="need-what" title="${what}">${what}</span><span class="need-why">${why}</span><span class="need-meta">${meta}</span></button>`;
+const head = (kind, what, why, meta, title = what) => `<button type="button" class="need-head" data-action="select-attention" data-need-kind="${kind}" data-need-id="${E}" aria-pressed="false">`
+  + `<i>chip</i><span class="need-what" title="${title}">${what}</span><span class="need-why">${why}</span><span class="need-meta">${meta}</span></button>`;
 const li = (cls, kind) => `<li class="need need-row ${cls}" data-kind="${kind}" data-need-key="${kind}:${E}">`;
 const guardFacts = `<dl class="finding-facts guard-request-facts"><dt>Operation</dt><dd>${E}</dd><dt>Resource</dt><dd>${E}</dd><dt>Workspace</dt><dd>${E}</dd><dt>Matched rule</dt><dd>${E}</dd><dt>Executable path</dt><dd>${E}</dd></dl>`;
 const guardItem = { kind: 'guard', id: H, title: H, tool: H, path: H, workspace: H, rule: H, reader_exe: H, session_id: H, scopeText: H, advisor: {},
   available_scopes: [{ kind: 'once' }, { kind: 'session', expiry: H, category: true }], group: { agent: H } };
 
 const needs = {
-  guard: [guardItem, li('sev-warn', 'guard') + head('guard', E, `${E} is paused until you answer · Future access requires a chosen limit · ${E}`, badge('access request') + chev)
-    + `<div class="guard-request-summary">${guardFacts}<p>Once answers only this request. Inspection leaves it unanswered; its timeout continues.</p></div>`
-    + `<div class="need-actions"><a data-action="guard-resolve" data-id="${E}" data-verdict="allow" data-scope="once">Allow once</a><a data-action="guard-resolve" data-id="${E}" data-verdict="deny" data-scope="once">Deny</a>`
+  guard: [guardItem, li('sev-warn', 'guard') + head('guard', `${E} wants to access ${E}`, `${E} is paused until you answer · Future access requires a chosen limit · ${E}`, badge('access request'), E)
+    + `<div class="guard-request-summary">${guardFacts}<p>Allow once covers only this request. Inspecting the session does not answer it, and the timeout keeps running.</p></div>`
+    + `<div class="need-actions"><a data-action="guard-resolve" data-id="${E}" data-verdict="deny" data-scope="once">Deny</a><a data-action="guard-resolve" data-id="${E}" data-verdict="allow" data-scope="once">Allow once</a>`
     + `<a data-action="guard-inspect" data-id="${E}">Inspect session</a><a data-action="guard-resolve" data-id="${E}" data-verdict="allow" data-scope="session" data-expiry="${E}" data-category="kind">Allow for session</a></div></li>`],
   resource: [{ kind: 'resource', id: H, title: H, action: H, group: { label: H, processCount: 1 } }, li('sev-warn', 'resource') + head('resource', E, `${E} · 1 process`, badge('resource'))
     + `<div class="need-actions"><a data-action="resource-control" data-id="${E}" data-decision="dismiss">Keep running</a><a data-action="resource-control" data-id="${E}" data-decision="apply" data-intervention="${E}">Apply ${E}</a></div></li>`],
   review: [{ kind: 'review', id: H, review: { id: H, revision: 3, agent: H, last_seen: H, evidence_available: true, context: { resources: [H, H] }, assessment: { reason: H } } },
-    li('sev-bad need-assessed', 'review') + head('review', `${E}, ${E}`, E, badge('Assessed') + chev) + '<div class="need-assessment"><i>assessment</i></div>'
+    li('sev-bad need-assessed', 'review') + head('review', `${E}, ${E}`, E, badge('Assessed')) + '<div class="need-assessment"><i>assessment</i></div>'
     + '<p class="need-consequence">Records this evidence revision as reviewed; risk and control outcomes stay unchanged.</p>'
     + `<div class="need-actions"><a data-action="review-decision" data-id="${E}" data-revision="3" data-decision="acknowledge">Mark reviewed</a><a data-action="review-decision" data-id="${E}" data-revision="3" data-decision="close_reported">Report closure</a></div></li>`],
-  hook: [{ kind: 'hook', id: H, title: H, session_id: H, hook_finding: { detail: H, last_at: H } }, li('sev-warn', 'hook') + head('hook', E, E, badge('hook repair') + chev)
+  hook: [{ kind: 'hook', id: H, title: H, session_id: H, hook_finding: { detail: H, last_at: H } }, li('sev-warn', 'hook') + head('hook', E, E, badge('hook repair'))
     + `<div class="need-actions"><a data-action="session-current" data-session="${E}">Inspect session hooks</a></div></li>`],
-  hook_delivery: [{ kind: 'hook_delivery', id: H, title: H, detail: H, hook_delivery: { received_at: H, report: { forwarder_id: H } } }, li('sev-warn', 'hook_delivery') + head('hook_delivery', E, E, badge('hook delivery') + chev)
+  hook_delivery: [{ kind: 'hook_delivery', id: H, title: H, detail: H, hook_delivery: { received_at: H, report: { forwarder_id: H } } }, li('sev-warn', 'hook_delivery') + head('hook_delivery', E, E, badge('hook delivery'))
     + `<div class="need-actions"><a data-action="hook-delivery-inspect" data-id="${E}">Inspect delivery</a></div></li>`],
   incident: [{ kind: 'incident', id: H, rule: H, status: 'open' }, li('sev-bad', 'incident') + head('incident', E, 'open', badge('Incident'))
     + `<div class="need-actions"><a data-action="open-incident" data-id="${E}">View report</a><a data-action="incident-status" data-id="${E}" data-status="acknowledged" title="Remove from Needs you; keep the report and monitoring">Dismiss</a>`
@@ -205,6 +204,14 @@ for (const [kind, [item, expected]] of Object.entries(needs)) {
   });
 }
 
+test('findings markup: guard request omits unreported fields instead of showing Unknown', () => {
+  const h = load();
+  const sparse = { kind: 'guard', id: 'g', title: 'Read wants access', path: '/w/.env', available_scopes: [{ kind: 'once' }], group: { agent: 'claude' } };
+  const facts = h.ctx.needView(sparse, needCtx()).facts;
+  assert.equal(facts, '<dl class="finding-facts guard-request-facts"><dt>Resource</dt><dd>/w/.env</dd><dt>Executable path</dt><dd>Not verified</dd></dl>');
+  assert.doesNotMatch(h.ctx.needRowHTML(h.ctx.needView(sparse, needCtx()), false, 0), /Unknown/);
+});
+
 test('findings markup: guard request body', () => {
   const h = load();
   assert.equal(h.ctx.needView(guardItem, needCtx()).body(), guardFacts + '<p>Once answers only this request. Future access requires a separate confirmation.</p>'
@@ -215,10 +222,57 @@ test('findings markup: guard scope from the served item is escaped', () => {
   const h = load();
   const v = h.ctx.needView({ kind: 'guard', id: 'g1', available_scopes: [{ kind: H }] }, needCtx());
   assert.deepEqual(Array.from(v.items, i => i.attrs), [
-    'data-action="guard-resolve" data-id="g1" data-verdict="allow" data-scope="once"',
     'data-action="guard-resolve" data-id="g1" data-verdict="deny" data-scope="once"',
+    'data-action="guard-resolve" data-id="g1" data-verdict="allow" data-scope="once"',
     `data-action="guard-resolve" data-id="g1" data-verdict="allow" data-scope="${E}"`,
   ]);
+});
+
+test('findings markup: guard headline uses subject-first phrasing and falls back when agent is absent', () => {
+  const h = load();
+  h.ctx.harnessMeta = agent => ({ label: agent === 'claude' ? 'Claude Code' : agent });
+  const item = { kind: 'guard', id: 'g2', tool: 'Read', path: '/workspace/api-service/.env', workspace: '/workspace/api-service', detail: 'Read wants access to /workspace/api-service/.env', available_scopes: [{ kind: 'once' }], group: { agent: 'claude' } };
+  const withAgent = h.ctx.needView(item, needCtx());
+  assert.equal(withAgent.what, 'Claude Code wants to read api-service/.env');
+  assert.equal(withAgent.whatTitle, '/workspace/api-service/.env');
+  const noAgent = h.ctx.needView({ ...item, group: {} }, needCtx());
+  assert.equal(noAgent.what, 'Read wants access to /workspace/api-service/.env');
+});
+
+test('guard decision keyboard shortcuts dispatch Deny/Allow once and ignore form controls', () => {
+  const h = load({}, ['confirm-layer']);
+  h.nodes.get('confirm-layer').hidden = true;
+  const clicked = [];
+  const denyBtn = { disabled: false, click: () => clicked.push('deny') };
+  const allowBtn = { disabled: false, click: () => clicked.push('allow') };
+  const card = {
+    querySelector: sel => sel.includes('deny') ? denyBtn : sel.includes('allow') ? allowBtn : null,
+  };
+  const makeTarget = (over = {}) => ({
+    isContentEditable: false,
+    closest: sel => {
+      if (sel.includes('need-row')) return card;
+      if (over.form && sel.includes('input')) return {};
+      if (over.button && sel.includes('button')) return {};
+      return null;
+    },
+    ...over,
+  });
+  const key = (k, target, extra = {}) => {
+    let prevented = false;
+    const ok = h.ctx.handleGuardDecisionKeydown({ key: k, target, defaultPrevented: false, preventDefault: () => { prevented = true; }, ...extra });
+    return { ok, prevented };
+  };
+  assert.deepEqual(key('d', makeTarget()), { ok: true, prevented: true });
+  assert.deepEqual(key('a', makeTarget()), { ok: true, prevented: true });
+  assert.deepEqual(key('Enter', makeTarget()), { ok: true, prevented: true });
+  assert.deepEqual(key('Enter', makeTarget({ button: true })), { ok: false, prevented: false });
+  assert.deepEqual(key('d', makeTarget({ form: true })), { ok: false, prevented: false });
+  assert.deepEqual(key('a', makeTarget({ isContentEditable: true })), { ok: false, prevented: false });
+  assert.deepEqual(key('d', makeTarget(), { metaKey: true }), { ok: false, prevented: false });
+  h.nodes.get('confirm-layer').hidden = false;
+  assert.deepEqual(key('d', makeTarget()), { ok: false, prevented: false });
+  assert.deepEqual(clicked, ['deny', 'allow', 'deny']);
 });
 
 test('findings markup: attention summary', () => {

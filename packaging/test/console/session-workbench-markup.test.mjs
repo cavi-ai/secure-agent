@@ -101,7 +101,7 @@ const recentRow = (status, extra = '', kill = '') => `<div class="session-daily-
     <span class="session-daily-identity"><span class="harness-chip" title="Codex"><span class="harness-tile hk-codex" aria-hidden="true"><svg class="harness-logo" aria-hidden="true"><use href="#logo-codex"/></svg></span></span><span>Codex</span>${extra}</span>
     <span class="session-daily-status" data-status="${status}">${status}</span>
     <time datetime="" title="Activity time unavailable">—</time>
-  </button><span class="session-daily-actions">${kill}<button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${E}" aria-label="Review results for ${E} · ${E}">Results<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></span></div>`;
+  </button><span class="session-daily-actions">${kill}<button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${E}" aria-label="Review results for ${E} · ${E}" title="Review results"><span class="sr-only">Results</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></span></div>`;
 
 const coverageHead = '<header class="sd-coverage-head"><h5>Observed paths</h5><button type="button" class="link-btn" data-action="session-overview-retry">Refresh observations</button></header>';
 const guardIntro = '<p>Guard observations record invocations attributed to this session. No invocation observed does not by itself establish a broken installation.</p>';
@@ -171,7 +171,7 @@ const overviewData = { session_id: H, requests: [{ kind: 'guard', id: H, detail:
 const overviewFull = overviewHead(`Last known session status. Refresh failed; requests and measurements may have changed. <button type="button" class="link-btn" data-action="session-overview-retry" disabled>Retrying current status…</button>`)
   + `<fieldset class="sd-request" data-session-part="request:${E}" disabled>
       <legend>Access request</legend><p>${E}</p>
-      <p class="sd-context-limit">${E}</p><button class="btn btn-ghost btn-sm" data-action="guard-resolve" data-id="${E}" data-verdict="allow" data-scope="once">Allow once</button><button class="btn btn-danger btn-sm" data-action="guard-resolve" data-id="${E}" data-verdict="deny" data-scope="once">Deny</button>
+      <p class="sd-context-limit">${E}</p><button class="btn btn-danger-solid btn-sm" data-action="guard-resolve" data-id="${E}" data-verdict="deny" data-scope="once" aria-keyshortcuts="d Enter">Deny <kbd class="kbd-hint" aria-hidden="true">D</kbd></button><button class="btn btn-sm" data-action="guard-resolve" data-id="${E}" data-verdict="allow" data-scope="once" aria-keyshortcuts="a">Allow once <kbd class="kbd-hint" aria-hidden="true">A</kbd></button>
     </fieldset>` + healthUnavailable + ingestionUnavailable
   + `<section class="sd-coverage" data-session-part="coverage" aria-label="Observed session coverage"><header class="sd-coverage-head"><h5>Observed paths</h5><button type="button" class="link-btn" data-action="session-overview-retry" disabled>Refreshing observations…</button></header>${noCoverage}</section>`
   + `<fieldset class="sd-impact" data-session-part="impact" disabled><legend>Machine impact</legend><p>— memory · — CPU · 3 processes</p>
@@ -336,7 +336,7 @@ const cases = {
     hooksHead(`Hook runs unavailable. Showing the last loaded totals; they may be out of date. ${retryHooks}`) + hookSummary + hookControls + '<p data-session-part="hooks-count" role="status">2 of 2 recorded hook groups.</p>' + hookTable],
   'recent work row': [() => ctx.recentWorkRowHTML(recentSession), recentRow(E)],
   'recent work frame': [() => ctx.sessionDailyHTML([{ ...recentSession, status: 'active' }], null, ''), '<div class="session-daily-grid"><div class="session-daily-labels" aria-hidden="true"><span>Workspace</span><span>Agent</span><span>Status</span><span>Last activity</span></div>'
-    + `<div class="session-daily-rows">${recentRow('active')}</div></div><p class="recent-work-count">Showing 1 of 1 loaded sessions</p>`],
+    + `<div class="session-daily-rows">${recentRow('active')}</div></div>`],
   'coverage paths': [() => ctx.sessionCoverageHTML({ session_id: H, coverage: { guard: { state: 'observed', detail: H, last_seen: H }, trace: { state: 'not-observed', detail: H }, payload: { state: 'off', detail: H } } }), coverageHead
     + `<article data-coverage-path="guard" data-path-state="observed"><b>Guard: activity observed</b><p>${E}</p><time datetime="${E}">Last observed: ${E}</time><p class="sd-coverage-next">This observation does not establish coverage of every operation.</p><button data-coverage-origin="guard" type="button" class="link-btn" data-action="session-events" data-id="${E}">View recorded session events</button></article>`
     + `<article data-coverage-path="trace" data-path-state="not-observed"><b>Recorded activity: not observed</b><p>${E}</p><p class="sd-coverage-next">Run a small supported task, then refresh. Missing activity alone does not mean setup is broken.</p><button data-coverage-origin="trace" type="button" class="link-btn" data-action="session-coverage-guide" data-id="${E}" data-path="trace">Review activity sources</button></article>`

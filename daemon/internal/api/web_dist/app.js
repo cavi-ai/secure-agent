@@ -1319,8 +1319,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (r.tab === 'protection') activeProtection = r.sub;
     if (r.tab === 'system') activeSystemSub = r.sub;
     if (from === 'home' && activeTab !== 'home' && detailDrawer.selection()) detailDrawer.close();
+    // Every route lights its owning section: Monitoring belongs to Sessions.
+    const navTab = activeTab === 'monitoring' ? 'sessions' : activeTab;
     document.querySelectorAll('.tab-btn').forEach(b => {
-      const on = b.dataset.tab === activeTab;
+      const on = b.dataset.tab === navTab;
       b.classList.toggle('active', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
@@ -3027,7 +3029,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }, true);
   window.addEventListener('resize', () => closeMenus(null), { passive: true });
   document.addEventListener('scroll', () => closeMenus(null), { capture: true, passive: true });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(null); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeMenus(null);
+    else if (typeof handleGuardDecisionKeydown === 'function') handleGuardDecisionKeydown(e);
+  });
 
   // Event delegation: every actionable element carries data-action + data-*
   // attributes and is dispatched here. Values pass through the HTML attribute

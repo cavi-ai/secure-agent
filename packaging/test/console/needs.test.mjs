@@ -23,7 +23,7 @@ const guardItem = { kind: 'guard', priority: 5, id: 'g1', title: 'Guard decision
 const group = (items, over = {}) => ({ key: 'session:1', label: 'repo', agent: 'codex', workspace: '/work/repo', items, ...over });
 const bars = html => {
   const [bar, menu = ''] = html.split('<details class="act-more">');
-  const labels = s => [...s.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(m => m[1]);
+  const labels = s => [...s.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(m => m[1].replace(/<kbd[^>]*>[\s\S]*?<\/kbd>/g, '').replace(/<[^>]+>/g, '').trim());
   return { bar: labels(bar.split('<div class="need-actions">')[1] || ''), more: labels(menu) };
 };
 // needRow: one queue item rendered as its closed row.
@@ -70,13 +70,14 @@ test('a queued item shows the panel with its count', () => {
   assert.deepEqual(badges, [['home', 1]]);
 });
 
-test('a guard prompt with unknown identity offers only Allow once and Deny', () => {
+test('a guard prompt with unknown identity offers only Deny and Allow once with safe default styling', () => {
   const { ctx, sa } = load({ needs_you: 1, groups: [group([guardItem])] });
   const html = needRow(ctx, sa, { ...guardItem, group: group([guardItem]) });
   const { bar, more } = bars(html);
-  assert.deepEqual(bar, ['Allow once', 'Deny']);
+  assert.deepEqual(bar, ['Deny', 'Allow once']);
   assert.deepEqual(more, []);
-  assert.match(html, /data-verdict="deny" data-scope="once"/);
+  assert.match(html, /class="btn btn-danger-solid btn-sm" data-action="guard-resolve" data-id="g1" data-verdict="deny" data-scope="once" aria-keyshortcuts="d Enter">Deny <kbd class="kbd-hint" aria-hidden="true">D<\/kbd>/);
+  assert.match(html, /class="btn btn-sm" data-action="guard-resolve" data-id="g1" data-verdict="allow" data-scope="once" aria-keyshortcuts="a">Allow once <kbd class="kbd-hint" aria-hidden="true">A<\/kbd>/);
 });
 
 test('a guard prompt offers only daemon-supported bounded future choices', () => {
@@ -84,7 +85,7 @@ test('a guard prompt offers only daemon-supported bounded future choices', () =>
   const {ctx,sa} = load({needs_you:1,groups:[group([item])]});
   const html = needRow(ctx,sa,{...item,group:group([item])});
   const {bar,more}=bars(html);
-  assert.deepEqual(bar,['Allow once','Deny']);
+  assert.deepEqual(bar,['Deny','Allow once']);
   assert.deepEqual(more,['Allow for this session','Allow for 24 hours','Allow for 7 days']);
   assert.match(html,/data-scope="exact" data-expiry="24h"/);
   assert.doesNotMatch(html,/data-scope="always"/);
