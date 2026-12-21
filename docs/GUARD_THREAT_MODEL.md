@@ -35,6 +35,9 @@ An AI agent process (or a prompt-injected tool call within one) attempting to:
   A session whose tool result matched the injection detector also takes
   `untrusted-egress-injected` when it is stricter.
 - Read an image whose text matches the injection detector (`image-injection`).
+- Exceed [workspace capability budgets](PROTECTION.md#workspace-capability-budgets). Hook coverage depends on the harness and tool. Proxy workspace limits require attribution to a session.
+
+The instruction scanner checks instruction and skill files such as `AGENTS.md`, `SKILL.md`, and `.cursor/rules/*.mdc` for hidden Unicode tags, bidirectional overrides, and zero-width sequences. Detection taints the session, and the post-tool hook can warn after a completed tool call. Later egress follows the configured mode, which defaults to monitoring.
 
 Enforcement points, honestly labeled:
 

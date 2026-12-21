@@ -83,7 +83,7 @@ sensitive_paths:
 ---
 
 ### `not_secret_paths` (List of Strings)
-Exact paths or directory prefixes that hold no secret, checked before the automatic `.env` rule, `sensitive_paths`, and `sensitive_globs`. SSH private keys, AWS credentials, and keychains retain their dedicated classification. Changes to this configuration require a daemon restart. For a live, reversible agent-scoped `.env` exception, use **Mark this .env as a test / non-secret file** on a finding and revoke it under Policy.
+Exact paths or directory prefixes that hold no secret, checked before the automatic `.env` rule, `sensitive_paths`, and `sensitive_globs`. SSH private keys, AWS credentials, and keychains retain their dedicated classification. Changes to this configuration require a daemon restart. For a live, reversible agent-scoped `.env` exception, use **Mark this .env as a test / non-secret file** on a finding and revoke it under **Rules & Secrets**.
 
 ```yaml
 not_secret_paths:
@@ -252,12 +252,15 @@ directory_guard:
   prompt_deadline_ms: 45000   # a guard prompt is denied 3 s before this (at least 1 s; 0 = 45000)
   cwd_overrides:              # per-project policies (first matching prefix wins)
     - cwd_prefix: /Users/me/work/prod-api
+      capability_profile: local-dev   # read-only | local-dev | release
+      allowed_egress_hosts:
+        - api.github.com
       rules:
         env-files: deny
         ssh-keys: prompt
 ```
 
-Each entry pins a directory subtree to specific rule modes; rules not listed fall back to the global override file, then shipped defaults.
+Each entry pins a directory subtree to specific rule modes and optional workspace capability limits (`capability_profile` and `allowed_egress_hosts`); rules not listed fall back to the global override file, then shipped defaults.
 
 The hook waits for a prompt decision for its own deadline, `SECURE_AGENT_PROMPT_DEADLINE_S` (default 45 s), and every prompt of one hook run ends within `SECURE_AGENT_HOOK_BUDGET_S` (default 55 s, below the harness's 60 s hook timeout); it does not read this file. When the hook stops waiting first, the prompt is withdrawn: an answer given after that saves no rule.
 
@@ -643,6 +646,23 @@ proxy_inspect_hosts:
 ```
 
 These YAML fields require a daemon restart. Enabling the listener alone does not route a client or give it CA trust.
+
+### `brokered_secrets` (List)
+
+Optional host-bound credential substitution for inspected HTTPS traffic. Each entry binds an opaque placeholder of at least 16 characters starting with `sa_tok_` to an owner-only secret file, such as mode `0600`, and a list of allowed destination hosts.
+
+```yaml
+brokered_secrets:
+  - name: github-api
+    placeholder: sa_tok_github_api_placeholder
+    secret_file: /absolute/path/to/github.token
+    allowed_hosts:
+      - api.github.com
+```
+
+Changes require a daemon restart. Use [inspect-mode routing](#routing-modes) with a client that trusts the proxy CA. The broker adds its allowed hosts to the inspection list. It substitutes placeholders in request header values only when the request authority matches an allowed, verified HTTPS destination.
+
+For inspected requests, the broker checks headers, the raw query, and a bounded sample of the captured body for registered placeholders. A match on a disallowed host returns `403`. An invalid broker entry disables the broker at startup and the proxy logs the error.
 
 ### Proxy authentication
 

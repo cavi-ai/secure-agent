@@ -60,7 +60,7 @@ worker from other processes already running as that user.
 
 ## Monitor local inference
 
-Open **Monitoring → Local inference activity**, or run:
+Open **Rules & Secrets → Local inference activity** (also reachable from **Monitoring**), or run:
 
 ```sh
 secure-agent local-inference --json

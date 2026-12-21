@@ -78,6 +78,8 @@ Screenshots use synthetic demonstration data.
 |---|---|
 | Review findings and incidents, tune alerts, inspect session history | [Console and CLI](docs/USAGE.md) |
 | Gate sensitive file access, register secrets, inspect routed payloads | [File and egress protection](docs/PROTECTION.md) |
+| Sandbox agent runs and pin stdio MCP tool catalogs | [Session sandbox and MCP Shield](docs/PROTECTION.md#session-sandbox-and-mcp-shield) |
+| Compare session changes with signed CI results | [Project integrity](docs/PROJECT_INTEGRITY.md) |
 | Inspect session memory/CPU and configure resource budgets | [Resources](docs/USAGE.md#manage-session-resources) |
 | Find worktrees, review cleanup and track reclaimed disk space | [Worktrees and cleanup](docs/USAGE.md#manage-worktrees-and-disk-space) |
 | Run private MLX analysis or harden existing local model servers | [Local model protection](docs/LOCAL_MODELS.md) |
