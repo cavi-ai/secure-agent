@@ -905,6 +905,17 @@ function sessionCountStrip(groups, coverage) {
   return parts.join(' · ');
 }
 
+function harnessCoverageStatusSuffix(seen, active) {
+  return ` — seeing ${seen}/${active} ${active === 1 ? 'harness' : 'harnesses'}`;
+}
+
+function harnessCoverageTitle(seen, active) {
+  if (seen === 0) {
+    return 'The daemon is running but seeing no harness activity — hooks may not be registered';
+  }
+  return `${seen} of ${active} running ${active === 1 ? 'harness has' : 'harnesses have'} attributed activity`;
+}
+
 // harnessPillsHTML: one toggle pill per harness, shared by the Sessions and
 // Agents filter rows. harnesses[key] === false renders the pill off.
 function harnessPillsHTML(keys, harnesses) {

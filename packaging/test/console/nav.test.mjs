@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -378,4 +378,26 @@ test('returning to a pending System report resumes bounded followup after its hi
   controller.worktreesState.report = {removals:{path:{state:'running'}}};
   runtime.switchTab('system/worktrees'); runtime.switchTab('system/resources');
   assert.equal(timers.size, 0, 'running removals in a report set no timer');
+});
+
+test('every menubar openDashboard(tab:) literal resolves to an active console panel', () => {
+  const menubarDir = path.resolve(webDist, '../../../../menubar/Sources/SecureAgentMenubar');
+  const html = readFileSync(path.join(webDist, 'index.html'), 'utf8');
+  const targets = [];
+  for (const name of readdirSync(menubarDir).filter(f => f.endsWith('.swift')).sort()) {
+    const src = readFileSync(path.join(menubarDir, name), 'utf8');
+    for (const m of src.matchAll(/openDashboard\([^)]*\btab:\s*"([^"]+)"/g)) {
+      targets.push({ name, target: m[1] });
+    }
+  }
+  assert.ok(targets.length >= 4, `expected at least 4 openDashboard(tab:) literals, found ${targets.length}`);
+  for (const { name, target } of targets) {
+    assert.equal(isConsoleRoute(target), true, `${name}: "${target}" is not a valid console route`);
+    const resolved = resolveConsoleRoute(target);
+    if (target.includes('/')) {
+      assert.equal(resolved.sub, target.split('/')[1], `${name}: "${target}" sub-route mismatch`);
+    }
+    const panelId = resolved.tab === 'protection' ? 'tab-egress' : `tab-${resolved.tab}`;
+    assert.ok(html.includes(`id="${panelId}"`), `${name}: "${target}" missing panel #${panelId} in index.html`);
+  }
 });

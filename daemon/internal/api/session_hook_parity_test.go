@@ -40,6 +40,7 @@ func TestHookOutcomesAcrossHarnessesReachSessionAPI(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	scanner := collect.NewTranscriptScanner(b, []string{path})
+	scanner.TailInterval = 20 * time.Millisecond
 	scanner.OffsetStatePath = filepath.Join(root, "offsets.json")
 	ready := make(chan struct{}, 1)
 	scanner.OnCheckpointWrite = func(err error) {

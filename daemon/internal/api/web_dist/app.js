@@ -1598,7 +1598,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // monitor saying how many running harnesses it is actually seeing.
     let statusLine = s.running ? 'Daemon Active' : 'Disconnected';
     if (s.running && s.coverage && s.coverage.harnesses_active > 0) {
-      statusLine += ` — seeing ${s.coverage.harnesses_seen}/${s.coverage.harnesses_active} harnesses`;
+      statusLine += harnessCoverageStatusSuffix(s.coverage.harnesses_seen, s.coverage.harnesses_active);
     }
     document.getElementById('status-text').textContent = statusLine;
     if (chip) chip.className = 'status-chip ' + (s.running ? 'active' : 'down');
@@ -1623,9 +1623,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cov.hidden = false;
         cov.textContent = `seeing ${seen}/${act}`;
         cov.className = 'ss-chip ' + (seen === 0 ? 'blind' : seen < act ? 'partial' : 'ok');
-        cov.title = seen === 0
-          ? 'The daemon is running but seeing no harness activity — hooks may not be registered'
-          : `${seen} of ${act} running harnesses have attributed activity`;
+        cov.title = harnessCoverageTitle(seen, act);
       } else {
         cov.hidden = true;
       }

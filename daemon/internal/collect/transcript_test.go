@@ -982,3 +982,58 @@ func TestTranscriptCheckpointRetriesWithoutNewActivity(t *testing.T) {
 		}
 	}
 }
+
+func TestTranscriptScannerExportedTailInterval(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := bus.New(4)
+	defer b.Close()
+	sub := b.Subscribe()
+	ts := NewTranscriptScanner(b, []string{path})
+	ts.TailInterval = 20 * time.Millisecond
+	ts.OffsetStatePath = filepath.Join(dir, "offsets.json")
+	ready := make(chan struct{}, 1)
+	ts.OnCheckpointWrite = func(err error) {
+		if err == nil {
+			select {
+			case ready <- struct{}{}:
+			default:
+			}
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ts.Run(ctx) }()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("scanner did not stop")
+		}
+	}()
+	select {
+	case <-ready:
+	case <-time.After(time.Second):
+		t.Fatal("scanner did not seed file")
+	}
+	line := `{"tool":"Bash","session_id":"fast-tail","pid":42}` + "\n"
+	start := time.Now()
+	if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-sub:
+		if got.SessionID != "fast-tail" {
+			t.Fatalf("event=%+v", got)
+		}
+		if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
+			t.Fatalf("TailInterval was not honored: elapsed %v", elapsed)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("scanner did not emit line within 500ms under TailInterval=20ms")
+	}
+}

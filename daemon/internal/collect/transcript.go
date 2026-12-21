@@ -75,6 +75,9 @@ type TranscriptScanner struct {
 	// lines appended while the daemon was down are never read.
 	OffsetStatePath string
 
+	// TailInterval, when > 0, overrides the default 1s tail cadence.
+	TailInterval time.Duration
+
 	// OnCheckpointWrite reports each configured checkpoint save attempt.
 	// Nil errors mean the atomic replacement succeeded; failed saves remain
 	// dirty and retry on the existing save cadence without stopping collection.
@@ -384,7 +387,10 @@ func parsePluginLine(line string) (event.Event, bool) {
 func (ts *TranscriptScanner) Run(ctx context.Context) error {
 	offsets := ts.loadOffsets()
 
-	tailEvery := ts.tailEvery
+	tailEvery := ts.TailInterval
+	if tailEvery <= 0 {
+		tailEvery = ts.tailEvery
+	}
 	if tailEvery <= 0 {
 		tailEvery = tailInterval
 	}
