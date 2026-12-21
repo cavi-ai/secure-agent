@@ -58,7 +58,7 @@ struct OnboardingView: View {
                     }
                     if let error = setup.lastError {
                         Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.callout).foregroundStyle(.red)
+                            .font(.callout).foregroundStyle(Color.bad)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -68,9 +68,8 @@ struct OnboardingView: View {
             footer.padding(.horizontal, 24).padding(.vertical, 14)
         }
         .frame(minWidth: 520, minHeight: 580)
-        .background(Color.appSurface)
+        .background(Color.windowBackground)
         .tint(Color.brand)
-        .preferredColorScheme(.dark)
         .task {
             guard refreshAutomatically else { return }
             await setup.refreshState()
@@ -130,7 +129,7 @@ struct OnboardingView: View {
             monitorStatus
             if !setup.isBundled {
                 Text("Use the packaged Secure Agent app to install hooks.")
-                    .font(.callout).foregroundStyle(.orange)
+                    .font(.callout).foregroundStyle(Color.warn)
             }
             Button("View Status") { flow.stage = .result }
                 .accessibilityIdentifier("setup.skip-check")
@@ -158,7 +157,7 @@ struct OnboardingView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
                 }
                 if let failure = setup.hookSelfTestFailure, setup.hookSelfTestHarness == selectedHarness {
-                    Text(failure).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    Text(failure).font(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
                 }
             }
             monitorStatus
@@ -206,7 +205,7 @@ struct OnboardingView: View {
                 let sessions = state.sessions.filter { $0.harness == selectedHarness }
                 if !state.daemonAvailable || state.sessionsUnavailable {
                     Label("Current session observations are unavailable. Recheck the monitor, then refresh. Retained results do not establish current coverage.", systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.orange)
+                        .font(.callout).foregroundStyle(Color.warn)
                 } else if sessions.isEmpty {
                     Text("No session observed for \(harnessTitle) yet. Run the sample task, then refresh. If it is still missing, check the selected harness in Setup and its supported observation path.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -248,7 +247,7 @@ struct OnboardingView: View {
                     Button("Open Settings…") { SettingsWindowController.shared.show() }
                 }
                 if let error = appState.lastError {
-                    Text(error).font(.callout).foregroundStyle(.orange)
+                    Text(error).font(.callout).foregroundStyle(Color.warn)
                 }
                 Text("A passed hook check confirms its manual round trip. These session observations cover only recorded activity; they do not establish complete protection.")
                     .font(.caption).foregroundStyle(.secondary)

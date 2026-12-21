@@ -38,7 +38,6 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: hosting)
         window.title = "Secure Agent Settings"
-        window.appearance = NSAppearance(named: .darkAqua)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.setContentSize(NSSize(width: 860, height: 640))
         window.contentMinSize = NSSize(width: 760, height: 520)
@@ -118,10 +117,10 @@ enum SettingsTab: Hashable, CaseIterable {
         switch self {
         case .fileGuard: .blue
         case .firewall: .indigo
-        case .notifications: .red
-        case .exceptions: .orange
+        case .notifications: .bad
+        case .exceptions: .warn
         case .providers: .teal
-        case .telemetry: .green
+        case .telemetry: .ok
         case .chat: .brand
         case .analysis: .purple
         case .traffic: .cyan
@@ -221,9 +220,8 @@ struct SettingsView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 520)
-        .background(Color.appSurface)
+        .background(Color.windowBackground)
         .tint(Color.brand)
-        .preferredColorScheme(.dark)
         .sheet(item: $ruleEdit) { edit in
             ProtectionRuleEditor(edit: edit, settings: protection) { state.refresh() }
         }
@@ -509,7 +507,7 @@ struct SettingsView: View {
             Section {
                 SettingsStatusCard(
                     symbol: "bell.badge.fill",
-                    tint: .red,
+                    tint: .bad,
                     headline: custom == 0 ? "Critical flags only" : "Critical flags, plus \(custom) custom choice\(custom == 1 ? "" : "s")",
                     detail: "Every other flag waits quietly in the menu bar and the web console."
                 )
@@ -608,7 +606,7 @@ struct SettingsView: View {
                 }
             }
             if let err = setup.lastError {
-                Text(err).foregroundStyle(.red).font(.caption)
+                Text(err).foregroundStyle(Color.bad).font(.caption)
             }
         }
         .formStyle(.grouped)
@@ -686,7 +684,7 @@ struct SettingsView: View {
     @ViewBuilder
     var setupError: some View {
         if let err = setup.lastError {
-            Text(err).foregroundStyle(.red).font(.caption)
+            Text(err).foregroundStyle(Color.bad).font(.caption)
         }
     }
 
@@ -1091,9 +1089,9 @@ struct SettingsView: View {
         case .checking:
             Label("Checking…", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary)
         case .upToDate(let msg):
-            Label(msg, systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+            Label(msg, systemImage: "checkmark.circle").font(.caption).foregroundStyle(Color.ok)
         case .available(let v):
-            Label("Update available: \(v)", systemImage: "arrow.down.circle").font(.caption).foregroundStyle(.orange)
+            Label("Update available: \(v)", systemImage: "arrow.down.circle").font(.caption).foregroundStyle(Color.warn)
         case .downloading:
             Label("Downloading & verifying…", systemImage: "arrow.down.doc").font(.caption).foregroundStyle(.secondary)
         case .installing:
@@ -1101,7 +1099,7 @@ struct SettingsView: View {
         case .nightlyRunning:
             Label("Building from origin/main…", systemImage: "hammer").font(.caption).foregroundStyle(.secondary)
         case .error(let msg):
-            Label(msg, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+            Label(msg, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Color.bad)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1148,7 +1146,7 @@ struct ESFileTelemetryCard: View {
             }
             if stage == .needsGrant || stage == .needsRegrant {
                 Label(ESStage.grantInstruction, systemImage: "cursorarrow.click.2")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.caption).foregroundStyle(Color.warn)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1430,7 +1428,7 @@ enum ESStage: CaseIterable {
         switch self {
         case .wrongLocation, .legacyInstalled, .notFound: return .warn
         case .notRegistered: return .secondary
-        case .requiresApproval, .needsGrant, .needsRegrant: return .orange
+        case .requiresApproval, .needsGrant, .needsRegrant: return .warn
         case .active: return .ok
         }
     }

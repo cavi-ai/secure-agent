@@ -314,7 +314,7 @@ extension SettingsView {
                                         if r.recommended == true {
                                             Text("Recommended").font(.caption2.weight(.semibold))
                                                 .padding(.horizontal, 5).padding(.vertical, 1)
-                                                .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                                                .background(Capsule().fill(Color.brand.opacity(0.18)))
                                         }
                                     }
                                     Text((r.source == "installed" ? "On your server · " : "Managed · ") + r.note)

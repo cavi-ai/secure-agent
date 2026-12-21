@@ -123,7 +123,7 @@ struct OnboardingOptionsView: View {
                     }
                     if setup.advisorEnabled {
                         Label("Advisor enabled", systemImage: "checkmark.circle.fill")
-                            .font(.callout).foregroundStyle(.green)
+                            .font(.callout).foregroundStyle(Color.ok)
                         Button("Disable Advisor") { setup.setAdvisorEnabled(false) }
                     } else if let r = discovery.recommended {
                         Button("Use recommended") { setup.applyRecommendation(r) }

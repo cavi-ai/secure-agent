@@ -19,7 +19,7 @@ extension SettingsView {
             Section {
                 SettingsStatusCard(
                     symbol: "eye.slash",
-                    tint: .orange,
+                    tint: .warn,
                     headline: mutes.isEmpty ? "Nothing muted"
                         : "\(mutes.count) muted rule and host pair\(mutes.count == 1 ? "" : "s")",
                     detail: mutes.isEmpty
