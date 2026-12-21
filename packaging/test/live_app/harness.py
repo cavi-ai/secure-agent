@@ -111,15 +111,12 @@ class LiveAppHarness:
 
         alpha = self.repos_dir / "repo-alpha"
         _init_repo(alpha)
-        self.receipt_key = self.root / "fixture-key.pem"
-        subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", self.receipt_key], check=True)
-        public = subprocess.check_output(["openssl", "pkey", "-in", self.receipt_key, "-pubout", "-outform", "DER"])
         # Enrolled checkout without a CI journal must never show a pass.
         policy = [{
             "root": str(alpha.resolve()), "project_id": "alpha", "worktree_id": "primary",
             "policy_id": "checks-v1", "journal": str((self.root / "ci.jsonl").resolve()),
             "receipt_archive": str((self.root / "archive.jsonl").resolve()),
-            "public_key": base64.b64encode(public[-32:]).decode("ascii"),
+            "public_key": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
             "required": [{"id": "unit", "definition_id": "suite-v1",
                           "environment_id": "runner", "tests": ["first", "second"]}],
         }]
@@ -188,6 +185,12 @@ worktrees:
         """Sign the two test fixture outcomes with the real producer and retain both."""
         producer = self.root / "secure-agent-receipt"
         subprocess.run(["go", "build", "-o", producer, "./daemon/cmd/secure-agent-receipt"], cwd=REPO_ROOT, check=True)
+        key = self.root / "fixture-key.pem"
+        # Public RFC 8032 test vector 1 seed in PKCS#8. For this fixture only.
+        key_der = bytes.fromhex("302e020100300506032b657004220420"
+                                "9d61b19deffd5a60ba844af492ec2cc4"
+                                "4449c5697b326919703bac031cae7f60")
+        key.write_bytes(b"-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(key_der) + b"\n-----END PRIVATE KEY-----\n")
         alpha = self.repos_dir / "repo-alpha"
         assert not _run_git(alpha, "status", "--porcelain"), "Expected a clean retry candidate"
         head = _run_git(alpha, "rev-parse", "HEAD")
@@ -200,7 +203,7 @@ worktrees:
                 "conclusion": "passed", "passed": ["first"] if attempt == 1 else ["first", "second"],
                 "skipped": ["second"] if attempt == 1 else [], "failed": [],
             }
-            subprocess.run([producer, self.receipt_key, self.root / "ci.jsonl"],
+            subprocess.run([producer, key, self.root / "ci.jsonl"],
                            input=json.dumps(receipt), text=True, check=True)
         subprocess.run([producer, "retain", (self.root / "integrity.json").resolve(), "primary"], check=True)
 

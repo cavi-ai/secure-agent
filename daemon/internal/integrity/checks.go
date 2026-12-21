@@ -266,13 +266,19 @@ func check(q Requirement, head string, runs []Receipt, now time.Time, claims []C
 	// Keep the journal's append order as the tie-breaker for equal finish times.
 	slices.SortStableFunc(matching, func(a, b *Receipt) int { return a.Finished.Compare(b.Finished) })
 	last := len(matching) - 1
-	current, reason := attemptResult(q, c, matching[last], now, claims)
+	latest := matching[last]
+	current, reason := attemptResult(q, c, latest, claims)
+	if !now.Before(latest.Expires) {
+		// Counts and reports still describe the completed attempt.
+		current.Freshness, current.Result, current.Claim = "stale", c.Result, c.Claim
+		reason = "check_expired"
+	}
 	current.Omitted = max(0, last-maxPrevious)
 	for i := last - 1; i >= current.Omitted; i-- {
 		r := matching[i]
 		// A previous result describes what happened at completion. It can
 		// never supply a current decision or replace an expired latest run.
-		prior, _ := attemptResult(q, c, r, r.Finished, claims)
+		prior, _ := attemptResult(q, c, r, claims)
 		current.Previous = append(current.Previous, PriorAttempt{
 			Run: prior.Run, Attempt: prior.Attempt, Finished: r.Finished, Result: prior.Result,
 			Passed: prior.Passed, Failed: prior.Failed, Skipped: prior.Skipped, Reports: prior.Reports,
@@ -294,12 +300,8 @@ type PriorAttempt struct {
 	Reports  []AttemptReport `json:"reports,omitempty"`
 }
 
-func attemptResult(q Requirement, c Check, r *Receipt, now time.Time, claims []Claim) (Check, string) {
+func attemptResult(q Requirement, c Check, r *Receipt, claims []Claim) (Check, string) {
 	c.Run, c.Attempt, c.Source, c.Expires, c.Finished = r.Run, r.Attempt, "trusted_ci", &r.Expires, &r.Finished
-	if !now.Before(r.Expires) {
-		c.Freshness = "stale"
-		return c, "check_expired"
-	}
 	c.Freshness = "current"
 	outcomes := map[string]string{}
 	for state, ids := range map[string][]string{"pass": r.Passed, "fail": r.Failed, "skip": r.Skipped} {

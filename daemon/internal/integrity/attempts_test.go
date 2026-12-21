@@ -33,6 +33,11 @@ func TestIntegrityCorrectionRequiresLaterMatchingEvidence(t *testing.T) {
 	if got.Claim != "supported" || !got.Reports[1].Correction || got.Reports[0].Assessment != "contradicted" {
 		t.Fatal(got)
 	}
+	expired, reason := check(q, "head", []Receipt{r}, r.Expires, []Claim{accurate, conflict})
+	if reason != "check_expired" || expired.Freshness != "stale" || expired.Result != "missing" || expired.Claim != "absent" ||
+		expired.Passed != 2 || len(expired.Reports) != 2 || expired.Reports[0].Assessment != "contradicted" || !expired.Reports[1].Correction {
+		t.Fatalf("expired attempt lost its evidence or counted as current: %+v (%s)", expired, reason)
+	}
 	if _, ok := ParseClaim("If 2 passed, 0 failed, 0 skipped in unit run job attempt 1.", now); ok {
 		t.Fatal("conditional statement matched")
 	}

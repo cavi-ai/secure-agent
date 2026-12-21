@@ -46,6 +46,13 @@ test('integrity exposes skipped tests and never reuses stale passes', () => {
   assert.doesNotMatch(ctx.sessionOutcomesHTML(data), /Required checks passed/);
   record.gaps = ['archive_mismatch'];
   assert.match(ctx.sessionOutcomesHTML(data), /Receipt archive unavailable or out of sync/);
+  Object.assign(check, {result:'missing', freshness:'stale', finished_at:at, expires_at:at, claim:'absent', reports:[
+    {passed:214, failed:0, skipped:0, assessment:'supported', correction:true},
+  ]});
+  Object.assign(record, {decision:'unverified', gaps:['check_expired']});
+  const expired = ctx.sessionOutcomesHTML(data);
+  for (const text of ['Verification expired', '214 of 214 passed', 'Correction · 214 passed']) assert.ok(expired.includes(text), text);
+  assert.doesNotMatch(expired, /Required checks passed/);
 });
 
 test('a passing retry keeps the previous report, correction and test counts in the same check', () => {

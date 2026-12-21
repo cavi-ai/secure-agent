@@ -1134,7 +1134,7 @@ function projectIntegrityHTML(value, state) {
       checks.every(c => c.source === 'trusted_ci' && c.result === 'passed' && c.claim !== 'contradicted' && c.freshness === 'current' && Date.parse(c.expires_at) > Date.now());
     const title = stale ? 'Refresh required' : record.decision === 'review' ? 'Review required' : verified ? 'Required checks passed' : 'Unverified';
     const rows = checks.map(c => html`<details data-session-part="integrity-check:${record.id}:${c.id}">
-      <summary>${c.id} · ${c.result === 'missing' ? 'No current result' : `${c.passed} of ${c.required} passed`}${c.failed ? ` · ${c.failed} failed` : ''}${c.skipped ? ` · ${c.skipped} skipped` : ''}${c.previous_attempts?.length ? ` · ${c.previous_attempts.length + 1 + (c.omitted_attempts || 0)} attempts` : ''}</summary>
+      <summary>${c.id} · ${c.result === 'missing' && !c.finished_at ? 'No current result' : `${c.passed} of ${c.required} passed`}${c.failed ? ` · ${c.failed} failed` : ''}${c.skipped ? ` · ${c.skipped} skipped` : ''}${c.previous_attempts?.length ? ` · ${c.previous_attempts.length + 1 + (c.omitted_attempts || 0)} attempts` : ''}</summary>
       <p>${c.definition_id} · ${c.environment_id}</p>
       ${raw(c.run_id ? html`<p>Run ${c.run_id} · attempt ${c.attempt}</p>` : '')}
       ${raw(c.claim === 'contradicted' && !c.reports?.length ? '<p>Reported result conflicts with this attempt</p>' : '')}
