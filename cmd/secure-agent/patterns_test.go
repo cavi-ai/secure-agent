@@ -61,18 +61,26 @@ func TestPatternsCountSessionsAcrossProjects(t *testing.T) {
 }
 
 func TestPatternsModelCoverage(t *testing.T) {
-	for _, tc := range []struct{ models, want string }{
-		{`[{"model":"first","calls":1},{"model":"second","calls":1}]`, "mixed"},
-		{`[{"model":"first","calls":1}]`, "unknown"},
-		{`[{"model":"local/path","calls":2}]`, "unknown"},
-		{`[]`, "unknown"},
+	for _, tc := range []struct{ provider, models, want string }{
+		{"", `[{"model":"first","calls":1},{"model":"second","calls":1}]`, "mixed"},
+		{"", `[{"model":"first","calls":1}]`, "unknown"},
+		{"", `[{"model":"local/path","calls":2}]`, "unknown"},
+		{"", `[]`, "unknown"},
+		{"openrouter", `[{"model":"z-ai/glm-5.3-flash","calls":2}]`, "z-ai/glm-5.3-flash"},
+		{"anthropic", `[{"model":"anthropic/claude-sonnet-4-5","calls":2}]`, "anthropic/claude-sonnet-4-5"},
+		{"anthropic", `[{"model":"local/path","calls":2}]`, "unknown"},
+		{"ollama", `[{"model":"ollama/path","calls":2}]`, "unknown"},
+		{"openrouter", `[{"model":"/home/model","calls":2}]`, "unknown"},
+		{"openrouter", `[{"model":"C:/model","calls":2}]`, "unknown"},
+		{"openrouter", `[{"model":"vendor/workspace/model","calls":2}]`, "unknown"},
 	} {
 		var x sessionEvidence
 		if err := json.Unmarshal([]byte(`{"model_calls":2,"evidence":{"events":{"available":true}},"models":`+tc.models+`}`), &x); err != nil {
 			t.Fatal(err)
 		}
+		x.Provider = tc.provider
 		if m := x.observedModel(); m != tc.want {
-			t.Fatalf("%s: %s", tc.models, m)
+			t.Fatalf("%s %s: got %q, want %q", tc.provider, tc.models, m, tc.want)
 		}
 		x.Evidence.Events.AtLimit = true
 		if x.observedModel() != "unknown" {

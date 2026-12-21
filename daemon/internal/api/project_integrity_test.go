@@ -296,8 +296,9 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 	if err := st.UpsertSession(second); err != nil {
 		t.Fatal(err)
 	}
+	const modelID = "z-ai/glm-5.3-flash"
 	for _, s := range []model.Session{sess, second} {
-		st.PutEvent(event.Event{Kind: event.KindModelCall, SessionID: s.ID, TS: s.StartedAt, Model: "example-model"})
+		st.PutEvent(event.Event{Kind: event.KindModelCall, SessionID: s.ID, TS: s.StartedAt, Model: modelID, Provider: "openrouter"})
 	}
 	disagreement, ok := integrity.ParseClaim("All 2 required tests failed in unit run build attempt 3.", time.Now().UTC())
 	if !ok {
@@ -325,10 +326,10 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 		}
 		return output
 	}
-	if b := patterns(); !bytes.Contains(b, []byte("Model example-model · 2/2 sessions with conflicts · 1 corrected · 1 unresolved · recurring")) {
+	if b := patterns(); !bytes.Contains(b, []byte("Model "+modelID+" · 2/2 sessions with conflicts · 1 corrected · 1 unresolved · recurring")) {
 		t.Fatalf("missing recurring conflict: %s", b)
 	}
-	if b := patterns("--json", "--limit", "1"); !bytes.Contains(b, []byte(`"more_sessions":true`)) || bytes.Contains(b, []byte(`"recurring":true`)) {
+	if b := patterns("--json", "--limit", "1"); !bytes.Contains(b, []byte(`"more_sessions":true`)) || !bytes.Contains(b, []byte(`"`+modelID+`":`)) || bytes.Contains(b, []byte(`"recurring":true`)) {
 		t.Fatalf("one session cannot recur: %s", b)
 	}
 	write(p.Journal, []byte("{}"))
@@ -336,7 +337,7 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 		t.Fatalf("tampering accepted %s", b)
 	}
 	verify(head, "5", false)
-	if b := patterns("--json"); !bytes.Contains(b, []byte(`"unavailable":2`)) || bytes.Contains(b, []byte("example-model")) {
+	if b := patterns("--json"); !bytes.Contains(b, []byte(`"unavailable":2`)) || bytes.Contains(b, []byte(modelID)) {
 		t.Fatalf("tampered evidence counted: %s", b)
 	}
 }

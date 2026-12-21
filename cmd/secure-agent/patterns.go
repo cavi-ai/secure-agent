@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cavi-ai/secure-agent/daemon/project"
@@ -46,11 +47,31 @@ type patternSession struct {
 }
 
 var patternLabel = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:@-]{0,95}$`)
+var modelNamespace = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 func newPatternReport() patternReport {
 	return patternReport{
 		Version: 1, ByHarness: map[string]*patternCounts{}, ByModel: map[string]*patternCounts{},
 		ByProject: map[string]*patternCounts{}, Conflicts: []patternSession{},
+	}
+}
+
+func validPatternModel(model, provider string) bool {
+	if patternLabel.MatchString(model) {
+		return true
+	}
+	namespace, name, ok := strings.Cut(model, "/")
+	if !ok || len(model) > 96 || !modelNamespace.MatchString(namespace) || !patternLabel.MatchString(name) {
+		return false
+	}
+	switch provider {
+	case "openrouter":
+		// OpenRouter qualifies models by their publisher.
+		return true
+	case "anthropic", "openai", "google", "gemini", "mistral", "xai", "bedrock", "azure":
+		return namespace == provider
+	default:
+		return false
 	}
 }
 
@@ -60,7 +81,7 @@ func (x sessionEvidence) observedModel() string {
 	}
 	remaining := x.ModelCalls
 	for _, m := range x.Models {
-		if m.Calls <= 0 || m.Calls > remaining || !patternLabel.MatchString(m.Model) {
+		if m.Calls <= 0 || m.Calls > remaining || !validPatternModel(m.Model, x.Provider) {
 			return "unknown"
 		}
 		remaining -= m.Calls
