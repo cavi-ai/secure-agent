@@ -166,3 +166,19 @@ test('reviewedAfterOptimistic: reviewed ids leave the live lists, patterns drop 
   assert.equal(next.posture.needs_you, 1);
   assert.equal(t.flags.length, 3, 'the saved snapshot is untouched');
 });
+
+test('incident cards show distinct secret, target, count, and session chips', () => {
+  const inc = {
+    id: 'inc-1', rule: 'secret-in-transcript', agent: 'codex', risk: 'HIGH',
+    subject: '/work/repo/transcript.jsonl', aggregate_count: 4, session_id: 'abcdef123456',
+    timestamp: '2026-12-20T17:19:00Z', rotate_list: [{ name: 'GitHub token' }],
+    workflow: { status: 'open' },
+  };
+  const item = { kind: 'incident', priority: 2, id: 'inc-1', title: 'OPEN INCIDENT' };
+  const { ctx, sa } = load({}, { incidents: [inc] });
+  const row = needRow(ctx, sa, { ...item, group: group([item]) });
+  assert.match(row, /data-chip-kind="secret">GitHub token</);
+  assert.match(row, /data-chip-kind="target"[^>]*>transcript\.jsonl</);
+  assert.match(row, /data-chip-kind="count">4×</);
+  assert.match(row, /data-chip-kind="session">session abcdef12</);
+});

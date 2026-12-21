@@ -136,6 +136,8 @@ async function findingActAllowHost(s, agent, host) {
   }), {
     ok: async () => {
       toast(`Allowlisted ${host} for ${agent}`, 'success');
+      const allowFold = typeof document !== 'undefined' && document.querySelector('#firewall-container details[data-key="allowlist-fold"]');
+      if (allowFold) allowFold.open = true;
       cardNote(findingActAllowRowSel(s, agent, host), '.mute-row', 'firewall-container', 'allowlisted');
       await refetch();
       drawer.refill();

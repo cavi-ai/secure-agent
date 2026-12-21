@@ -438,11 +438,20 @@ test('recentWorkRowHTML shows live metrics and badges, and binds Terminate to a 
     uninspected: [{ session_id: 'live-1', host: 'example.invalid' }],
   };
   const liveHTML = ctx.recentWorkRowHTML(session, telemetry);
-  assert.ok(liveHTML.includes('<span class="session-daily-metrics">256 MB · 12.5% CPU</span>'), liveHTML);
+  assert.ok(liveHTML.includes('<span class="session-daily-metrics metric-pill" data-mem-tier="normal">256 MB</span>'), liveHTML);
+  assert.ok(liveHTML.includes('<span class="metric-pill" data-cpu-pill="true">12.5% CPU</span>'), liveHTML);
   assert.ok(liveHTML.includes('<span class="session-daily-proxy" data-proxy="uninspected">Uninspected</span>'), liveHTML);
   const refusedOnly = ctx.recentWorkRowHTML(session, { ...telemetry, uninspected: [{ session_id: 'other', pid: 4242 }] });
   assert.ok(!refusedOnly.includes('session-daily-proxy'), refusedOnly);
   assert.ok(liveHTML.includes(`data-action="kill" data-pid="4242" data-started="${started}" data-family="codex" data-session="live-1" aria-label="Terminate ${E} · PID 4242"`), liveHTML);
+
+  const highMemHTML = ctx.recentWorkRowHTML({ ...session, branch: '' }, {
+    ...telemetry,
+    status: { agents: [root], trees: [{ root, rss_bytes: 5 * 1024 * 1024 * 1024, cpu_percent: 0 }] },
+  });
+  assert.ok(highMemHTML.includes('data-mem-tier="high"'), highMemHTML);
+  assert.ok(!highMemHTML.includes('data-cpu-pill'), highMemHTML);
+  assert.ok(!highMemHTML.includes('Branch not recorded'), highMemHTML);
 
   const idleHTML = ctx.recentWorkRowHTML({ id: 'idle-1', repo: 'app', branch: 'main', harness: 'codex', status: 'idle', root_pid: 5151 }, telemetry);
   assert.ok(!idleHTML.includes('session-daily-proxy'), idleHTML);
@@ -452,7 +461,7 @@ test('recentWorkRowHTML shows live metrics and badges, and binds Terminate to a 
   assert.ok(!ctx.recentWorkRowHTML({ ...session, root_started_at: '2026-10-14T11:30:00.123456788Z' }, telemetry).includes('data-action="kill"'));
 
   const endedHTML = ctx.recentWorkRowHTML({ ...session, status: 'ended' }, telemetry);
-  assert.ok(!endedHTML.includes('session-daily-metrics'), endedHTML);
+  assert.ok(!endedHTML.includes('metric-pill'), endedHTML);
   assert.ok(!endedHTML.includes('session-daily-proxy'), endedHTML);
   assert.ok(!endedHTML.includes('data-action="kill"'), endedHTML);
 });

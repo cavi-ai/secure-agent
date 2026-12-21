@@ -1407,6 +1407,8 @@
       openTab('sessions/board');
       openTab('egress');
       openTab('policy');
+      openTab('protection/firewall');
+      openTab('models');
       openTab('protection/sources');
       openTab('protection/audit');
       openTab('home');
@@ -2575,14 +2577,18 @@
   }
   // Auto-action: demote a blocking rule — it must flip back to Promote.
   if (scenarios.has('demotedemo')) {
-    // The firewall rule list lives in Protection / Rules.
-    setTimeout(() => openTab('protection/rules'), 1500);
+    // The firewall rule list lives in Protection / Firewall & Sandbox.
+    setTimeout(() => openTab('protection/firewall'), 1500);
     setTimeout(() => document.querySelector('[data-action="demote"][data-rule="aws-key"]').click(), 4000);
   }
   // Auto-action: remove an allowlist entry — the row must leave the list.
   if (scenarios.has('allowlistdemo')) {
-    setTimeout(() => openTab('protection/rules'), 1500);
-    setTimeout(() => document.querySelector('[data-action="allowlist-remove"]').click(), 4000);
+    setTimeout(() => openTab('protection/firewall'), 1500);
+    setTimeout(() => {
+      const af = document.querySelector('#firewall-container details[data-key="allowlist-fold"]');
+      if (af) af.open = true;
+      document.querySelector('[data-action="allowlist-remove"]').click();
+    }, 4000);
   }
 
   // Quiet machine: no sessions and no agents — the rail's empty state. The
@@ -2784,7 +2790,7 @@
         + `open=${d && d.open ? 1 : 0} rebuilt=${d && d.dataset.before ? 0 : 1}`;
     };
     let focusedPromote = null;
-    setTimeout(() => openTab('protection/rules'), 1500);
+    setTimeout(() => openTab('protection/firewall'), 1500);
     setTimeout(() => {
       stamp('fold-before', probe());
       const d = fold();
@@ -3080,7 +3086,7 @@
   // actdemo: Protection / Rules open, allow the suggested host late enough that the
   // inline note and the toast are still up at dump time (4s each).
   if (scenarios.has('actdemo')) {
-    setTimeout(() => openTab('protection/rules'), 4000);
+    setTimeout(() => openTab('protection/firewall'), 4000);
     setTimeout(() => document.querySelector('.fw-suggestion [data-action="allow-host"]').click(), 9000);
   }
   // detailsprobe (with explaindemo): flag-2 raised seconds ago; Findings

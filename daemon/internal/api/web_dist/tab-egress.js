@@ -19,6 +19,27 @@ function renderFirewall() {
   const anyBlock = rules.some(r => stats[r].mode === 'block');
   badge.textContent = anyBlock ? 'enforcing' : 'monitor';
   badge.className = 'badge' + (anyBlock ? ' badge-ok' : '');
+  const monitorVendors = monitorVendorKeyIDs(stats);
+  const shieldBtn = document.getElementById('btn-active-shield');
+  if (shieldBtn) {
+    const hasVendorRules = rules.some(r => stats[r].type === 'vendor-key');
+    if (!hasVendorRules) {
+      shieldBtn.disabled = true;
+      shieldBtn.className = 'btn btn-ghost btn-sm';
+      shieldBtn.textContent = 'No vendor-key rules reported';
+      shieldBtn.title = '';
+    } else if (monitorVendors.length === 0) {
+      shieldBtn.disabled = true;
+      shieldBtn.className = 'btn btn-ghost btn-sm active-shield-on';
+      shieldBtn.textContent = 'Vendor keys blocking';
+      shieldBtn.title = 'All vendor-key secret rules are already in block mode';
+    } else {
+      shieldBtn.disabled = false;
+      shieldBtn.className = 'btn btn-primary btn-sm';
+      shieldBtn.textContent = 'Active Shield: block vendor keys';
+      shieldBtn.title = 'Switch all vendor-key secret rules from monitor to block';
+    }
+  }
 
   if (rules.length === 0 && uninspected === 0) {
     container.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-shield"/></svg><span>No egress inspected yet — traffic is scanned as your agents run</span></div>`;
@@ -27,7 +48,7 @@ function renderFirewall() {
   }
 
   const parts = [];
-  const vendor = vendorKeyPromoteHTML(monitorVendorKeyIDs(stats));
+  const vendor = vendorKeyPromoteHTML(monitorVendors);
   if (vendor) parts.push({ key: 'vendor', html: vendor });
   // Egress suggestions: recurring uninspected endpoints the user can approve
   // into the vendor allowlist with one click (drives the blind spot to zero).
@@ -64,22 +85,41 @@ function renderFirewall() {
   if (quiet.length > 0) {
     parts.push({ key: 'rules-quiet', html: html`<details class="fw-fold" data-key="rules-quiet"><summary></summary><div class="fw-fold-rows"></div></details>` });
   }
-  // User-approved (agent, host) allowlist entries — every one reversible.
+  // User-approved (agent, host) allowlist entries — collapsed by default, grouped by agent.
   const allowlist = SA.t.allowlist || [];
   if (allowlist.length > 0) {
-    parts.push({ key: 'allowlist', html: html`<div class="mute-list"><div class="mute-head">Allowed endpoints</div>${allowlist.map(p => raw(html`
-      <div class="mute-row">
-        <span class="mute-pair">${p.host} · ${p.agent}</span>
-        <button class="source-remove" title="Remove — the endpoint goes back to uninspected" data-action="allowlist-remove" data-agent="${p.agent}" data-host="${p.host}"><svg class="icon"><use href="#i-close"/></svg></button>
-      </div>`))}</div>` });
+    parts.push({ key: 'allowlist-fold', html: html`<details class="fw-fold" data-key="allowlist-fold"><summary></summary><div class="fw-fold-rows mute-list"></div></details>` });
   }
   patchList(container, parts, { key: p => p.key, html: p => p.html,
-    hash: p => p.key === 'rules-quiet' ? 'rules-quiet' : p.html,
+    hash: p => (p.key === 'rules-quiet' || p.key === 'allowlist-fold') ? p.key : p.html,
     empty: html`<div class="empty"><svg class="icon"><use href="#i-shield"/></svg><span>No egress inspected yet — traffic is scanned as your agents run</span></div>` });
   const fold = container.querySelector('details[data-key="rules-quiet"]');
   if (fold) {
     fold.querySelector('summary').textContent = `${quiet.length} rule${quiet.length === 1 ? '' : 's'} with no hits in 24 h`;
     patchList(fold.querySelector('.fw-fold-rows'), quiet.map(r => ({ key: r, html: fwRuleHTML(r, stats[r], false) })), { key: p => p.key, html: p => p.html });
+  }
+  const allowFold = container.querySelector('details[data-key="allowlist-fold"]');
+  if (allowFold) {
+    const byAgent = new Map();
+    for (const p of allowlist) {
+      const a = p.agent || 'all';
+      if (!byAgent.has(a)) byAgent.set(a, []);
+      byAgent.get(a).push(p);
+    }
+    const agentCount = byAgent.size;
+    allowFold.querySelector('summary').textContent = `Allowed endpoints (${allowlist.length} across ${agentCount} agent${agentCount === 1 ? '' : 's'})`;
+    const grouped = [...byAgent.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([agent, entries]) => {
+      const rows = entries.map(p => html`
+        <div class="mute-row">
+          <span class="mute-pair"><code>${p.host}</code></span>
+          <button class="source-remove" title="Remove — the endpoint goes back to uninspected" data-action="allowlist-remove" data-agent="${p.agent}" data-host="${p.host}"><svg class="icon"><use href="#i-close"/></svg></button>
+        </div>`).join('');
+      return {
+        key: `allow:${agent}`,
+        html: html`<div class="allowlist-group"><div class="mute-head">${agent} · ${entries.length}</div>${raw(rows)}</div>`,
+      };
+    });
+    patchList(allowFold.querySelector('.fw-fold-rows'), grouped, { key: p => p.key, html: p => p.html });
   }
   firewallStatsSeen = stats;
   SA.renderPolicyOverview?.();

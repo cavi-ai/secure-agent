@@ -1,8 +1,9 @@
 // Live local-model activity distinguishes residency, sockets and routed requests.
 function createLocalInference({request,drawer,generation,ended}) {
-  let active=null, timer=null;
+  let active=null, inline=null;
   const text=value=>String(value??'Not reported');
-  const current=state=>active===state && !ended() && state.generation===generation() && state.seq===drawer.seq();
+  const current=state=>!ended() && state.generation===generation()
+    && (state.container ? inline===state : active===state && state.seq===drawer.seq());
   const stateName=value=>String(value||'unknown').replaceAll('_',' ');
   function valid(report) {
     const string=value=>typeof value==='string';
@@ -14,35 +15,52 @@ function createLocalInference({request,drawer,generation,ended}) {
       && Array.isArray(report.requests) && report.requests.length<=192 && report.requests.every(r=>string(r.id)&&string(r.state)&&string(r.endpoint))
       && Array.isArray(report.gateways) && report.gateways.length<=4 && report.gateways.every(g=>string(g.listen)&&string(g.upstream)&&string(g.state));
   }
-  function paint(state) {
-    let body='<p>Loaded models, connected apps and observed requests are separate signals. Request tracking covers configured gateways; direct traffic can contain inference that this view cannot identify.</p>';
-    if(state.error) body+=html`<p role="alert">${text(state.error)}</p>`;
+  function bodyHTML(state) {
+    let body='<p class="policy-effect">Loaded models, connected apps and observed requests are separate signals. Request tracking covers configured gateways; direct traffic can contain inference that this view cannot identify.</p>';
+    if(state.error) body+=html`<p role="alert" class="models-alert">${text(state.error)}</p>`;
     if(state.report && !state.error) {
       const report=state.report, coverage=report.coverage;
-      body+=html`<p>Discovery: ${stateName(coverage.discovery)} · Connections: ${stateName(coverage.connections)}</p>`;
-      if(coverage.truncated)body+='<p role="status">Observation limits were reached. Coverage is partial.</p>';
-      if(coverage.pending_endpoints)body+=html`<p role="status">${text(coverage.pending_endpoints)} endpoint candidates await another metadata batch.</p>`;
-      if(coverage.unclassified_listeners)body+=html`<p role="status">${text(coverage.unclassified_listeners)} other listeners remain unclassified. Add a model endpoint to the monitoring configuration to select it explicitly.</p>`;
-      body+='<section><h3>Loaded models</h3>';
-      if(!report.servers.length)body+='<p>No model servers identified in the current observations.</p>';
+      const serverCount=report.servers.length;
+      const modelCount=report.servers.reduce((n,s)=>n+s.loaded_models.length,0);
+      const connectionCount=report.connections.length;
+      const gwCount=report.gateways.length;
+      body+=html`<div class="models-kpi-strip">`
+        + html`<div class="models-kpi"><span class="models-kpi-val">${serverCount}</span><span class="models-kpi-label">Server${serverCount===1?'':'s'}</span></div>`
+        + html`<div class="models-kpi"><span class="models-kpi-val">${modelCount}</span><span class="models-kpi-label">Loaded model${modelCount===1?'':'s'}</span></div>`
+        + html`<div class="models-kpi"><span class="models-kpi-val">${connectionCount}</span><span class="models-kpi-label">Connection${connectionCount===1?'':'s'}</span></div>`
+        + html`<div class="models-kpi"><span class="models-kpi-val">${gwCount}</span><span class="models-kpi-label">Gateway${gwCount===1?'':'s'}</span></div>`
+        + `</div>`;
+      body+=html`<div class="models-coverage-line"><span class="models-status-pill" data-state="${coverage.discovery}">Discovery: ${stateName(coverage.discovery)}</span><span class="models-status-pill" data-state="${coverage.connections}">Connections: ${stateName(coverage.connections)}</span></div>`;
+      if(coverage.truncated)body+='<p role="status" class="policy-effect">Observation limits were reached. Coverage is partial.</p>';
+      if(coverage.pending_endpoints)body+=html`<p role="status" class="policy-effect">${text(coverage.pending_endpoints)} endpoint candidates await another metadata batch.</p>`;
+      if(coverage.unclassified_listeners)body+=html`<p role="status" class="policy-effect">${text(coverage.unclassified_listeners)} other listeners remain unclassified. Add a model endpoint to the monitoring configuration to select it explicitly.</p>`;
+      body+='<div class="models-grid">';
+      body+='<section class="panel"><div class="panel-head"><h3>Loaded models</h3><span class="badge">'+serverCount+'</span></div><div class="panel-body">';
+      if(!report.servers.length)body+='<div class="empty"><span>No model servers identified in the current observations.</span></div>';
       for(const server of report.servers) {
-        body+=html`<article class="monitoring-diagnostic-check"><strong>${text(server.endpoint)}</strong><p>${text(server.runtime)} · Metadata: ${stateName(server.metadata)}</p>`;
-        body+=server.loaded_models.length?html`<ul>${server.loaded_models.map(m=>raw(html`<li>${text(m.name)}</li>`))}</ul>`:'<p>No loaded models reported.</p>';
-        if(Date.parse(server.observed_at)>0)body+=html`<p>Metadata observed: ${text(new Date(server.observed_at).toLocaleString())}</p>`;
+        body+=html`<article class="models-card"><div class="models-card-head"><strong><code>${text(server.endpoint)}</code></strong><span class="models-runtime-pill">${text(server.runtime)}</span></div><p class="models-meta">Metadata: ${stateName(server.metadata)}${Date.parse(server.observed_at)>0?` · observed ${text(new Date(server.observed_at).toLocaleString())}`:''}</p>`;
+        body+=server.loaded_models.length?html`<div class="models-chip-row">${server.loaded_models.map(m=>raw(html`<span class="models-chip">${text(m.name)}</span>`))}</div>`:'<p class="models-meta">No loaded models reported.</p>';
         body+='</article>';
       }
-      body+='</section><section><h3>Connected clients</h3><p>A connection can be idle and does not prove inference.</p>';
-      body+=report.connections.length?report.connections.map(c=>html`<p>PID ${text(c.pid)} ${text(c.process||'App not identified')} → ${text(c.endpoint)}</p>`).join(''):'<p>No client connections observed in the latest sample. Short requests can occur between samples.</p>';
+      body+='</div></section><section class="panel"><div class="panel-head"><h3>Client connections</h3><span class="badge">'+connectionCount+'</span></div><div class="panel-body">';
+      body+='<p class="policy-effect">A connection can be idle and does not prove inference.</p>';
+      body+=report.connections.length?report.connections.map(c=>html`<div class="mute-row"><span><strong>${text(c.process||'App not identified')}</strong> <span class="models-meta">PID ${text(c.pid)}</span></span><code>${text(c.endpoint)}</code></div>`).join(''):'<div class="empty"><span>No client connections observed in the latest sample.</span></div>';
       const running=report.requests.filter(r=>!r.ended_at), recent=report.requests.filter(r=>r.ended_at).slice(-20).reverse();
-      const requestRow=r=>html`<article class="monitoring-diagnostic-check"><strong>${text(r.model||'Model not identified')} · ${stateName(r.state)}</strong><p>${text(r.endpoint)} · ${r.pid?`PID ${text(r.pid)}`:'Client not attributed'}${r.session_id?` · Session ${text(r.session_id)}`:''}</p><p>Execution: ${stateName(r.execution)}${Number.isInteger(r.input_tokens)?` · Input tokens: ${text(r.input_tokens)}`:''}${Number.isInteger(r.output_tokens)?` · Output tokens: ${text(r.output_tokens)}`:''}${r.usage_parsing==='partial'?' · Usage parsing incomplete':''}</p></article>`;
-      body+='</section><section><h3>Requests in progress</h3>';
-      body+=running.length?running.map(requestRow).join(''):'<p>No requests observed in progress through configured gateways.</p>';
-      body+='</section><section><h3>Gateways</h3>';
-      body+=report.gateways.length?report.gateways.map(g=>html`<article class="monitoring-diagnostic-check"><strong>${text(g.listen)} → ${text(g.upstream)}</strong><p>${stateName(g.state)} · Gateway authentication does not isolate the direct backend.</p></article>`).join(''):'<p>No gateway configured. Use the local inference configuration to enable request tracking.</p>';
-      body+='</section>';
-      if(recent.length)body+=html`<details><summary>Recent requests in this daemon run</summary>${recent.map(r=>raw(requestRow(r)))}</details>`;
-    } else if(!state.error)body+='<p role="status">Loading local inference activity…</p>';
-    if(drawer.body && current(state)) {
+      const requestRow=r=>html`<article class="models-card"><div class="models-card-head"><strong>${text(r.model||'Model not identified')}</strong><span class="models-status-pill" data-state="${r.state}">${stateName(r.state)}</span></div><p class="models-meta">${text(r.endpoint)} · ${r.pid?`PID ${text(r.pid)}`:'Client not attributed'}${r.session_id?` · Session ${text(r.session_id)}`:''}</p><p class="models-meta">Execution: ${stateName(r.execution)}${Number.isInteger(r.input_tokens)?` · In ${text(r.input_tokens)}`:''}${Number.isInteger(r.output_tokens)?` · Out ${text(r.output_tokens)}`:''}${r.usage_parsing==='partial'?' · Usage parsing incomplete':''}</p></article>`;
+      body+='</div></section><section class="panel"><div class="panel-head"><h3>Requests in progress</h3><span class="badge">'+running.length+'</span></div><div class="panel-body">';
+      body+=running.length?running.map(requestRow).join(''):'<div class="empty"><span>No requests in progress through configured gateways.</span></div>';
+      if(recent.length)body+=html`<details class="fw-fold"><summary>Recent requests in this daemon run (${recent.length})</summary><div class="fw-fold-rows">${recent.map(r=>raw(requestRow(r)))}</div></details>`;
+      body+='</div></section><section class="panel"><div class="panel-head"><h3>Gateways</h3><span class="badge">'+gwCount+'</span></div><div class="panel-body">';
+      body+=report.gateways.length?report.gateways.map(g=>html`<article class="models-card"><div class="models-card-head"><strong><code>${text(g.listen)} → ${text(g.upstream)}</code></strong><span class="models-status-pill" data-state="${g.state}">${stateName(g.state)}</span></div><p class="models-meta">Gateway authentication does not isolate the direct backend.</p></article>`).join(''):'<div class="empty"><span>No gateway configured. Configure local_inference.gateways to enable request tracking.</span></div>';
+      body+='</div></section></div>';
+    } else if(!state.error)body+='<p role="status" class="policy-effect">Loading local inference activity…</p>';
+    return body;
+  }
+  function paint(state) {
+    const body=bodyHTML(state);
+    if(state.container) {
+      state.container.innerHTML=body;
+    } else if(drawer.body && current(state)) {
       const scroll=drawer.body.scrollTop;drawer.body.innerHTML=body;drawer.body.scrollTop=scroll;
     } else {
       drawer.setMode('local-inference');
@@ -52,6 +70,7 @@ function createLocalInference({request,drawer,generation,ended}) {
   }
   async function load(state) {
     if(!current(state) || state.busy)return;
+    clearTimeout(state.timer);
     state.busy=true;
     try {
       const response=await request('/local-inference');
@@ -62,13 +81,28 @@ function createLocalInference({request,drawer,generation,ended}) {
     } catch(error) {if(current(state))state.error=error.message?.startsWith('Local inference')?error.message:'Local inference monitoring is unavailable.';}
     finally {
       state.busy=false;
-      if(current(state)) {paint(state);timer=setTimeout(()=>load(state),5000);}
+      if(current(state)) {
+        paint(state);
+        state.onBadge?.(state.error ? 0 : state.report.servers.length);
+        state.timer=setTimeout(()=>load(state),5000);
+      }
     }
   }
   async function open({back}={}) {
-    clearTimeout(timer);
+    clearTimeout(active?.timer);
     const state=active={back,generation:generation(),report:null,error:'',busy:false};
-    paint(state);drawer.afterClose?.(()=>clearTimeout(timer));await load(state);
+    paint(state);drawer.afterClose?.(()=>clearTimeout(state.timer));await load(state);
   }
-  return {open,refresh:()=>{clearTimeout(timer);return active&&current(active)?load(active):undefined;}};
+  function stopInline() {
+    clearTimeout(inline?.timer);
+    inline=null;
+  }
+  function renderInline(container, onBadge) {
+    if(!container || ended() || (inline && current(inline)))return;
+    stopInline();
+    const state=inline={container,onBadge,generation:generation(),report:null,error:'',busy:false};
+    paint(state);
+    return load(state);
+  }
+  return {open,renderInline,stopInline,refreshInline:()=>inline && load(inline),refresh:()=>active && load(active)};
 }

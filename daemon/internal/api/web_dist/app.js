@@ -484,6 +484,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (activeTab === 'protection' && activeProtection === 'rules') loadPolicy();
     detailDrawer.syncMode();
     if (handoff.has('tab')) switchTab(route, { skipHash: true });
+    else if (activeTab === 'models') startInlineInference();
     if (recoveryFocus?.isConnected) recoveryFocus.focus({ preventScroll: true });
     telemetryStore.invalidate();
     if (liveUpdates) liveUpdates.stop();
@@ -869,7 +870,7 @@ document.addEventListener('DOMContentLoaded', () => {
     sessions: 'sessions/board', agents: 'sessions/processes', fleet: 'sessions/processes',
     resources: 'system/resources', history: 'system/resources',
     events: 'sessions/events',
-    endpoints: 'protection/traffic', 'recurring-egress': 'protection/traffic', firewall: 'protection/rules', sources: 'protection/sources',
+    endpoints: 'protection/traffic', 'recurring-egress': 'protection/traffic', firewall: 'protection/firewall', sources: 'protection/sources',
     worktrees: 'system/worktrees', clutter: 'system/clutter',
     notify: 'protection/rules', policy: 'protection/rules', 'expected-egress': 'protection/rules', audit: 'protection/audit', agent: 'agent'
   };
@@ -928,6 +929,9 @@ document.addEventListener('DOMContentLoaded', () => {
     copy:text => navigator.clipboard.writeText(text),toast:showToast});
   const localInference = createLocalInference({request:apiFetch,drawer:detailDrawer,
     generation:() => handoffGeneration,ended:() => sessionEnded});
+  function startInlineInference() {
+    localInference.renderInline(document.getElementById('models-inference-container'), count => setTabBadge('models', count));
+  }
   const serviceRemediation = createServiceRemediation({request:apiFetch,drawer:detailDrawer,
     generation:() => handoffGeneration,ended:() => sessionEnded,confirm:(...args) => window.saConfirm(...args)});
   const monitoringController = createMonitoringController({
@@ -1144,7 +1148,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const mutation = { auth: handoffGeneration, status: 'confirming' };
     const current = () => !sessionEnded && mutation.auth === handoffGeneration && policyState.scopeMutations.get(id) === mutation;
     policyState.scopeMutations.set(id, mutation);
-    const confirmed = await window.saConfirm(`Revoke this saved permission for ${record.resource_path}${record.destination ? ' → ' + record.destination : ''}?\nPermission: ${record.id}\nWorkspace: ${record.workspace || 'Not recorded'}\nOperation: ${record.operation}\nOther permissions and policies may still allow matching activity. This does not undo past access or remediate past exposure.`, { title: 'Revoke permission', okLabel: 'Revoke permission', focusCancel:true });
+    const confirmed = await window.saConfirm(`Revoke this saved permission for ${decisionScopeTargetLabel(record)}?\nPermission: ${record.id}\nWorkspace: ${record.workspace || 'Not recorded'}\nOperation: ${record.operation}\nOther permissions and policies may still allow matching activity. This does not undo past access or remediate past exposure.`, { title: 'Revoke permission', okLabel: 'Revoke permission', focusCancel:true });
     if (!current()) return;
     if (!confirmed) { policyState.scopeMutations.delete(id); return; }
     if (!policyReady('scope') || !decisionScopeApplicability(policyState.scopes?.find(r => r.id === id)).revoke) {
@@ -1296,7 +1300,8 @@ document.addEventListener('DOMContentLoaded', () => {
       home: ['Live', 'Active agents and security decisions waiting on you.'],
       sessions: ['Sessions', 'Inspect agent sessions, tool calls, and recorded evidence.'],
       monitoring: ['Monitoring', 'Understand the evidence for each running session.'],
-      protection: ['Rules & Secrets', 'Protected files, egress rules, and policy audit.'],
+      protection: ['Rules & Secrets', 'Protected files, egress rules, firewall, and policy audit.'],
+      models: ['Local Models', 'Monitor local Ollama, MLX, and llama.cpp servers, loaded models, and gateways.'],
       system: ['Clean', 'Reclaim disk space from stale worktrees and build clutter.'],
       agent: ['Agent', 'Work with your local assistant.'],
     };
@@ -1352,6 +1357,8 @@ document.addEventListener('DOMContentLoaded', () => {
     renderDirty();
     if (activeTab === 'system') worktreeController.activate(activeSystemSub);
     if (activeTab === 'protection' && activeProtection === 'rules') loadPolicy();
+    if (activeTab === 'models') startInlineInference();
+    else if (from === 'models') localInference.stopInline();
     if (activeTab === 'agent' && from !== 'agent') agentPanel?.load();
     if (activeTab === 'agent' && r.sub) agentPanel?.setPanel(r.sub === 'queue' ? 'queue' : '');
     requestAnimationFrame(syncSidebarControls);
@@ -1406,6 +1413,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // counts also sit on their sub-view buttons.
   const BADGE_ELS = {
     home: ['tab-badge-home'],
+    models: ['tab-badge-models'],
     sessions: ['tab-badge-sessions', 'subtab-badge-board'], processes: ['subtab-badge-processes']
   };
   function setTabBadge(id, n) {
@@ -3030,6 +3038,14 @@ document.addEventListener('DOMContentLoaded', () => {
     'local-services-open': ({ e, back }) => { e.preventDefault(); localServices.open({ back: back() }); },
     'local-inference-open': ({ e, back }) => { e.preventDefault(); localInference.open({ back: back() }); },
     'local-inference-refresh': ({ e }) => { e.preventDefault(); localInference.refresh(); },
+    'models-refresh': ({ e }) => {
+      e.preventDefault();
+      localInference.refreshInline();
+    },
+    'models-check-servers': ({ e }) => {
+      e.preventDefault();
+      localServices.renderInline(document.getElementById('models-services-container'));
+    },
     'service-remediation-open': ({ e }) => {
       e.preventDefault();
       serviceRemediation.open({ back: { label: 'Local model servers', reopen: () => localServices.open() } });
@@ -3045,7 +3061,10 @@ document.addEventListener('DOMContentLoaded', () => {
     'service-remediation-apply': ({ e }) => { e.preventDefault(); serviceRemediation.apply(); },
     'service-remediation-rollback': ({ e }) => { e.preventDefault(); serviceRemediation.rollback(); },
     'local-services-refresh': ({ e }) => { e.preventDefault(); localServices.refresh(); },
-    'local-services-copy': ({ e, d }) => { e.preventDefault(); localServices.copySettings(d.runtime); },
+    'local-services-copy': ({ e, el, d }) => {
+      e.preventDefault();
+      localServices.copySettings(d.runtime, { fromInline: !!el.closest('#models-services-container') });
+    },
     'monitoring-diagnostics': ({ e, back }) => { e.preventDefault(); monitoringDiagnostics.open({ back: back() }); },
     'monitoring-diagnostics-refresh': ({ e }) => { e.preventDefault(); monitoringDiagnostics.refresh(); },
     'monitoring-loss-seen': ({ e }) => { e.preventDefault(); monitoringDiagnostics.acknowledge(); },

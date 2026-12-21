@@ -1,7 +1,8 @@
 // On-demand local service evidence. Profiles are never applied by this view.
 function createLocalServices({ request, drawer, generation, ended, copy, toast }) {
-  let active = null;
-  const current = state => active === state && !ended() && state.generation === generation() && state.seq === drawer.seq();
+  let active = null, inline = null;
+  const current = state => !ended() && state.generation === generation()
+    && (state.container ? inline === state : active === state && state.seq === drawer.seq());
   const text = value => String(value ?? 'Not reported');
   const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
   function valid(report) {
@@ -22,45 +23,52 @@ function createLocalServices({ request, drawer, generation, ended, copy, toast }
         && ['title','support','settings','documentation'].every(key => typeof profile[key] === 'string')
         && ['steps','verification','limitations'].every(key => strings(profile[key])));
   }
-  function paint(state) {
+  function bodyHTML(state) {
     const report = state.report;
     const list = values => raw(html`<ul>${values.map(value => raw(html`<li>${text(value)}</li>`))}</ul>`);
-    let body = '<p>Check local model servers without sending prompts, credentials or model-loading requests. Running servers are not changed.</p>';
+    let body = '<p class="policy-effect">Check local model servers without sending prompts, credentials or model-loading requests. Running servers are not changed.</p>';
     if (report) {
       const managed = report.managed;
       if (managed) {
         const privateTransport = managed.transport === 'inherited-unix-v1' && managed.enforcement === 'private_transport';
-        body += html`<section class="monitoring-diagnostic-check"><h3>Secure Agent advisor</h3><p>${privateTransport ? 'Managed private connection' : 'Private connection not confirmed'} · ${text(managed.state)}</p><p>This status covers the managed advisor only.</p></section>`;
+        body += html`<section class="panel"><div class="panel-head"><h3>Secure Agent advisor</h3><span class="models-status-pill" data-state="${privateTransport ? 'active' : 'unknown'}">${privateTransport ? 'Private connection' : 'Not confirmed'}</span></div><div class="panel-body"><p class="models-meta">${text(managed.state)} · This status covers the managed advisor only.</p></div></section>`;
       }
-      body += html`<p>Checked ${text(new Date(report.generated_at).toLocaleString())}. ${text(report.scope)}. External service protection is not established by this check.</p>`;
-      if (report.omitted_endpoints) body += html`<p role="status">${text(report.omitted_endpoints)} additional endpoint candidates were not probed. Use the CLI with an explicit endpoint to check them.</p>`;
+      body += html`<p class="policy-effect">Checked ${text(new Date(report.generated_at).toLocaleString())}. ${text(report.scope)}. External service protection is not established by this check.</p>`;
+      if (report.omitted_endpoints) body += html`<p role="status" class="policy-effect">${text(report.omitted_endpoints)} additional endpoint candidates were not probed. Use the CLI with an explicit endpoint to check them.</p>`;
       if (report.inventory) {
         const inventory = report.inventory;
-        body += html`<details class="local-service-inventory"><summary>Visible listeners: ${text(inventory.listeners.length)} · ${text(inventory.state)}${inventory.truncated ? ' · truncated' : ''}</summary><p>${text(inventory.scope)}</p>
-          ${inventory.listeners.map(listener => raw(html`<p><code>${text(listener.address)}</code> · ${text(listener.binding)} · PID ${text(listener.pid)} ${text(listener.command)} · runtime hint: ${text(listener.runtime_hint)}</p>`))}</details>`;
-      } else body += '<p role="status">Listener inventory was not reported. Endpoint observations do not establish listener coverage.</p>';
-      body += '<section><h3>Endpoint observations</h3>';
+        body += html`<details class="fw-fold local-service-inventory"><summary>Visible listeners (${text(inventory.listeners.length)} · ${text(inventory.state)}${inventory.truncated ? ' · truncated' : ''})</summary><div class="fw-fold-rows"><p class="models-meta">${text(inventory.scope)}</p>
+          ${inventory.listeners.map(listener => raw(html`<p class="models-meta"><code>${text(listener.address)}</code> · ${text(listener.binding)} · PID ${text(listener.pid)} ${text(listener.command)} · ${text(listener.runtime_hint)}</p>`))}</div></details>`;
+      } else body += '<p role="status" class="policy-effect">Listener inventory was not reported. Endpoint observations do not establish listener coverage.</p>';
+      body += '<section class="panel"><div class="panel-head"><h3>Endpoint observations</h3><span class="badge">'+report.services.length+'</span></div><div class="panel-body">';
       for (const service of report.services) {
         const observation = (name, probe) => raw(html`<div><dt>${text(name)}</dt><dd>${text(probe.state)}${probe.http_status ? ` · HTTP ${text(probe.http_status)}` : ''}${probe.sharing ? ` · sharing ${text(probe.sharing)}` : ''}</dd></div>`);
-        body += html`<article class="monitoring-diagnostic-check"><h4>${text(service.endpoint)}</h4><dl class="monitoring-diagnostic-facts">${observation('Metadata',service.metadata)}${observation('Foreign Origin',service.cross_origin)}${observation('Foreign Host',service.foreign_host)}</dl>${list(service.findings)}</article>`;
+        body += html`<article class="models-card"><h4><code>${text(service.endpoint)}</code></h4><dl class="monitoring-diagnostic-facts">${observation('Metadata',service.metadata)}${observation('Foreign Origin',service.cross_origin)}${observation('Foreign Host',service.foreign_host)}</dl>${list(service.findings)}</article>`;
       }
-      body += '</section><section><h3>Server hardening</h3><p>Choose the runtime confirmed by the server owner. These profiles are not applied. Restarting a server can interrupt its clients.</p>';
+      body += '</div></section><section class="panel"><div class="panel-head"><h3>Server hardening</h3></div><div class="panel-body"><p class="policy-effect">Choose the runtime confirmed by the server owner. These profiles are not applied. Restarting a server can interrupt its clients.</p>';
       for (const profile of report.hardening) {
-        body += html`<details class="local-service-profile"><summary>${text(profile.title)} · ${text(profile.support.replaceAll('_',' '))}</summary>
+        body += html`<details class="fw-fold local-service-profile"><summary>${text(profile.title)} · ${text(profile.support.replaceAll('_',' '))}</summary><div class="fw-fold-rows">
           ${profile.settings ? raw(html`<pre><code>${text(profile.settings)}</code></pre><button type="button" class="btn btn-ghost btn-sm" data-action="local-services-copy" data-runtime="${text(profile.runtime)}">Copy settings</button>`) : ''}
           <h4>Apply through the server owner</h4>${list(profile.steps)}<h4>Verify after restart</h4>${list(profile.verification)}<h4>Limits</h4>${list(profile.limitations)}
-          ${profile.documentation.startsWith('https://') ? raw(html`<p><a href="${text(profile.documentation)}" target="_blank" rel="noopener noreferrer">Runtime documentation</a></p>`) : ''}</details>`;
+          ${profile.documentation.startsWith('https://') ? raw(html`<p><a href="${text(profile.documentation)}" target="_blank" rel="noopener noreferrer">Runtime documentation</a></p>`) : ''}</div></details>`;
       }
-      body += '</section><p><button type="button" class="btn btn-primary" data-action="service-remediation-open">Review a running service</button></p>';
-    } else if (state.busy) body += '<p role="status">Checking visible listeners and local metadata…</p>';
-    if (state.error) body += html`<p role="alert">${text(state.error)}</p>`;
+      body += '<p><button type="button" class="btn btn-primary btn-sm" data-action="service-remediation-open">Review a running service</button></p></div></section>';
+    } else if (state.busy) body += '<p role="status" class="policy-effect">Checking visible listeners and local metadata…</p>';
+    if (state.error) body += html`<p role="alert" class="models-alert">${text(state.error)}</p>`;
+    return body;
+  }
+  function paint(state) {
+    const body = bodyHTML(state);
+    if (state.container) {
+      state.container.innerHTML = body;
+      return;
+    }
     drawer.setMode('local-services');
     drawer.open({title:'Local model servers',icon:'server',back:state.back,body,
       foot:html`<button type="button" class="btn btn-primary" data-action="local-services-refresh"${state.busy ? ' disabled' : ''}>${state.busy ? 'Checking…' : 'Recheck servers'}</button>`});
     state.seq = drawer.seq();
   }
-  async function open({back} = {}) {
-    const state = active = {back,generation:generation(),report:null,busy:true,error:''};
+  async function load(state) {
     paint(state);
     try {
       const response = await request('/local-services');
@@ -75,8 +83,18 @@ function createLocalServices({ request, drawer, generation, ended, copy, toast }
       if (current(state)) { state.busy = false; paint(state); }
     }
   }
-  async function copySettings(runtime) {
-    const state = active;
+  function open({back} = {}) {
+    if (ended()) return;
+    active = {back,generation:generation(),report:null,busy:true,error:''};
+    return load(active);
+  }
+  function renderInline(container) {
+    if (!container || ended()) return;
+    inline = {container,generation:generation(),report:null,busy:true,error:''};
+    return load(inline);
+  }
+  async function copySettings(runtime, { fromInline = false } = {}) {
+    const state = fromInline ? inline : active;
     if (!state || !current(state) || !state.report || state.busy) return;
     const settings = state.report.hardening.find(profile => profile.runtime === runtime)?.settings;
     if (!settings) return;
@@ -85,5 +103,5 @@ function createLocalServices({ request, drawer, generation, ended, copy, toast }
       if (current(state)) toast('Settings copied for review. No server was changed.');
     } catch { if (current(state)) toast('Copy unavailable. Select the displayed settings to copy them.'); }
   }
-  return {open,copySettings,refresh:() => active && current(active) && !active.busy ? open({back:active.back}) : undefined};
+  return {open,renderInline,copySettings,refresh:() => active && current(active) && !active.busy ? open({back:active.back}) : undefined};
 }

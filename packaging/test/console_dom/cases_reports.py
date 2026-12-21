@@ -3306,7 +3306,7 @@ def run_act_in_place(page):
     check = page.check
     dom_act = page.fixture('dom_act')
     dom_actfail = page.fixture('dom_actfail')
-    act_row = dom_act.split('registry.npmjs.org · cursor', 1)[-1].split('</div>', 1)[0] if 'registry.npmjs.org · cursor' in dom_query(dom_act).text or dom_query(dom_act).has(None, {'title': lambda value: 'registry.npmjs.org · cursor' in (value or '')}) else ''
+    act_row = dom_act.split('<code>registry.npmjs.org</code>', 1)[-1].split('</div>', 1)[0] if dom_query(dom_act).has_endpoint('registry.npmjs.org') or dom_query(dom_act).has(None, {'data-host': 'registry.npmjs.org'}) else ''
     check(
         'act in place: allowlist row on screen when the request leaves, with an inline note',
         (
