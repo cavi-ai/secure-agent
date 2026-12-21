@@ -386,7 +386,7 @@ test('every menubar openDashboard(tab:) literal resolves to an active console pa
   const targets = [];
   for (const name of readdirSync(menubarDir).filter(f => f.endsWith('.swift')).sort()) {
     const src = readFileSync(path.join(menubarDir, name), 'utf8');
-    for (const m of src.matchAll(/openDashboard\([^)]*\btab:\s*"([^"]+)"/g)) {
+    for (const m of src.matchAll(/openDashboard\([^)]*\btab:\s*"([^"]*)"/g)) {
       targets.push({ name, target: m[1] });
     }
   }
