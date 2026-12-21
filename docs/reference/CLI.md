@@ -21,6 +21,7 @@ Usage:
   secure-agent sessions [--harness H] [--repo R] [--branch B] [--since D] [--status S] [--limit N]  List sessions (--json for the raw body)
   secure-agent session <id-or-prefix> [--follow-up [--inspect-permissions]] [--json]  Print report, follow-up, or linked saved permissions
   secure-agent integrity [--base ref] [--history N] [--enroll] [--json]  Review this checkout and its CI evidence
+  secure-agent integrity patterns [--limit N] [--json]  Compare reported and signed results across ended sessions
   secure-agent integrity --github OWNER/REPO --pr N --check NAME [--json]  Compare GitHub jobs on the base and pull request head
   secure-agent integrity verify --policy PATH --worktree ID --session ID --head SHA [--min-revision N] [--github OWNER/REPO --pr N]  Verify a handoff against archived receipts
   secure-agent hooks record --format codex|openclaw|hermes|opencode|record [--output path] [--durable]  Record forwarded hook completions from stdin as metadata

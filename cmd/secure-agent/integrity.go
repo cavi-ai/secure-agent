@@ -68,6 +68,9 @@ func pullFlag(flags *flag.FlagSet) *int {
 }
 
 func runIntegrity(client *http.Client, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "patterns" {
+		return runPatterns(client, args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "verify" {
 		return verifyHandoff(client, args[1:], out)
 	}
@@ -275,10 +278,7 @@ func projectHistory(ctx context.Context, client *http.Client, root string, limit
 			h.Partial = true
 			break
 		}
-		s := sessionSummary{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(row.ID)))[:16], Harness: row.Harness, Started: row.StartedAt, Decision: "unverified"}
-		if !slices.Contains([]string{"claude", "codex", "opencode", "cursor", "hermes", "openclaw", "antigravity"}, row.Harness) {
-			s.Harness = "other"
-		}
+		s := sessionSummary{ID: sessionReference(row.ID), Harness: historyHarness(row.Harness), Started: row.StartedAt, Decision: "unverified"}
 		code, body, err := sessionRequest(client, sessionReportURL(row.ID, "json"))
 		if err != nil || code != http.StatusOK || !summarizeSession([]byte(body), row, &s) {
 			s.Partial = true
@@ -325,29 +325,50 @@ func (h *historyReport) add(s sessionSummary) {
 	h.Sessions = append(h.Sessions, s)
 }
 
-func summarizeSession(body []byte, row sessionRow, s *sessionSummary) bool {
-	var x struct {
-		Session    sessionRow `json:"session"`
-		Provider   string     `json:"model_provider"`
-		ModelCalls int        `json:"model_calls"`
-		Calls      int        `json:"tool_calls"`
-		Tools      []struct {
-			Errors int `json:"errors"`
-			Count  int `json:"count"`
-		} `json:"tools"`
-		Evidence struct {
-			Events struct {
-				Available bool `json:"available"`
-				AtLimit   bool `json:"at_limit"`
-			} `json:"events"`
-		} `json:"evidence"`
-		Integrity *struct {
-			Version int              `json:"schema_version"`
-			Partial bool             `json:"partial"`
-			Records []project.Record `json:"records"`
-		} `json:"project_integrity"`
+func sessionReference(id string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(id)))[:16]
+}
+
+func historyHarness(harness string) string {
+	if slices.Contains([]string{"claude", "codex", "opencode", "cursor", "hermes", "openclaw", "antigravity"}, harness) {
+		return harness
 	}
-	if json.Unmarshal(body, &x) != nil || x.Session.ID != row.ID || x.Session.Workspace != row.Workspace || x.Session.Harness != row.Harness || x.Calls < 0 || x.Calls > 1<<30 {
+	return "other"
+}
+
+type sessionEvidence struct {
+	Models []struct {
+		Model string `json:"model"`
+		Calls int    `json:"calls"`
+	} `json:"models"`
+	Session    sessionRow `json:"session"`
+	Provider   string     `json:"model_provider"`
+	ModelCalls int        `json:"model_calls"`
+	Calls      int        `json:"tool_calls"`
+	Tools      []struct {
+		Errors int `json:"errors"`
+		Count  int `json:"count"`
+	} `json:"tools"`
+	Evidence struct {
+		Events struct {
+			Available bool `json:"available"`
+			AtLimit   bool `json:"at_limit"`
+		} `json:"events"`
+	} `json:"evidence"`
+	Integrity *struct {
+		Version int              `json:"schema_version"`
+		Partial bool             `json:"partial"`
+		Records []project.Record `json:"records"`
+	} `json:"project_integrity"`
+}
+
+func (x *sessionEvidence) decode(body []byte, row sessionRow) bool {
+	return json.Unmarshal(body, x) == nil && x.Session.ID == row.ID && x.Session.Workspace == row.Workspace && x.Session.Harness == row.Harness
+}
+
+func summarizeSession(body []byte, row sessionRow, s *sessionSummary) bool {
+	var x sessionEvidence
+	if !x.decode(body, row) || x.Calls < 0 || x.Calls > 1<<30 {
 		return false
 	}
 	total, failures := 0, 0
