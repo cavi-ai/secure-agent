@@ -36,6 +36,17 @@ final class GuardPromptPanelTests: XCTestCase {
         XCTAssertNil(pending(ruleID: "untrusted-egress", detail: "Some other reason.").untrustedSources)
     }
 
+    func testFriendlyRuleNameAndTechnicalDetailsFacts() {
+        let p = GuardPending(id: "g2", agent: "claude", tool: "Read", path: "/Users/x/.ssh/id_ed25519",
+                             ruleID: "ssh-keys", ts: "", scopeText: nil, advisor: nil)
+        XCTAssertEqual(p.ruleTitle, "SSH private keys")
+        let rows = Dictionary(uniqueKeysWithValues: p.requestFactRows.map { ($0.label, $0.value) })
+        XCTAssertEqual(rows["Matched rule"], "SSH private keys")
+        XCTAssertEqual(rows["Rule ID"], "ssh-keys")
+        XCTAssertEqual(rows["Workspace"], "Not yet reported")
+        XCTAssertEqual(rows["Session"], "Not yet reported")
+    }
+
     func testUntrustedEgressPromptShowsWhatItReadAndDenies() async throws {
         let choice = await run(GuardPromptContent(pending: egress(read: [Self.githubRead]), inspectUnavailableReason: nil)) { panel in
             XCTAssertEqual(panel.model.durations, [.once], "no recorded identity: once only")

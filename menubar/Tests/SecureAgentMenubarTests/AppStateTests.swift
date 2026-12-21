@@ -123,8 +123,9 @@ final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
     }
     func fetchRouting() async throws -> RoutingInfo { routing }
     func registerSecrets() async throws -> [String] { [] }
+    var advisorDiscovery = AdvisorDiscovery(servers: [], managedModels: [])
     func fetchAdvisorDiscover() async throws -> AdvisorDiscovery {
-        AdvisorDiscovery(servers: [], managedModels: [])
+        advisorDiscovery
     }
     func fetchRollup(hours: Int) async throws -> [RollupPointModel] { [] }
     func fetchAudit(limit: Int) async throws -> [AuditEntryModel] { [] }

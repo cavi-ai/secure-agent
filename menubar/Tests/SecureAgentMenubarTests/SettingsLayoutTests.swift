@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Vision
 import XCTest
 @testable import SecureAgentMenubar
 
@@ -199,6 +200,79 @@ final class SettingsLayoutTests: XCTestCase {
         try snapshot(hosting, name: "advisor-options-expanded")
     }
 
+    func testNavigationSplitViewAndUnifiedLocalModelPane() async throws {
+        _ = NSApplication.shared
+        let priorPolicy = NSApp.activationPolicy()
+        XCTAssertTrue(NSApp.setActivationPolicy(.regular))
+        defer { NSApp.setActivationPolicy(priorPolicy) }
+        NSApp.finishLaunching()
+
+        let priorTab = SettingsNavigation.shared.tab
+        defer { SettingsNavigation.shared.tab = priorTab }
+        SettingsWindowController.shared.show(tab: .chat)
+        XCTAssertEqual(SettingsNavigation.shared.tab, .localModel)
+        SettingsWindowController.shared.show(tab: .analysis)
+        XCTAssertEqual(SettingsNavigation.shared.tab, .localModel)
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnifiedLocalModelTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let client = StubDaemonClient()
+        let recJSON = #"{"id":"qwen2.5:7b","label":"Qwen 2.5 7B","source":"installed","endpoint":"http://127.0.0.1:11434","fit":"fits","note":"Ready on Ollama","recommended":true}"#
+        let rec = try JSONDecoder().decode(ModelRecommendationModel.self, from: Data(recJSON.utf8))
+        client.advisorDiscovery = AdvisorDiscovery(
+            servers: [
+                DiscoveredServerModel(endpoint: "http://127.0.0.1:11434", kind: "ollama", models: ["qwen2.5:7b"]),
+                DiscoveredServerModel(endpoint: "http://127.0.0.1:1234", kind: "mlx-lm", models: ["llama-3.2-3b"]),
+            ],
+            managedModels: ["mlx-community/Qwen2.5-7B-Instruct-4bit"],
+            recommendations: [rec]
+        )
+        let setup = SetupManager(esService: FakeESService(), defaults: defaults, configurationHome: root.path,
+            plistPresent: { false }, openPane: { _ in },
+            appURL: URL(fileURLWithPath: "/fixture/Secure Agent.app"),
+            deferAutomaticTelemetry: true, daemonClient: client)
+        let controller = NSHostingController(rootView: SettingsView(state: .preview(), setup: setup))
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 860, height: 640))
+        let hosting = try XCTUnwrap(window.contentView as? NSHostingView<SettingsView>)
+        defer { window.orderOut(nil); window.close() }
+        window.makeKeyAndOrderFront(nil)
+        await settle(hosting)
+
+        await setup.refreshState()
+        await settle(hosting)
+
+        XCTAssertTrue(descendants(hosting).contains { $0 is NSSplitView },
+                      "SettingsView should render a native NavigationSplitView")
+        let allNodes = nodes(hosting)
+        let texts = allNodes.compactMap { $0.accessibilityValue() as? String }
+            + allNodes.compactMap { $0.accessibilityLabel() }
+            + descendants(hosting).compactMap { ($0 as? NSButton)?.title }
+        let popUps = allNodes.filter { $0.accessibilityRole() == .popUpButton }
+        XCTAssertGreaterThanOrEqual(popUps.count, 3, "Model source, Server, and Model should use native Picker menus")
+        XCTAssertTrue(texts.contains { $0.contains("Ollama (127.0.0.1:11434") },
+                      "Native server picker should display discovered server")
+        XCTAssertFalse(texts.contains { $0.contains("Ollama, 127.0.0.1:11434") },
+                       "Legacy custom serverChoiceCard buttons must not be rendered")
+
+        let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        let cgImage = try XCTUnwrap(bitmap.cgImage)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
+        let renderedText = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        XCTAssertTrue(renderedText.contains("Recommended for this Mac"), "Inline recommendation section should be visible: \(renderedText)")
+        XCTAssertTrue(renderedText.contains("Use recommended"), "Inline Use recommended button should be visible: \(renderedText)")
+        assertHorizontalFit(hosting, window: window)
+    }
+
     private func pumpNativeRunLoop() {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
     }
@@ -223,7 +297,8 @@ final class SettingsLayoutTests: XCTestCase {
 
     private func detailScroll(_ view: NSView) -> NSScrollView? {
         descendants(view).compactMap { $0 as? NSScrollView }.first {
-            view.convert($0.bounds, from: $0).minX >= 196
+            let rect = view.convert($0.bounds, from: $0)
+            return rect.minX >= 196 || rect.width > view.bounds.width * 0.5
         }
     }
 

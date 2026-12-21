@@ -306,7 +306,7 @@ struct GuardPromptView: View {
                     if let ws = p.workspace, !ws.isEmpty {
                         Label((ws as NSString).lastPathComponent, systemImage: "folder").help(ws)
                     }
-                    if !sends { Label(p.ruleID, systemImage: "shield.lefthalf.filled").help("Matched rule") }
+                    if !sends { Label(p.ruleTitle, systemImage: "shield.lefthalf.filled").help("Rule ID: \(p.ruleID)") }
                 }
                 .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -385,7 +385,7 @@ struct GuardPromptView: View {
             }
             .padding(.top, 8)
         } label: {
-            sectionLabel("Details").foregroundStyle(.secondary)
+            sectionLabel("Technical details").foregroundStyle(.secondary)
         }
     }
 
