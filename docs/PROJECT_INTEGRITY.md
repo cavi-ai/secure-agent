@@ -39,6 +39,18 @@ Use `secure-agent integrity --history 30 --json` to summarize retained session r
 
 Add `--archive /absolute/path/report.json` to save a new private JSON file outside the checkout. It includes project and job labels, hashed session references, timing, counts and revision identifiers. It excludes source, raw messages and the local filename map. The archive is unsigned. Preserve an independent copy and use the recorded base and commit for comparison. Reconstructing an uncommitted workspace requires the original files.
 
+## Find recurring discrepancies
+
+Run `secure-agent integrity patterns` to compare the 20 most recently active **ended** sessions across local projects. Use `--limit 50` to widen the window (1–50) and `--json` for downstream tools. This reads local reports without changing handoff decisions.
+
+Each harness, observed model and project shows the number of sessions with conflicts divided by the number with comparable evidence. A comparison requires an explicit report assessed as supported or contradicted against a signed attempt. An unclear claim, tool error or failed check alone contributes neither count.
+
+Two distinct sessions with conflicts in a group mark it as recurring. Repeated statements and retries count once per session. A session counts as corrected only when every observed conflict has a correction on its own attempt. A passing retry alone leaves a conflict unresolved.
+
+In JSON, `conflicting_sessions` uses the same hashed references as `--history`. Check `more_sessions`, `unavailable` and `partial_sessions` before comparing groups. Unreadable reports and broken journals or archives are excluded. Partial sessions can include retained signed comparisons from expired checks or truncated attempt histories. The counts describe the available evidence within the window.
+
+Multiple observed models are grouped as `mixed`. Missing, truncated or inconsistent model data stays `unknown`. Neither group identifies a recurring model. A session's model calls cannot establish who wrote a statement or why it differed from a test result.
+
 ## Require signed tests
 
 For a verified decision, configure a signed policy instead of observation mode. Keep both the policy and CI journal outside all worktrees, under a separately controlled account. Mount them read-only on the monitored host.

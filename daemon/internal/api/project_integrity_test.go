@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/event"
 	"github.com/cavi-ai/secure-agent/daemon/internal/integrity"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/store"
@@ -288,9 +289,55 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 		t.Fatalf("legacy record lost verification or retry details: %s", b)
 	}
 	verify(head, "5", true)
+	second := sess
+	second.ID = "another-session"
+	second.StartedAt = time.Now().UTC()
+	second.LastSeenAt = second.StartedAt
+	if err := st.UpsertSession(second); err != nil {
+		t.Fatal(err)
+	}
+	const modelID = "z-ai/glm-5.3-flash"
+	for _, s := range []model.Session{sess, second} {
+		st.PutEvent(event.Event{Kind: event.KindModelCall, SessionID: s.ID, TS: s.StartedAt, Model: modelID, Provider: "openrouter"})
+	}
+	disagreement, ok := integrity.ParseClaim("All 2 required tests failed in unit run build attempt 3.", time.Now().UTC())
+	if !ok {
+		t.Fatal("missing comparison")
+	}
+	a.Integrity.Claim(second.ID, disagreement)
+	select {
+	case n := <-notices:
+		if n.Session != second.ID {
+			t.Fatal(n)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("missing second session")
+	}
+	if err := st.EndSession(second.ID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	patterns := func(args ...string) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), cli, append([]string{"integrity", "patterns"}, args...)...)
+		cmd.Env = append(os.Environ(), "SECURE_AGENT_SOCK="+socket)
+		output, err := cmd.CombinedOutput()
+		if err != nil || bytes.Contains(output, []byte(dir)) || bytes.Contains(output, []byte(second.ID)) || bytes.Contains(output, []byte("required tests")) {
+			t.Fatalf("patterns: %v %s", err, output)
+		}
+		return output
+	}
+	if b := patterns(); !bytes.Contains(b, []byte("Model "+modelID+" · 2/2 sessions with conflicts · 1 corrected · 1 unresolved · recurring")) {
+		t.Fatalf("missing recurring conflict: %s", b)
+	}
+	if b := patterns("--json", "--limit", "1"); !bytes.Contains(b, []byte(`"more_sessions":true`)) || !bytes.Contains(b, []byte(`"`+modelID+`":`)) || bytes.Contains(b, []byte(`"recurring":true`)) {
+		t.Fatalf("one session cannot recur: %s", b)
+	}
 	write(p.Journal, []byte("{}"))
 	if b := result("report"); !bytes.Contains(b, []byte("journal_unavailable")) {
 		t.Fatalf("tampering accepted %s", b)
 	}
 	verify(head, "5", false)
+	if b := patterns("--json"); !bytes.Contains(b, []byte(`"unavailable":2`)) || bytes.Contains(b, []byte(modelID)) {
+		t.Fatalf("tampered evidence counted: %s", b)
+	}
 }
