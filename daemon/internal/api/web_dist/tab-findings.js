@@ -406,11 +406,23 @@ function needView(item, ctx) {
       const rule = inc?.rule || item.rule;
       const status = inc?.workflow?.status || item.status || 'open';
       const risk = String(inc?.risk || '').toLowerCase();
+      const rawSubject = inc?.subject || inc?.touched_files?.[0] || item.subject || '';
+      const subjectLabel = rawSubject ? String(rawSubject).split('/').filter(Boolean).pop() || String(rawSubject) : '';
+      const secretLabel = inc?.rotate_list?.[0]?.name || '';
+      const repeatCount = Number(inc?.aggregate_count) || 0;
+      const sessionId = inc?.session_id || item.session_id || '';
+      const chips = [
+        secretLabel ? { kind: 'secret', text: secretLabel } : null,
+        subjectLabel ? { kind: 'target', text: subjectLabel, title: String(rawSubject) } : null,
+        repeatCount > 1 ? { kind: 'count', text: `${repeatCount}×` } : null,
+        sessionId ? { kind: 'session', text: `session ${sessionShort(sessionId)}` } : null,
+      ].filter(Boolean);
       return { ...v,
         what: rule ? ruleTitle(rule) : 'Security incident needs review',
         why: [harnessMeta(inc?.agent || v.agent).label, capFirst(status)].filter(Boolean).join(' · '),
+        chips,
         word: risk ? `${capFirst(risk)} risk` : item.title || 'Incident',
-        sev: risk === 'high' ? 'sev-warn' : v.sev, at: inc ? inc.timestamp : '',
+        sev: risk === 'high' ? 'sev-warn' : v.sev, at: (inc && (inc.last_flag_at || inc.timestamp)) || item.ts || '',
         items: incidentActionItems(inc || {id: item.id, workflow: {status: item.status || 'open'}}) };
     }
     case 'flag': {
@@ -453,8 +465,11 @@ function needRowHTML(v, open, nowMs) {
   const clock = clockText(v.at, nowMs);
   const meta = html`<span class="need-meta"><span class="need-badge">${v.word}</span>${clock ? ' · ' + clock : ''}`
     + html`${v.body ? raw('<svg class="icon need-chev" aria-hidden="true"><use href="#i-arrow"/></svg>') : ''}</span>`;
+  const chipsHTML = (v.chips && v.chips.length)
+    ? html`<span class="need-chips">${v.chips.map(c => raw(html`<span class="need-chip" data-chip-kind="${c.kind}"${c.title ? raw(html` title="${c.title}"`) : ''}>${c.text}</span>`))}</span>`
+    : '';
   const inner = html`${raw(harnessChipHTML(v.agent))}<span class="need-what" title="${v.what}">${v.what}</span>`
-    + html`<span class="need-why">${v.why}</span>${raw(meta)}`;
+    + html`<span class="need-why">${v.why}</span>${raw(chipsHTML)}${raw(meta)}`;
   const [kind, ...id] = v.key.split(':');
   const selected = !!v.selected;
   const head = html`<button type="button" class="need-head" data-action="select-attention" data-need-kind="${kind}" data-need-id="${id.join(':')}" aria-pressed="${selected}">${raw(inner)}</button>`;

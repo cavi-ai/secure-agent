@@ -869,7 +869,7 @@ document.addEventListener('DOMContentLoaded', () => {
     sessions: 'sessions/board', agents: 'sessions/processes', fleet: 'sessions/processes',
     resources: 'system/resources', history: 'system/resources',
     events: 'sessions/events',
-    endpoints: 'protection/traffic', 'recurring-egress': 'protection/traffic', firewall: 'protection/rules', sources: 'protection/sources',
+    endpoints: 'protection/traffic', 'recurring-egress': 'protection/traffic', firewall: 'protection/firewall', sources: 'protection/sources',
     worktrees: 'system/worktrees', clutter: 'system/clutter',
     notify: 'protection/rules', policy: 'protection/rules', 'expected-egress': 'protection/rules', audit: 'protection/audit', agent: 'agent'
   };
@@ -1296,7 +1296,8 @@ document.addEventListener('DOMContentLoaded', () => {
       home: ['Live', 'Active agents and security decisions waiting on you.'],
       sessions: ['Sessions', 'Inspect agent sessions, tool calls, and recorded evidence.'],
       monitoring: ['Monitoring', 'Understand the evidence for each running session.'],
-      protection: ['Rules & Secrets', 'Protected files, egress rules, and policy audit.'],
+      protection: ['Rules & Secrets', 'Protected files, egress rules, firewall, and policy audit.'],
+      models: ['Local Models', 'Monitor local Ollama, MLX, and llama.cpp servers, loaded models, and gateways.'],
       system: ['Clean', 'Reclaim disk space from stale worktrees and build clutter.'],
       agent: ['Agent', 'Work with your local assistant.'],
     };
@@ -1352,6 +1353,9 @@ document.addEventListener('DOMContentLoaded', () => {
     renderDirty();
     if (activeTab === 'system') worktreeController.activate(activeSystemSub);
     if (activeTab === 'protection' && activeProtection === 'rules') loadPolicy();
+    if (activeTab === 'models') {
+      localInference.renderInline(document.getElementById('models-inference-container'), count => setTabBadge('models', count));
+    }
     if (activeTab === 'agent' && from !== 'agent') agentPanel?.load();
     if (activeTab === 'agent' && r.sub) agentPanel?.setPanel(r.sub === 'queue' ? 'queue' : '');
     requestAnimationFrame(syncSidebarControls);
@@ -3032,6 +3036,14 @@ document.addEventListener('DOMContentLoaded', () => {
     'local-services-open': ({ e, back }) => { e.preventDefault(); localServices.open({ back: back() }); },
     'local-inference-open': ({ e, back }) => { e.preventDefault(); localInference.open({ back: back() }); },
     'local-inference-refresh': ({ e }) => { e.preventDefault(); localInference.refresh(); },
+    'models-refresh': ({ e }) => {
+      e.preventDefault();
+      localInference.renderInline(document.getElementById('models-inference-container'), count => setTabBadge('models', count));
+    },
+    'models-check-servers': ({ e }) => {
+      e.preventDefault();
+      localServices.renderInline(document.getElementById('models-services-container'));
+    },
     'service-remediation-open': ({ e }) => {
       e.preventDefault();
       serviceRemediation.open({ back: { label: 'Local model servers', reopen: () => localServices.open() } });

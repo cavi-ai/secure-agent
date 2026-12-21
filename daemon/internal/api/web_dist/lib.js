@@ -2177,8 +2177,8 @@ function mapPostureAttention(p, fn) {
 // Primary tabs and their subviews. Old tab ids (menu bar deep
 // links, saved views, the stored tab, in-page links) resolve through one
 // alias table.
-const CONSOLE_TABS = ['home', 'sessions', 'monitoring', 'protection', 'system', 'agent'];
-const PROTECTION_SUBS = ['traffic', 'rules', 'sources', 'audit'];
+const CONSOLE_TABS = ['home', 'sessions', 'monitoring', 'protection', 'models', 'system', 'agent'];
+const PROTECTION_SUBS = ['rules', 'firewall', 'sources', 'traffic', 'audit'];
 
 // The daemon owns current monitoring health. Missing states support older daemons.
 function monitoringItemActive(item) {
@@ -2313,14 +2313,25 @@ function policyListHTML(kind, rows, st) {
       const lifetime = saved ? 'Revoked' : applicability.label;
       const scopeState = lifetime === 'Revoked' ? 'revoked' : lifetime === 'Expired' ? 'expired'
         : ['Session permission', 'Timed permission'].includes(lifetime) ? 'saved' : 'unknown';
-      const duration = r.expires_at ? html` · Expires ${raw(localTimestampHTML(r.expires_at))}` : r.kind === 'session' && r.session_id ? html` · Session ${r.session_id}` : '';
+      const expiryMeta = r.expires_at ? html`<span class="policy-time-chip">Expires ${raw(localTimestampHTML(r.expires_at))}</span>`
+        : r.kind === 'session' && r.session_id ? html`<span class="policy-time-chip">Session ${sessionShort(r.session_id)}</span>` : '';
       const feedback = saved ? html`<p role="status">Revocation saved. Other permissions may still apply; past access is unchanged.</p>`
         : unconfirmed ? html`<p role="status">Revocation not confirmed. Refresh permissions before trying again.</p><button type="button" class="link-btn" data-action="policy-refresh">Refresh permissions</button>`
         : mutation?.status === 'saving' ? html`<p role="status">Saving revocation…</p>` : '';
+      const rawWorkspace = r.workspace || '';
+      const wsLabel = rawWorkspace === '/' ? '' : rawWorkspace ? (rawWorkspace.split('/').filter(Boolean).pop() || rawWorkspace) : '';
       const recipient = r.destination ? ` → ${r.destination}` : '';
-      const operation = r.operation.startsWith('guard:') ? 'Guarded ' + r.operation.slice(6) + ' access' : r.operation === 'read-connect' ? 'Expected read/connect activity' : 'Operation unavailable';
-      return row(html`<b>${r.agent}</b> · ${operation} <code>${r.resource_path}</code>${recipient}`,
-        html`${r.workspace || 'Workspace not recorded'} · executable path ${r.reader_exe || 'Unknown'} (observed, not signature verified) · <span class="policy-scope-pill" data-scope-state="${scopeState}">${lifetime}</span>${raw(duration)}<br>Saved ${raw(localTimestampHTML(r.created_at))} · Permission ${r.id}${raw(feedback)}`,
+      const opKind = r.operation.startsWith('guard:') ? r.operation.slice(6) : r.operation === 'read-connect' ? 'egress' : 'other';
+      const opLabel = r.operation.startsWith('guard:') ? `Guarded ${r.operation.slice(6)}` : r.operation === 'read-connect' ? 'Read → Connect' : 'Operation unavailable';
+      const targetText = String(r.resource_path || '').trim();
+      const targetDisplay = targetText ? targetText + recipient : 'All matching commands';
+      const workspaceChip = wsLabel
+        ? html`<span class="policy-ws-chip" title="${rawWorkspace}">${wsLabel}</span>`
+        : rawWorkspace === '/' ? '' : html`<span class="policy-ws-chip policy-ws-muted">Workspace not recorded</span>`;
+      const details = html`<details class="policy-row-details"><summary>Details</summary><p>Workspace ${rawWorkspace || 'not recorded'} · executable path ${r.reader_exe || 'Unknown'} (observed, not signature verified)</p><p>Saved ${raw(localTimestampHTML(r.created_at))} · Permission <code>${r.id}</code>${r.session_id ? raw(html` · Session <code>${r.session_id}</code>`) : ''}</p></details>`;
+      return row(
+        html`<b>${r.agent}</b> <span class="policy-op-pill" data-op="${opKind}">${opLabel}</span> <code class="policy-target-chip">${targetDisplay}</code>`,
+        html`<span class="policy-scope-pill" data-scope-state="${scopeState}">${lifetime}</span>${raw(expiryMeta)}${raw(workspaceChip)}${raw(details)}${raw(feedback)}`,
         html`${r.session_id ? raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="permission-session" data-id="${r.id}">Inspect session</button>`) : ''}${!applicability.revoke || saved || unconfirmed || s.error ? '' : raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="revoke-scope" data-id="${r.id}"${s.loading || pending ? raw(' disabled') : ''}>Revoke</button>`)}`);
     }
     if (kind === 'guard') {

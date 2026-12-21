@@ -143,7 +143,7 @@ const expected = {
     rule(E, [2, 1, 0], demote(E)).trim(),
     rule('vendor-key', [0, 0, 4], promote('vendor-key')).trim(),
     '<details class="fw-fold" data-key="rules-quiet"><summary></summary><div class="fw-fold-rows"></div></details>',
-    `<div class="mute-list"><div class="mute-head">Allowed endpoints</div>\n      <div class="mute-row">\n        <span class="mute-pair">${E} · ${E}</span>\n        <button class="source-remove" title="Remove — the endpoint goes back to uninspected" data-action="allowlist-remove" data-agent="${E}" data-host="${E}"><svg class="icon"><use href="#i-close"/></svg></button>\n      </div></div>`,
+    '<details class="fw-fold" data-key="allowlist-fold"><summary></summary><div class="fw-fold-rows mute-list"></div></details>',
   ],
   'firewall rule rows': [rule(E, [2, 1, 3], promote(E), ' fw-flash'), rule(E, [0, 0, 0], demote(E))],
   'endpoints': [
@@ -199,3 +199,24 @@ for (const [name, run] of Object.entries(cases)) {
 for (const [name, run] of Object.entries(counters)) {
   test(`egress markup escapes the served ${name}`, () => assert.deepEqual(run(), escapedCounters[name]));
 }
+
+test('egress allowlist fold groups rows by agent with real markup and no object coercion', () => {
+  const foldRows = container();
+  const foldSummary = { textContent: '' };
+  const allowFold = {
+    querySelector: sel => (sel === 'summary' ? foldSummary : sel === '.fw-fold-rows' ? foldRows : null),
+  };
+  const fw = container();
+  fw.querySelector = sel => (sel === 'details[data-key="allowlist-fold"]' ? allowFold : null);
+  const badge = container();
+  ctx.document = { activeElement: null, getElementById: id => (id === 'firewall-container' ? fw : id === 'badge-firewall-mode' ? badge : null) };
+  ctx.window = { SA: { t: { status: { uninspected_egress: 1 }, allowlist: [{ agent: 'codex', host: 'api.example.com' }, { agent: 'claude', host: 'docs.example.com' }] }, reducedMotion: true } };
+  ctx.renderFirewall();
+  assert.equal(foldSummary.textContent, 'Allowed endpoints (2 across 2 agents)');
+  const htmlOut = written(foldRows).join('\n');
+  assert.match(htmlOut, /class="allowlist-group"/);
+  assert.match(htmlOut, /class="mute-row"/);
+  assert.match(htmlOut, /<code>api\.example\.com<\/code>/);
+  assert.match(htmlOut, /<code>docs\.example\.com<\/code>/);
+  assert.doesNotMatch(htmlOut, /\[object Object\]/);
+});

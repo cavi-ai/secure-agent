@@ -323,14 +323,14 @@ def run_checks(console_url: str, *, db_path: Path, harness: LiveAppHarness, dumm
             spendOpen: !!document.getElementById('home-spend')?.open
           };
         })()""")
-        assert [t["tab"] for t in nav_info["tabs"]] == ["home", "sessions", "protection", "system"], f"Expected 4 primary tabs, got: {nav_info}"
-        assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Sessions", "Rules & Secrets", "Clean"], f"Unexpected tab labels: {nav_info}"
+        assert [t["tab"] for t in nav_info["tabs"]] == ["home", "sessions", "protection", "models", "system"], f"Expected 5 primary tabs, got: {nav_info}"
+        assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Sessions", "Rules & Secrets", "Local Models", "Clean"], f"Unexpected tab labels: {nav_info}"
         assert nav_info["hasSessionsNav"], f"Sessions nav button missing: {nav_info}"
         assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"]), f"Legacy nav buttons remained: {nav_info}"
         assert not (nav_info["hasAttentionSummary"] or nav_info["hasTrends"]), f"Cut Home widgets remained: {nav_info}"
         assert nav_info["postureBannerHiddenOnLive"], f"Redundant posture banner was visible on Live: {nav_info}"
         assert not nav_info["spendOpen"], f"Usage group should start collapsed: {nav_info}"
-        results.append("PASS  4-tab nav (Live, Sessions, Rules & Secrets, Clean) and decluttered Live layout verified")
+        results.append("PASS  5-tab nav (Live, Sessions, Rules & Secrets, Local Models, Clean) and decluttered Live layout verified")
 
         for w in (1280, 960):
             _set_viewport(cdp, w, 800)
@@ -548,23 +548,15 @@ def run_checks(console_url: str, *, db_path: Path, harness: LiveAppHarness, dumm
         _set_viewport(cdp, 1280, 800)
         results.append("PASS  Broader policies receives focus below the masthead at desktop and narrow widths")
 
+        cdp.eval("document.getElementById('protection-tab-firewall').click()")
+        _wait_for(cdp, "!document.getElementById('protection-firewall')?.hidden", 5.0, "Firewall & Sandbox subtab active")
+
         active_shield_ok = cdp.eval("""(() => {
           const btn = document.getElementById('btn-active-shield');
-          return !!btn && btn.getClientRects().length > 0 && btn.textContent.includes('Active Shield');
+          return !!btn && btn.getClientRects().length > 0 && (btn.textContent.includes('Active Shield') || btn.textContent.includes('Vendor keys blocking'));
         })()""")
-        assert active_shield_ok, "Active Shield button must be visible inside Egress firewall panel"
-        results.append("PASS  Active Shield control is visible inside Rules & Secrets")
-
-        local_models_ok = cdp.eval("""(() => {
-          const btn = document.querySelector('#protection-local-models-panel [data-action="local-inference-open"]');
-          return !!btn && btn.getClientRects().length > 0;
-        })()""")
-        assert local_models_ok, "Local inference activity button must be visible inside Rules & Secrets"
-        cdp.eval("document.querySelector('#protection-local-models-panel [data-action=\"local-inference-open\"]').click()")
-        _wait_for(cdp, "!document.getElementById('drawer')?.hidden && (document.getElementById('drawer-title-text')?.textContent || '').includes('Local inference')", 6.0, "Local inference drawer opened from Rules & Secrets")
-        cdp.eval("document.getElementById('btn-drawer-close')?.click()")
-        _wait_for(cdp, "document.getElementById('drawer')?.hidden", 5.0, "Local inference drawer closed")
-        results.append("PASS  Local model servers panel in Rules & Secrets opens Local inference drawer")
+        assert active_shield_ok, "Active Shield button must be visible inside Firewall & Sandbox"
+        results.append("PASS  Active Shield control is visible inside Firewall & Sandbox")
 
         iso_ok = cdp.eval("""(() => {
           const panel = document.getElementById('protection-isolation-panel');
@@ -576,15 +568,21 @@ def run_checks(console_url: str, *, db_path: Path, harness: LiveAppHarness, dumm
             && rows.every(row => row.querySelector('[data-action="agent-copy"]')?.dataset.text
                  === row.querySelector('code').textContent);
         })()""")
-        assert iso_ok, "Session sandbox & MCP proxy panel must be visible inside Rules & Secrets"
-        results.append("PASS  Session sandbox and MCP proxy commands are visible inside Rules & Secrets")
+        assert iso_ok, "Session sandbox & MCP proxy panel must be visible inside Firewall & Sandbox"
+        results.append("PASS  Session sandbox and MCP proxy commands are visible inside Firewall & Sandbox")
 
-        cdp.eval("document.querySelector('#protection-rules a[href=\"#system/resources\"]').click()")
+        cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"models\"]').click()")
+        _wait_for(cdp, "!document.getElementById('tab-models')?.hidden && (document.getElementById('models-inference-container')?.textContent || '').includes('Loaded models')", 6.0, "Local Models inline inference loaded")
+        results.append("PASS  Local Models tab renders live inference inline")
+
+        cdp.eval("document.querySelector('.sidebar .tab-btn[data-tab=\"system\"]').click()")
+        _wait_for(cdp, "!document.getElementById('tab-system')?.hidden", 5.0, "Clean tab active")
+        cdp.eval("window.location.hash = '#system/resources'")
         _wait_for(cdp, "!document.getElementById('sub-resources').hidden && !!document.querySelector('[data-action=\"edit-resource-policy\"]')", 8.0, "Resource history and policy entry")
         cdp.eval("document.querySelector('[data-action=\"edit-resource-policy\"]').click()")
         _wait_for(cdp, "!!document.querySelector('#drawer [data-action=\"policy-cancel\"]')", 5.0, "Resource policy editor")
         cdp.eval("document.querySelector('#drawer [data-action=\"policy-cancel\"]').click()")
-        results.append("PASS  Rules & Secrets opens resource history and the resource policy editor")
+        results.append("PASS  Clean Resources opens resource history and the resource policy editor")
 
         # 5. Clean tab -> Worktrees: ONLY Worktrees & Clutter subtabs, actionable missing repos, visible row Prune, orphan trash
         _wait_for(cdp, "!document.getElementById('drawer')?.classList.contains('open')", 5.0, "drawer closed")

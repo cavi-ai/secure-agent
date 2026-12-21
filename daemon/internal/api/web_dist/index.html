@@ -112,8 +112,12 @@
       <button class="tab-btn" data-tab="protection" role="tab" aria-selected="false" aria-controls="tab-egress tab-policy">
         <svg class="icon"><use href="#i-shield"/></svg><span>Rules &amp; Secrets</span>
       </button>
+      <button class="tab-btn" data-tab="models" role="tab" aria-selected="false" aria-controls="tab-models">
+        <svg class="icon"><use href="#i-server"/></svg><span>Local Models</span>
+        <span class="tab-badge" id="tab-badge-models" hidden></span>
+      </button>
       <button class="tab-btn" data-tab="system" role="tab" aria-selected="false" aria-controls="tab-system">
-        <svg class="icon"><use href="#i-server"/></svg><span>Clean</span>
+        <svg class="icon"><use href="#i-history"/></svg><span>Clean</span>
       </button>
     </nav>
       <button type="button" class="tabs-posture" id="tabs-posture" data-action="goto-top" title="Back to top" data-state="unknown" hidden><span class="dot" aria-hidden="true"></span><span id="tabs-posture-text">Waiting for telemetry</span></button>
@@ -440,6 +444,7 @@
 
       <nav class="subtabs protection-nav" id="protection-nav" role="tablist" aria-label="Protection views" hidden>
         <button type="button" class="subtab-btn active" id="protection-tab-rules" data-action="goto-protection" data-protection-view="rules" role="tab" aria-selected="true" aria-controls="protection-rules">Rules &amp; permissions</button>
+        <button type="button" class="subtab-btn" id="protection-tab-firewall" data-action="goto-protection" data-protection-view="firewall" role="tab" aria-selected="false" aria-controls="protection-firewall">Firewall &amp; Sandbox</button>
         <button type="button" class="subtab-btn" id="protection-tab-sources" data-action="goto-protection" data-protection-view="sources" role="tab" aria-selected="false" aria-controls="protection-sources">Secret sources</button>
         <button type="button" class="subtab-btn" id="protection-tab-traffic" data-action="goto-protection" data-protection-view="traffic" role="tab" aria-selected="false" aria-controls="protection-traffic">Traffic</button>
         <button type="button" class="subtab-btn" id="protection-tab-audit" data-action="goto-protection" data-protection-view="audit" role="tab" aria-selected="false" aria-controls="protection-audit">Audit</button>
@@ -595,41 +600,8 @@
           <div class="permission-broader-head">
             <h2 id="broader-policies-title" tabindex="-1">Other policies &amp; expectations</h2>
             <p>These controls are not filtered by workspace. Broader rules and exceptions may still affect matching activity after a scoped permission is revoked.</p>
-            <a class="btn btn-ghost btn-sm" href="#system/resources" data-action="goto-tab" data-tab="system/resources">Resource history &amp; policy</a>
           </div>
           <div class="policy-cards-grid">
-            <section class="panel" id="firewall-panel">
-              <div class="panel-head">
-                <h2><svg class="icon"><use href="#i-shield"/></svg>Egress firewall</h2>
-                <span class="badge" id="badge-firewall-mode">monitor</span>
-                <button type="button" class="btn btn-primary btn-sm" id="btn-active-shield" data-action="promote-vendor-keys" title="Switch all vendor-key secret rules from monitor to block">Active Shield: block vendor keys</button>
-              </div>
-              <p class="report-health" data-reports="snapshot|allowlist" role="status" hidden></p>
-              <p class="policy-effect">Monitor reports matches; Block stops matching inspected requests. Traffic outside inspection is not covered.</p>
-              <div class="panel-body" id="firewall-container">
-                <div class="empty"><svg class="icon"><use href="#i-shield"/></svg><span>No egress inspected yet — traffic is scanned as your agents run</span></div>
-              </div>
-            </section>
-            <section class="panel" id="protection-local-models-panel" aria-labelledby="protection-local-models-title">
-              <div class="panel-head">
-                <h2 id="protection-local-models-title"><svg class="icon"><use href="#i-server"/></svg>Local model servers</h2>
-              </div>
-              <p class="policy-effect">Inspect local Ollama, MLX, and llama.cpp listeners and request activity.</p>
-              <div class="local-service-actions">
-                <button type="button" class="btn btn-ghost btn-sm" data-action="local-services-open">Check local model servers</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-action="local-inference-open">Local inference activity</button>
-              </div>
-            </section>
-            <section class="panel" id="protection-isolation-panel" aria-labelledby="protection-isolation-title">
-              <div class="panel-head">
-                <h2 id="protection-isolation-title"><svg class="icon"><use href="#i-terminal"/></svg>Session sandbox &amp; MCP proxy</h2>
-              </div>
-              <p class="policy-effect">Use the macOS sandbox to restrict access to credential directories and route network traffic through the local proxy. The MCP proxy inspects tool calls and responses and pins the first clean tool catalog by default.</p>
-              <div class="panel-body">
-                <div class="mute-row"><code>secure-agent run --sandbox -- claude</code><button type="button" class="btn btn-ghost btn-sm" data-action="agent-copy" data-text="secure-agent run --sandbox -- claude">Copy</button></div>
-                <div class="mute-row"><code>secure-agent mcp-proxy --server '&lt;name&gt;' -- '&lt;mcp-command&gt;'</code><button type="button" class="btn btn-ghost btn-sm" data-action="agent-copy" data-text="secure-agent mcp-proxy --server '&lt;name&gt;' -- '&lt;mcp-command&gt;'">Copy</button></div>
-              </div>
-            </section>
             <section class="panel" id="expected-egress-panel">
               <div class="panel-head"><h2><svg class="icon"><use href="#i-globe"/></svg>Expected connections</h2><span class="badge" id="badge-expected-egress">0</span></div>
               <p class="report-health" data-reports="expected egress" role="status" hidden></p>
@@ -697,6 +669,32 @@
             </div>
           </section>
         </div>
+        <div class="protection-view" id="protection-firewall" data-protection-section="firewall" role="tabpanel" aria-labelledby="protection-tab-firewall" hidden>
+          <div class="policy-cards-grid">
+            <section class="panel" id="firewall-panel">
+              <div class="panel-head">
+                <h2><svg class="icon"><use href="#i-shield"/></svg>Egress firewall</h2>
+                <span class="badge" id="badge-firewall-mode">monitor</span>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-active-shield" data-action="promote-vendor-keys" title="Switch all vendor-key secret rules from monitor to block">Active Shield: block vendor keys</button>
+              </div>
+              <p class="report-health" data-reports="snapshot|allowlist" role="status" hidden></p>
+              <p class="policy-effect">Monitor reports matches; Block stops matching inspected requests. Traffic outside inspection is not covered.</p>
+              <div class="panel-body" id="firewall-container">
+                <div class="empty"><svg class="icon"><use href="#i-shield"/></svg><span>No egress inspected yet — traffic is scanned as your agents run</span></div>
+              </div>
+            </section>
+            <section class="panel" id="protection-isolation-panel" aria-labelledby="protection-isolation-title">
+              <div class="panel-head">
+                <h2 id="protection-isolation-title"><svg class="icon"><use href="#i-terminal"/></svg>Session sandbox &amp; MCP proxy</h2>
+              </div>
+              <p class="policy-effect">Use the macOS sandbox to restrict access to credential directories and route network traffic through the local proxy. The MCP proxy inspects tool calls and responses and pins the first clean tool catalog by default.</p>
+              <div class="panel-body">
+                <div class="mute-row"><code>secure-agent run --sandbox -- claude</code><button type="button" class="btn btn-ghost btn-sm" data-action="agent-copy" data-text="secure-agent run --sandbox -- claude">Copy</button></div>
+                <div class="mute-row"><code>secure-agent mcp-proxy --server '&lt;name&gt;' -- '&lt;mcp-command&gt;'</code><button type="button" class="btn btn-ghost btn-sm" data-action="agent-copy" data-text="secure-agent mcp-proxy --server '&lt;name&gt;' -- '&lt;mcp-command&gt;'">Copy</button></div>
+              </div>
+            </section>
+          </div>
+        </div>
         <div class="protection-view" id="protection-audit" data-protection-section="audit" role="tabpanel" aria-labelledby="protection-tab-audit" hidden>
           <section class="panel" id="audit-panel">
             <div class="panel-head">
@@ -712,6 +710,23 @@
       </div>
 
       <!-- Agent: local Ollama chat and commands; harness handoff is separate. -->
+      <div class="tabpanel" id="tab-models" role="tabpanel" hidden>
+        <section class="panel models-toolbar-panel" aria-labelledby="models-toolbar-title">
+          <div class="panel-head">
+            <div>
+              <h2 id="models-toolbar-title"><svg class="icon"><use href="#i-server"/></svg>Local model servers &amp; inference</h2>
+              <p class="policy-effect">Live Ollama, MLX, and llama.cpp residency, connected clients, gateways, and hardening checks.</p>
+            </div>
+            <div class="models-toolbar-actions">
+              <button type="button" class="btn btn-ghost btn-sm" data-action="models-refresh"><svg class="icon"><use href="#i-refresh"/></svg><span>Refresh activity</span></button>
+              <button type="button" class="btn btn-primary btn-sm" data-action="models-check-servers">Check servers &amp; hardening</button>
+            </div>
+          </div>
+        </section>
+        <div id="models-inference-container" class="models-section-stack"><div class="loading">Open Local Models to inspect live servers and inference…</div></div>
+        <div id="models-services-container" class="models-section-stack"></div>
+      </div>
+
       <div class="tabpanel" id="tab-agent" role="tabpanel" hidden>
         <div class="agent-workspace" id="agent-workspace">
           <header class="agent-workspace-head">

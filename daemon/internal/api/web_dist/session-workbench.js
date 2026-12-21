@@ -747,14 +747,18 @@ function recentWorkRowHTML(s, telemetry = null) {
   const name = s.repo || sessionTitle(s);
   const m = recentWorkMetrics(s, telemetry);
   const rss = m.rssBytes > 0 ? fmtRSS(m.rssBytes) : '';
-  const cpu = m.cpuPercent != null && Number(m.cpuPercent) > 0 ? fmtCPU(m.cpuPercent) + ' CPU' : '';
-  const metricText = [rss, cpu].filter(Boolean).join(' · ');
+  const memTier = m.rssBytes >= 4 * 1024 * 1024 * 1024 ? 'high' : m.rssBytes >= 2 * 1024 * 1024 * 1024 ? 'warn' : 'normal';
+  const cpuVal = m.cpuPercent != null ? Number(m.cpuPercent) : 0;
+  const cpu = cpuVal > 0.1 ? fmtCPU(cpuVal) + ' CPU' : '';
+  const rssPill = rss ? html`<span class="session-daily-metrics metric-pill" data-mem-tier="${memTier}">${rss}</span>` : '';
+  const cpuPill = cpu ? html`<span class="metric-pill" data-cpu-pill="true">${cpu}</span>` : '';
+  const branchHTML = s.branch ? html`<small title="${s.branch}">${s.branch}</small>` : '';
   const killBtn = m.killPid > 0
     ? html`<button type="button" class="btn btn-danger btn-sm session-daily-kill" data-action="kill" data-pid="${m.killPid}" data-started="${m.killStarted}" data-family="${s.harness || ''}" data-session="${s.id}" aria-label="Terminate ${name} · PID ${m.killPid}" title="Terminate process tree PID ${m.killPid}">Terminate</button>`
     : '';
   return html`<div class="session-daily-row"><button type="button" class="session-daily-card" data-action="session-current" data-session="${s.id}" title="Session ${s.id}">
-    <span class="session-daily-workspace"><strong>${name}</strong><small title="${s.branch || ''}">${s.branch || 'Branch not recorded'}</small></span>
-    <span class="session-daily-identity">${raw(harnessChipHTML(s.harness))}<span>${harnessMeta(s.harness).label}</span>${metricText ? raw(html`<span class="session-daily-metrics">${metricText}</span>`) : ''}${m.uninspected ? raw('<span class="session-daily-proxy" data-proxy="uninspected">Uninspected</span>') : ''}</span>
+    <span class="session-daily-workspace"><strong>${name}</strong>${raw(branchHTML)}</span>
+    <span class="session-daily-identity">${raw(harnessChipHTML(s.harness))}<span>${harnessMeta(s.harness).label}</span>${raw(rssPill)}${raw(cpuPill)}${m.uninspected ? raw('<span class="session-daily-proxy" data-proxy="uninspected">Uninspected</span>') : ''}</span>
     <span class="session-daily-status" data-status="${s.status}">${s.status}</span>
     <time datetime="${seen.at || ''}" title="${seen.at ? seen.label + ': ' + new Date(seen.at).toLocaleString() : 'Activity time unavailable'}">${seen.at ? eventTime(new Date(seen.at)) : '—'}</time>
   </button><span class="session-daily-actions">${raw(killBtn)}<button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${s.id}" aria-label="Review results for ${name} · ${s.id}">Results<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></span></div>`;

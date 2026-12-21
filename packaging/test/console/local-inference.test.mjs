@@ -14,7 +14,7 @@ function setup(response){
 test('loaded models and connected clients remain distinct from confirmed requests',async()=>{
  const {state,api}=setup();await api.open();
  assert.match(state.view.body,/Loaded models/);assert.match(state.view.body,/Connected clients/);
- assert.match(state.view.body,/No requests observed/);assert.match(state.view.body,/partial/);
+ assert.match(state.view.body,/No requests in progress/);assert.match(state.view.body,/partial/);
  assert.match(state.view.body,/2.*await/i);assert.match(state.view.body,/&lt;img/);assert.doesNotMatch(state.view.body,/<img/);
  const count=state.requests;state.seq++;await state.timers[0]();assert.equal(state.requests,count);
 });
