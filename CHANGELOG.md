@@ -7,11 +7,11 @@ All notable changes to `secure-agent` are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- MCP Shield: `secure-agent mcp-proxy` SHA-256 TOFU-pins `tools/list` catalogs (`--pin-dir`, `--no-pin`, `--trust-update`), rejects unapproved catalog drift, and blocks poisoned tool descriptions and cross-server tool shadowing.
+- MCP Shield: `secure-agent mcp-proxy` SHA-256 TOFU-pins `tools/list` catalogs (`--pin-dir`, `--no-pin`, `--trust-update`), rejects unapproved tool additions and changes, and scans each server's descriptions and schema text for known injection patterns.
 - Rules-file backdoor guard: `instruction_scanner.py` covers `SKILL.md`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md` and detects hidden Unicode tag characters, bidi overrides, and zero-width sequences.
 - Active Shield & 1-click proxy blocking: monitor-only `proxy-secret-leak` findings offer **Block `<rule>` in proxy**, and **Rules & Secrets** adds **Active Shield: block vendor keys**.
-- Zero-trust credential brokering: top-level `brokered_secrets` replaces `sa_tok_` placeholders with secrets read from owner-only (`0600`) files only on matching verified HTTPS hosts and refuses mismatched-host replays with `403`.
-- Workspace capability budgets: `directory_guard.cwd_overrides` supports `capability_profile` (`read-only`, `local-dev`, `release`) and `allowed_egress_hosts` across hooks and the proxy taint gate.
+- Zero-trust credential brokering: `brokered_secrets` substitutes `sa_tok_` placeholders in inspected request headers for matching verified HTTPS hosts. The broker returns `403` when it detects a registered placeholder in an inspected request to a disallowed host.
+- Workspace capability budgets: `directory_guard.cwd_overrides` supports `capability_profile` (`read-only`, `local-dev`, `release`) and `allowed_egress_hosts`. The proxy applies workspace budgets to requests attributed to a session.
 - Project integrity & CI evidence: `secure-agent integrity` reviews checkout changes against GitHub Actions and Forgejo checks, compares pull-request base and head checks, verifies handoffs against archived receipts (`secure-agent-receipt`), and preserves CI retries and corrections.
 - Live console metrics & browser audit gate: live agent RAM/CPU metrics, process-tree Terminate controls, and `make test-live-app` isolated daemon + Chrome CDP gate.
 - CLI: `secure-agent verify-mirror` checks the findings log `events.jsonl`. Each record stores the hash of the record before it, so an edited or reordered record, or a gap, is reported with its line number; `--expected-head` compares the log with a hash recorded earlier.
@@ -29,7 +29,7 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Hooks: `harness_guard.py`, the adapter for Codex, OpenClaw, Antigravity, Hermes and OpenCode, calls the guard directly instead of redirecting its input and output.
 - Egress firewall: text without encoded content skips the decoders it does not need, and gzip readers are closed after each scan.
 - Console, event store and control API: the Agent panel, the queries for findings, the audit log and guard rules, and the firewall routes are in separate files; behavior is unchanged.
-- CI: GitHub Actions runs `docs`, `go`, `hooks`, `linux`, `govulncheck`, `console`, `live-app`, and `secrets` jobs on pushes and pull requests.
+- CI: GitHub Actions checks pull requests and pushes to `main`. On `main`, jobs with the merged-PR check skip a rerun when the identical tree already passed PR CI.
 
 ### Fixed
 - Proxy: requests to loopback and unspecified addresses are refused with 403, including host names that resolve to them.

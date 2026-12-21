@@ -263,7 +263,7 @@ Expected connections include the program and file path recorded on this machine.
 
 ### Review local model servers
 
-Open **Rules & Secrets → Local inference activity** (also reachable from **Monitoring → Check local model servers**) or run `secure-agent local-services`
+Open **Rules & Secrets → Check local model servers** (also available in **Monitoring**) or run `secure-agent local-services`
 to assess visible listeners and metadata exposure. Follow [Local model
 protection](LOCAL_MODELS.md) to set up private MLX analysis, review hardening of
 an existing service, read verification receipts or restore original settings

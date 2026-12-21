@@ -649,7 +649,7 @@ These YAML fields require a daemon restart. Enabling the listener alone does not
 
 ### `brokered_secrets` (List)
 
-Optional host-bound credential substitutions for inspected HTTPS traffic. Each entry binds an opaque placeholder (minimum 16 characters, starting with `sa_tok_`) to an owner-only (`0600`) secret file and an explicit list of allowed destination hosts:
+Optional host-bound credential substitution for inspected HTTPS traffic. Each entry binds an opaque placeholder of at least 16 characters starting with `sa_tok_` to an owner-only secret file, such as mode `0600`, and a list of allowed destination hosts.
 
 ```yaml
 brokered_secrets:
@@ -660,7 +660,9 @@ brokered_secrets:
       - api.github.com
 ```
 
-Changes require a daemon restart. The proxy injects the secret only on matching verified HTTPS hosts and rejects placeholder replay to any other host with `403`.
+Changes require a daemon restart. Use [inspect-mode routing](#routing-modes) with a client that trusts the proxy CA. The broker adds its allowed hosts to the inspection list. It substitutes placeholders in request header values only when the request authority matches an allowed, verified HTTPS destination.
+
+For inspected requests, the broker checks headers, the raw query, and a bounded sample of the captured body for registered placeholders. A match on a disallowed host returns `403`. An invalid broker entry disables the broker at startup and the proxy logs the error.
 
 ### Proxy authentication
 

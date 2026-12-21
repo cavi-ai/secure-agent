@@ -73,7 +73,9 @@ Direct access to the raw backend remains outside this protection. See
 
 ### Credential brokering and MCP Shield
 
-When `brokered_secrets` is configured, the proxy replaces opaque `sa_tok_` placeholders with secrets loaded from owner-only (`0600`) files only on matching verified HTTPS hosts, and returns `403` when a placeholder is replayed to any unallowed host. For stdio MCP servers wrapped with `secure-agent mcp-proxy`, `tools/list` catalogs are SHA-256 TOFU-pinned by default; unapproved catalog drift, poisoning instructions, and cross-server tool shadowing are blocked before reaching the client.
+The [credential broker](CONFIGURATION.md#brokered_secrets-list) substitutes registered placeholders in headers only for inspected requests to matching, verified HTTPS hosts. A registered placeholder detected in an inspected request to a disallowed host is blocked with `403`. Broker startup requires valid entries and readable owner-only secret files.
+
+For stdio MCP servers wrapped with `secure-agent mcp-proxy`, `tools/list` catalogs are SHA-256 TOFU-pinned by default. Pinning rejects unapproved additions and changes to tool definitions and permits removals. The wrapper scans each server's tool descriptions and schema text for known injection patterns.
 
 ## What it does NOT defend against (out of scope)
 

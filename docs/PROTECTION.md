@@ -35,7 +35,7 @@ Screenshot uses synthetic demonstration data.
 
 **See the control result.** New payload findings distinguish registered fingerprints from typed pattern matches and show the resolved request outcome: **Blocked before forwarding** or **Observed only; delivery unknown**. A monitor-only match can share a request that another rule blocked. Incident reports preserve mixed outcomes as counts of recorded findings, and session exports retain review state, control results, and evidence limits. Older findings retain an unknown outcome. Acknowledgment or reported resolution does not prove credential revocation, repair earlier exposure, or establish remote delivery.
 
-**Monitor by default; earn enforcement.** Every rule runs in `monitor` mode: leaks are reported, nothing is blocked. Promote a rule to blocking once you trust it, through Settings → Egress Firewall, the **Active Shield: block vendor keys** control in **Rules & Secrets**, a one-click **Block `<rule>` in proxy** action on monitor-only `proxy-secret-leak` findings, or the CLI (applies live):
+**Monitor by default.** Firewall rules report matches in `monitor` mode. Switch an individual rule to blocking in **Settings → Egress Firewall**, with **Block `<rule>` in proxy** on a monitor-only `proxy-secret-leak` finding, or with the CLI. **Active Shield: block vendor keys** in **Rules & Secrets** switches all `vendor-key` rules to blocking together. To block the `aws-key` rule individually, run the following command.
 
 ```bash
 secure-agent firewall mode aws-key block
@@ -79,7 +79,7 @@ The daemon records how each run ended. Quitting the app and `secure-agent stop` 
 
 ## Zero-trust credential brokering
 
-Top-level `brokered_secrets` lets routed agents carry opaque `sa_tok_` placeholders instead of real credentials. When an inspected HTTPS request goes to a host listed in `allowed_hosts`, the proxy substitutes the secret read from an owner-only (`0600`) file. If a placeholder appears on an unallowed host or mismatched route, the proxy refuses the request with `403`. Configure entries under [`brokered_secrets`](CONFIGURATION.md#brokered_secrets-list).
+Top-level `brokered_secrets` lets routed agents use opaque `sa_tok_` placeholders. The broker substitutes a header placeholder only in an inspected request to a matching, verified HTTPS host. It returns `403` when it detects a registered placeholder in an inspected request to a disallowed host. See [`brokered_secrets`](CONFIGURATION.md#brokered_secrets-list) for setup and startup behavior.
 
 ## Review recurring connections
 
@@ -251,7 +251,9 @@ In **Rules & Secrets → Rules & permissions**, review session and timed records
 
 ## Workspace capability budgets
 
-Each `directory_guard.cwd_overrides` entry accepts an optional `capability_profile` (`read-only`, `local-dev`, or `release`) and `allowed_egress_hosts` list. Both the harness hooks and the proxy taint gate enforce these limits so workspaces can deny outbound hosts after untrusted input or restrict egress to approved destinations. See [Configuration](CONFIGURATION.md#directory_guard-map).
+Each `directory_guard.cwd_overrides` entry accepts two optional fields, `capability_profile` (`read-only`, `local-dev`, or `release`) and `allowed_egress_hosts`. Hooks apply the workspace policy to supported tools. The proxy enforces workspace budgets when it can attribute the request to a session. A configured host list limits proxy egress to those destinations.
+
+With an empty host list, the proxy denies egress for `read-only` and denies it after untrusted input for `local-dev`. The `release` profile follows the standard taint rules. The global taint policy can apply when the proxy cannot identify the client. See [Configuration](CONFIGURATION.md#directory_guard-map).
 
 ## Session sandbox and MCP Shield
 
@@ -262,4 +264,4 @@ secure-agent run --sandbox -- claude
 secure-agent mcp-proxy --server '<name>' -- '<mcp-command>'
 ```
 
-`secure-agent run --sandbox` launches a command inside a macOS Seatbelt sandbox that denies credential directories and routes network egress through the local proxy. `secure-agent mcp-proxy` wraps a stdio JSON-RPC MCP server, SHA-256 TOFU-pins the first clean `tools/list` catalog (`--pin-dir`, `--no-pin`, `--trust-update`), rejects unapproved catalog drift, and blocks poisoned tool descriptions and cross-server tool shadowing.
+`secure-agent run --sandbox` launches a command inside a macOS Seatbelt sandbox that denies credential directories and routes network egress through the local proxy. `secure-agent mcp-proxy` wraps a stdio JSON-RPC MCP server and scans its catalog descriptions and schema text for known injection patterns. By default it uses SHA-256 TOFU pins for the first clean `tools/list` catalog (`--pin-dir`, `--no-pin`, `--trust-update`). Pins reject unapproved tool additions and definition changes while allowing removals.
