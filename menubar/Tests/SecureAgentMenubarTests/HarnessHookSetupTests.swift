@@ -88,6 +88,10 @@ final class HarnessHookSetupTests: XCTestCase {
             try Data(original.utf8).write(to: config)
             try pressReturn(window)
             await settle(controller.view)
+            let completionDeadline = Date().addingTimeInterval(5)
+            while flow.installing && Date() < completionDeadline {
+                await settle(controller.view)
+            }
             XCTAssertEqual(flow.stage, .result, harness)
             XCTAssertNil(fixture.setup.lastError, harness)
             XCTAssertEqual(fixture.setup.firstUseState.installedHarnesses, [harness])
@@ -272,7 +276,7 @@ final class HarnessHookSetupTests: XCTestCase {
             defaults = UserDefaults(suiteName: suite)!
             setup = SetupManager(esService: FakeESService(), defaults: defaults, configurationHome: home,
                 plistPresent: { false }, openPane: { _ in XCTFail("No permission change") },
-                appURL: app, deferAutomaticTelemetry: true)
+                appURL: app, deferAutomaticTelemetry: true, daemonClient: StubDaemonClient())
             setup.seedFirstUseForTesting(FirstUseSetupState(daemonAvailable: true))
         }
 
