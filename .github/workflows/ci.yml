@@ -164,10 +164,10 @@ jobs:
 
   live-app:
     name: Live app daemon + browser gate
-    needs: [merged-pr]
-    if: ${{ !failure() && !cancelled() && needs.merged-pr.outputs.tested != 'true' }}
-    # The browser's TCP peer identity is available to the console on macOS.
-    runs-on: xcode-27
+    # Exercise the macOS TCP peer check after merge, even if the PR tree
+    # already passed the cross-platform suites.
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
