@@ -162,7 +162,6 @@ final class GuardPromptPanel: NSPanel {
         level = .modalPanel
         collectionBehavior.formUnion(AppDelegate.popoverSpaces)
         animationBehavior = .alertPanel
-        appearance = NSAppearance(named: .darkAqua)
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             standardWindowButton(button)?.isHidden = true
         }
@@ -247,14 +246,14 @@ struct GuardPromptView: View {
                     }
                 } else if let why = p.detail, !why.isEmpty {
                     card(title: "Why", color: sends ? .warn : .brand) {
-                        Text(why).font(.system(size: 12)).foregroundStyle(.primary.opacity(0.9))
+                        Text(why).font(.callout).foregroundStyle(.primary.opacity(0.9))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if let advice = p.advisor {
                     card(title: "Advisor", color: ConsoleView.advisorColor(advice.recommendation),
                          symbol: ConsoleView.advisorSymbol(advice.recommendation)) {
-                        Text(advice.rationale).font(.system(size: 12)).foregroundStyle(.primary.opacity(0.9))
+                        Text(advice.rationale).font(.callout).foregroundStyle(.primary.opacity(0.9))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -273,10 +272,8 @@ struct GuardPromptView: View {
         .frame(width: GuardPromptPanel.width)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { model.onContentHeight($0) }
-        .background(Color.appSurface.opacity(0.84).ignoresSafeArea())
         .background(VisualEffectBackground().ignoresSafeArea())
         .ignoresSafeArea()
-        .preferredColorScheme(.dark)
     }
 
     private var header: some View {
@@ -287,43 +284,43 @@ struct GuardPromptView: View {
                     .font(.system(size: 22))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.white, sends ? Color.warn : Color.brandAction)
-                    .background(Circle().fill(Color.appSurface).padding(-2))
+                    .background(Circle().fill(Color.windowBackground).padding(-2))
                     .offset(x: 7, y: 7)
             }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                (Text(p.agent.capitalized).fontWeight(.semibold).foregroundColor(.primary) +
+                (Text(AgentIdentity.displayName(p.agent)).fontWeight(.semibold).foregroundColor(.primary) +
                  Text(sends ? " wants to send data to" : " wants \(p.tool) access to").foregroundColor(.secondary))
-                    .font(.system(size: 15))
+                    .font(.title3)
                 Text(p.path)
-                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                    .font(.system(.title3, design: .monospaced, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2).truncationMode(.middle)
                     .textSelection(.enabled)
                     .help(p.path)
                 if sends {
                     Label("after reading untrusted content", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.warn)
+                        .font(.callout.weight(.medium)).foregroundStyle(Color.warn)
                 }
                 HStack(spacing: 12) {
                     if let ws = p.workspace, !ws.isEmpty {
                         Label((ws as NSString).lastPathComponent, systemImage: "folder").help(ws)
                     }
-                    if !sends { Label(p.ruleID, systemImage: "shield.lefthalf.filled").help("Matched rule") }
+                    if !sends { Label(p.ruleTitle, systemImage: "shield.lefthalf.filled").help("Rule ID: \(p.ruleID)") }
                 }
-                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
     }
 
     private func sectionLabel(_ text: String) -> some View {
-        Text(text.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.6)
+        Text(text.uppercased()).font(.subheadline.weight(.semibold)).tracking(0.6)
     }
 
     private func code(_ text: String, lines: Int) -> some View {
         Text(text)
-            .font(.system(size: 12, design: .monospaced)).foregroundStyle(.primary.opacity(0.88))
+            .font(.system(.callout, design: .monospaced)).foregroundStyle(.primary.opacity(0.88))
             .lineLimit(lines).truncationMode(.middle)
             .textSelection(.enabled)
             .help(text)
@@ -351,7 +348,7 @@ struct GuardPromptView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let note = model.repeatNote {
                 Label(note, systemImage: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.warn)
+                    .font(.callout.weight(.medium)).foregroundStyle(Color.warn)
             }
             HStack(spacing: 14) {
                 sectionLabel("Allow for").foregroundStyle(.secondary)
@@ -380,15 +377,15 @@ struct GuardPromptView: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 6) {
                 ForEach(p.requestFactRows, id: \.label) { row in
                     GridRow {
-                        Text(row.label).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(row.label).font(.subheadline).foregroundStyle(.secondary)
                         code(row.label == "Workspace" ? (row.value as NSString).abbreviatingWithTildeInPath : row.value, lines: 1)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(.subheadline, design: .monospaced))
                     }
                 }
             }
             .padding(.top, 8)
         } label: {
-            sectionLabel("Details").foregroundStyle(.secondary)
+            sectionLabel("Technical details").foregroundStyle(.secondary)
         }
     }
 
@@ -402,14 +399,14 @@ struct GuardPromptView: View {
                           ?? "Opens the session. Inspection leaves the request unanswered; its timeout continues.")
                 Spacer()
                 Button("Deny") { model.deny() }
-                    .buttonStyle(PromptButtonStyle(fill: .bad, text: .white))
+                    .buttonStyle(PromptButtonStyle(fill: .bad, text: .onStatusFill))
                     .keyboardShortcut(.defaultAction)
                 Button(model.allowTitle) { model.allow() }
-                    .buttonStyle(PromptButtonStyle(fill: .ok, text: .appSurface))
+                    .buttonStyle(PromptButtonStyle(fill: .ok, text: .onStatusFill))
                     .accessibilityHint(model.allowNote)
             }
             Text(model.allowNote)
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -434,7 +431,7 @@ private struct PromptButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 13, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(text)
                 .padding(.horizontal, 18)
                 .frame(minWidth: 84, minHeight: 30)
@@ -443,7 +440,6 @@ private struct PromptButtonStyle: ButtonStyle {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.white.opacity(isHovering && isEnabled && !configuration.isPressed ? 0.08 : 0))
                 )
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.08)))
                 .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
                 .contentShape(Rectangle())
                 .onHover { isHovering = $0 }
@@ -451,11 +447,11 @@ private struct PromptButtonStyle: ButtonStyle {
     }
 }
 
-/// Behind-window vibrancy, as on system HUDs.
+/// Behind-window vibrancy that follows the system appearance.
 private struct VisualEffectBackground: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .hudWindow
+        view.material = .popover
         view.blendingMode = .behindWindow
         view.state = .active
         return view

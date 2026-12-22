@@ -19,6 +19,7 @@ public final class AppState: ObservableObject {
     @Published public private(set) var flags: [FlagModel] = []
     @Published public private(set) var incidents: [IncidentReportModel] = []
     @Published public private(set) var connected = false
+    @Published public private(set) var lastRefreshedAt: Date?
     @Published public var isPaused = false
     @Published public private(set) var guardRules: [GuardRuleModel] = []
     /// The oldest pending guard decision, surfaced so the popover can show it
@@ -27,6 +28,9 @@ public final class AppState: ObservableObject {
     @Published public private(set) var pendingGuard: GuardPending?
     @Published public private(set) var guardResult: GuardDecisionResult?
     @Published public private(set) var guardRequestNotice: String?
+    /// A termination waiting for the operator's confirmation in the popover.
+    /// Both the session card and the notification action route through it.
+    @Published public var terminateConfirmation: TerminateTarget?
 
     public func dismissGuardResult() { guardResult = nil }
     /// Per-rule notification overrides from the daemon (true = always page,
@@ -79,7 +83,9 @@ public final class AppState: ObservableObject {
     public lazy var uiClient: DaemonClientProtocol = client
     /// Notification sink — a closure so tests can count deliveries instead of
     /// touching UNUserNotificationCenter.
-    var notify: (FlagModel) -> Void = { NotificationManager.shared.sendNotification(for: $0) }
+    lazy var notify: (FlagModel) -> Void = { [unowned self] flag in
+        NotificationManager.shared.sendNotification(for: flag, trees: self.status?.trees ?? [])
+    }
     var notifyResource: (ResourceInterventionNotice) -> Void = { NotificationManager.shared.sendResourceNotification($0) }
     private var notifiedFlagIDs: Set<String> = []
     /// False until the first successful fetch seeds the notification baseline —
@@ -158,6 +164,10 @@ public final class AppState: ObservableObject {
     /// Test hook: age a pending re-triage past its timeout (expiry path).
     func agePendingRetriageForTesting(id: String) {
         pendingRetriage[id] = Date(timeIntervalSinceNow: -120)
+    }
+
+    func seedLastRefreshedAtForTesting(_ date: Date?) {
+        lastRefreshedAt = date
     }
     #endif
     #endif
@@ -303,13 +313,19 @@ public final class AppState: ObservableObject {
                 posture = p
                 changed = true
             }
-            if changed { onChange?() }
+            if changed {
+                lastRefreshedAt = Date()
+                onChange?()
+            }
             if need.contains(.guardPending) {
                 let pending = try await refreshSection(.guardDecisions) { try await client.fetchGuardPending() }
                 presentGuardPromptIfNeeded(pending)
             }
         } catch {
-            if changed { onChange?() }
+            if changed {
+                lastRefreshedAt = Date()
+                onChange?()
+            }
             // Retain data; the failed section stays visibly stale until its
 			// next successful stream refresh or poll.
         }
@@ -438,6 +454,7 @@ public final class AppState: ObservableObject {
 			}
             self.reconcilePendingRetriage(flags: flags)
             self.connected = true
+            self.lastRefreshedAt = Date()
             self.lastError = staleDataWarning ?? actionError
             self.transportFailureStreak = 0
             if wasDisconnected { self.scheduleTimer(self.connectedPollInterval) }
@@ -502,6 +519,7 @@ public final class AppState: ObservableObject {
             self.posture = nil
             self.pendingGuard = nil
             self.inPlaceAction = nil
+            self.terminateConfirmation = nil
             self.lastError = error.localizedDescription
             if wasConnected { self.scheduleTimer(5.0) }
             self.onChange?()
@@ -780,6 +798,21 @@ public final class AppState: ObservableObject {
             fetch()
         }
         onChange?()
+    }
+
+    /// Ask for confirmation before terminating. Ignored while disconnected:
+    /// the PID came from state that is no longer live.
+    public func requestTerminate(_ target: TerminateTarget) {
+        guard connected, terminateConfirmation == nil, !target.startedAt.isEmpty else { return }
+        terminateConfirmation = target
+    }
+
+    /// The operator confirmed: terminate with the start time, so the daemon
+    /// refuses a PID that now names a different process.
+    public func confirmTerminate(_ target: TerminateTarget) {
+        guard connected, terminateConfirmation == target else { return }
+        terminateConfirmation = nil
+        kill(pid: target.pid, startedAt: target.startedAt)
     }
 
     public func kill(pid: Int32, startedAt: String? = nil) {

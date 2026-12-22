@@ -48,7 +48,7 @@ struct AdvisorOptionsView: View {
                 Button("Open daemon log") { setup.openAdvisorLog() }
             }
             if let error = setup.advisorPreferencesError {
-                Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Text(error).font(.caption).foregroundStyle(Color.bad).fixedSize(horizontal: false, vertical: true)
             }
             if let note {
                 Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

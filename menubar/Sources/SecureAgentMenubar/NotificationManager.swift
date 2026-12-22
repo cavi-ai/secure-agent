@@ -6,8 +6,10 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     public static let shared = NotificationManager()
 
     public static let flagCategory = "secure-agent.flag"
-    public static let killAction = "secure-agent.kill"
+    private static let reviewFlagCategory = "secure-agent.flag.review"
+    public static let terminateAction = "secure-agent.terminate"
     public static let openAction = "secure-agent.open"
+    private static let verifiedStartKey = "verified_started_at"
 
     /// The notification center needs an app bundle; a test runner or a bare
     /// executable has none, and the center throws.
@@ -46,14 +48,19 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     }
 
     /// Register the actionable category once, so flag notifications carry inline
-    /// "Kill agent" and "Open console" buttons.
+    /// "Terminate session…" and "Open console" buttons. Terminate brings the
+    /// app forward to the popover confirmation; it never kills from the
+    /// banner, and it needs an unlocked Mac.
     public func registerCategories() {
         guard isSupported else { return }
-        let kill = UNNotificationAction(identifier: Self.killAction, title: "Kill agent", options: [.destructive])
+        let terminate = UNNotificationAction(identifier: Self.terminateAction, title: "Terminate session…",
+                                             options: [.foreground, .authenticationRequired])
         let open = UNNotificationAction(identifier: Self.openAction, title: "Open console", options: [.foreground])
-        let category = UNNotificationCategory(identifier: Self.flagCategory, actions: [kill, open],
+        let category = UNNotificationCategory(identifier: Self.flagCategory, actions: [terminate, open],
                                               intentIdentifiers: [], options: [])
-        UNUserNotificationCenter.current().setNotificationCategories([category])
+        let reviewCategory = UNNotificationCategory(identifier: Self.reviewFlagCategory, actions: [open],
+                                                    intentIdentifiers: [], options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([category, reviewCategory])
     }
 
     /// Strip anything path-like or host-like from evidence for the lock screen:
@@ -61,22 +68,58 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     /// detected in request body to logs.example.com" would leak posture detail
     /// to a shoulder-surfer. The full evidence is one click away in the console.
     static func redactedBody(for flag: FlagModel) -> String {
-        let title = Self.title(for: flag)
-        if title != flag.rule { return title }
+        if let served = flag.title, !served.isEmpty, served != flag.rule {
+            return "Open the console to review."
+        }
         return flag.rule.replacingOccurrences(of: "-", with: " ")
     }
 
-    public func sendNotification(for flag: FlagModel) {
+    static func notificationText(for flag: FlagModel) -> (title: String, subtitle: String, body: String) {
+        (title: Self.title(for: flag),
+         subtitle: "\(AgentIdentity.displayName(flag.agent)) · PID \(flag.pid)",
+         body: Self.redactedBody(for: flag))
+    }
+
+    /// A PID from a finding can be reused even within the same session tree.
+    /// Only attach a start time if the process belongs to the finding's
+    /// session and already existed when the finding was raised.
+    static func userInfo(for flag: FlagModel, trees: [AgentTreeModel]) -> [String: Any] {
+        var info: [String: Any] = ["pid": Int(flag.pid), "agent": flag.agent, "rule": flag.rule]
+        guard flag.pid > 0, let sessionID = flag.sessionId, !sessionID.isEmpty,
+              let findingTime = EventTime.parse(flag.ts),
+              let tree = trees.first(where: { $0.root.sessionID == sessionID && !$0.root.isInfra }) else { return info }
+        let process = tree.root.pid == flag.pid ? tree.root : tree.children.first { $0.pid == flag.pid }
+        guard let process, !process.isInfra, let startedAt = process.startedAt,
+              let processStart = EventTime.parse(startedAt), processStart < findingTime else { return info }
+        info[Self.verifiedStartKey] = startedAt
+        info["title"] = process.cardTitle
+        return info
+    }
+
+    /// The termination a banner may ask the popover to confirm; nil unless
+    /// both the PID and a verified start time are present. Banners from earlier
+    /// app versions used a PID-only lookup and carry a different key.
+    static func terminateTarget(from userInfo: [AnyHashable: Any]) -> TerminateTarget? {
+        guard let pid = userInfo["pid"] as? Int, pid > 0, pid <= Int(Int32.max),
+              let startedAt = userInfo[Self.verifiedStartKey] as? String, !startedAt.isEmpty else { return nil }
+        let agent = (userInfo["agent"] as? String) ?? ""
+        let title = (userInfo["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? AgentIdentity.displayName(agent)
+        return TerminateTarget(pid: Int32(pid), startedAt: startedAt, title: title)
+    }
+
+    public func sendNotification(for flag: FlagModel, trees: [AgentTreeModel]) {
         guard isSupported else {
             print("[secure-agent-menubar] Alert [\(flag.rule)]: \(flag.evidence.map(\.displayText).joined(separator: ", "))")
             return
         }
+        let text = Self.notificationText(for: flag)
         let content = UNMutableNotificationContent()
-        content.title = Self.title(for: flag)
-        content.subtitle = "\(flag.agent.capitalized) · PID \(flag.pid)"
-        content.body = Self.redactedBody(for: flag)
-        content.categoryIdentifier = Self.flagCategory
-        content.userInfo = ["pid": Int(flag.pid), "agent": flag.agent, "rule": flag.rule]
+        content.title = text.title
+        content.subtitle = text.subtitle
+        content.body = text.body
+        let info = Self.userInfo(for: flag, trees: trees)
+        content.categoryIdentifier = info[Self.verifiedStartKey] == nil ? Self.reviewFlagCategory : Self.flagCategory
+        content.userInfo = info
         content.interruptionLevel = flag.assessmentSeverity >= 3 ? .timeSensitive : .active
         content.sound = flag.assessmentSeverity >= 3 ? .defaultCritical : .default
 
@@ -98,7 +141,7 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
         }
         let content = UNMutableNotificationContent()
         content.title = notice.error == nil ? "Agent resource intervention" : "Resource intervention failed"
-        content.subtitle = notice.sessionName.capitalized
+        content.subtitle = AgentIdentity.displayName(notice.sessionName)
         content.body = notice.error == nil ? action.capitalized : "Open the console to review the failure."
         content.interruptionLevel = notice.error == nil ? .active : .timeSensitive
         content.sound = notice.error == nil ? .default : .defaultCritical

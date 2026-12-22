@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// A quiet tinted symbol: the sidebar and page-header
-/// icon of each Settings page.
+/// A quiet tinted symbol: the sidebar icon of each Settings page.
 struct SettingsIconTile: View {
     let symbol: String
     let tint: Color
@@ -17,23 +16,6 @@ struct SettingsIconTile: View {
                     .fill(tint.opacity(0.12))
             )
             .accessibilityHidden(true)
-    }
-}
-
-/// Page title block above a Settings page's form.
-struct SettingsPageHeader: View {
-    let tab: SettingsTab
-
-    var body: some View {
-        HStack(spacing: 12) {
-            SettingsIconTile(symbol: tab.symbol, tint: tab.tint, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tab.title).font(.title2.weight(.semibold))
-                Text(tab.summary).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -201,5 +183,23 @@ enum FirewallRuleCatalog {
         let other = sorted.filter { !known.contains($0.stat.type ?? "unknown") }
         if !other.isEmpty { result.append(Group(id: "other", title: "Other rules", rules: other)) }
         return result
+    }
+}
+
+/// Friendly display names for guard rules across prompts and settings.
+enum GuardRuleCatalog {
+    static let titles: [String: String] = [
+        "ssh-keys": "SSH private keys",
+        "cloud-creds": "Cloud credentials",
+        "keychain": "Keychain",
+        "env-files": ".env files",
+        "shell-rc": "Shell config",
+        "harness-config": "Harness config & hooks",
+        "untrusted-egress": "Untrusted egress",
+        "untrusted-egress-injected": "Untrusted egress (injected)",
+    ]
+
+    static func title(for id: String) -> String {
+        titles[id] ?? FirewallRuleCatalog.titles[id] ?? id
     }
 }

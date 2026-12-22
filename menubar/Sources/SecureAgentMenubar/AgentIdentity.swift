@@ -28,6 +28,23 @@ enum AgentIdentity {
         "lm-studio": (0x1E3A5F, "◧"),
     ]
 
+    nonisolated static func displayName(_ harness: String) -> String {
+        switch harness.lowercased() {
+        case "claude", "claude-code": return "Claude Code"
+        case "cursor": return "Cursor"
+        case "codex": return "Codex"
+        case "openclaw": return "OpenClaw"
+        case "antigravity": return "Antigravity"
+        case "hermes": return "Hermes"
+        case "opencode": return "OpenCode"
+        case "ollama": return "Ollama"
+        case "lm-studio", "lmstudio": return "LM Studio"
+        case "pi": return "Pi"
+        case "buzz": return "Buzz"
+        default: return harness
+        }
+    }
+
     static func forAgent(_ name: String) -> Identity {
         let key = name.lowercased()
         for (needle, spec) in brandColors where (needle == "pi" ? key == "pi" : key.contains(needle)) {

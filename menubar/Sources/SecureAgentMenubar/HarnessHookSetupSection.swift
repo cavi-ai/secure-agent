@@ -15,7 +15,7 @@ struct HarnessHookSetupSection: View {
         } header: {
             Text("Hook setup")
         } footer: {
-            Text("Hooks and traffic routing are configured separately.")
+            Text("Install or update guard hooks for each agent. Outbound traffic routing is configured under Traffic.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

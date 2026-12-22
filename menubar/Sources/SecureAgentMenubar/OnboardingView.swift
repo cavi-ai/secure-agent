@@ -58,7 +58,7 @@ struct OnboardingView: View {
                     }
                     if let error = setup.lastError {
                         Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.callout).foregroundStyle(.red)
+                            .font(.callout).foregroundStyle(Color.bad)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -68,9 +68,8 @@ struct OnboardingView: View {
             footer.padding(.horizontal, 24).padding(.vertical, 14)
         }
         .frame(minWidth: 520, minHeight: 580)
-        .background(Color.appSurface)
+        .background(Color.windowBackground)
         .tint(Color.brand)
-        .preferredColorScheme(.dark)
         .task {
             guard refreshAutomatically else { return }
             await setup.refreshState()
@@ -130,7 +129,7 @@ struct OnboardingView: View {
             monitorStatus
             if !setup.isBundled {
                 Text("Use the packaged Secure Agent app to install hooks.")
-                    .font(.callout).foregroundStyle(.orange)
+                    .font(.callout).foregroundStyle(Color.warn)
             }
             Button("View Status") { flow.stage = .result }
                 .accessibilityIdentifier("setup.skip-check")
@@ -158,7 +157,7 @@ struct OnboardingView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
                 }
                 if let failure = setup.hookSelfTestFailure, setup.hookSelfTestHarness == selectedHarness {
-                    Text(failure).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    Text(failure).font(.callout).foregroundStyle(Color.warn).fixedSize(horizontal: false, vertical: true)
                 }
             }
             monitorStatus
@@ -206,7 +205,7 @@ struct OnboardingView: View {
                 let sessions = state.sessions.filter { $0.harness == selectedHarness }
                 if !state.daemonAvailable || state.sessionsUnavailable {
                     Label("Current session observations are unavailable. Recheck the monitor, then refresh. Retained results do not establish current coverage.", systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.orange)
+                        .font(.callout).foregroundStyle(Color.warn)
                 } else if sessions.isEmpty {
                     Text("No session observed for \(harnessTitle) yet. Run the sample task, then refresh. If it is still missing, check the selected harness in Setup and its supported observation path.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -217,17 +216,24 @@ struct OnboardingView: View {
                 }
                 ForEach(Array(sessions.prefix(3).enumerated()), id: \.offset) { index, session in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(session.workspace ?? "Workspace unknown").font(.callout.weight(.medium)).textSelection(.enabled)
+                        let workspaceText = session.workspace?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if !workspaceText.isEmpty {
+                            Text(workspaceText).font(.callout.weight(.medium)).textSelection(.enabled)
+                        } else {
+                            Text("Workspace not yet reported").font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                        }
                         if let id = session.sessionID, !id.isEmpty {
                             Text("Session: \(id)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                         }
-                        coveragePath("Guard", session.guardPath)
-                        coveragePath("Recorded activity", session.trace)
-                        coveragePath("Payload inspection", session.payload)
+                        VStack(alignment: .leading, spacing: 4) {
+                            coveragePath("Guard", session.guardPath)
+                            coveragePath("Recorded activity", session.trace)
+                            coveragePath("Payload inspection", session.payload)
+                        }
                         if state.sessionDestination(for: session, harness: selectedHarness) != nil {
                             Button("Open session evidence") { openSession(session) }
                                 .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-                                .accessibilityLabel("Open session evidence for \(session.workspace ?? "unknown workspace"), session \(session.sessionID ?? "")")
+                                .accessibilityLabel("Open session evidence for \(workspaceText.isEmpty ? "unreported workspace" : workspaceText), session \(session.sessionID ?? "")")
                                 .disabled(appState.dashboardUnavailableReason != nil)
                         } else if session.sessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
                             Text("Session identity is unresolved. Refresh after more activity; a process ID alone cannot select its evidence.")
@@ -248,7 +254,7 @@ struct OnboardingView: View {
                     Button("Open Settings…") { SettingsWindowController.shared.show() }
                 }
                 if let error = appState.lastError {
-                    Text(error).font(.callout).foregroundStyle(.orange)
+                    Text(error).font(.callout).foregroundStyle(Color.warn)
                 }
                 Text("A passed hook check confirms its manual round trip. These session observations cover only recorded activity; they do not establish complete protection.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -270,20 +276,69 @@ struct OnboardingView: View {
     }
 
     private func coveragePath(_ title: String, _ path: CoveragePathModel) -> some View {
-        let labels = ["observed": "activity observed", "not-observed": "no activity observed yet",
-                      "unsupported": "not supported", "unattributed": "not attributed to this session",
-                      "stale": "last-known observation", "off": "off"]
-        return VStack(alignment: .leading, spacing: 2) {
-            Text("\(title): \(labels[path.state] ?? "unknown")").font(.caption.weight(.medium))
-            Text(path.detail).font(.caption).foregroundStyle(.secondary)
-            if let seen = path.lastSeen { Text("Last observed: \(seen)").font(.caption).foregroundStyle(.secondary) }
-            if path.state == "not-observed" && path.supported {
-                Text(title == "Payload inspection" ? "Traffic routing is a separate opt-in. Review Traffic in Settings if needed." : "Run the sample task, then refresh. Check this harness's setup if activity is still missing.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if path.state == "stale" || !["observed", "not-observed", "unsupported", "unattributed", "off"].contains(path.state) {
-                Text("Refresh observations before relying on this result.").font(.caption).foregroundStyle(.secondary)
-            }
+        let presentation = coveragePresentation(title: title, path: path)
+        return HStack(spacing: 6) {
+            Image(systemName: presentation.symbol)
+                .font(.caption)
+                .foregroundStyle(presentation.tint)
+                .frame(width: 14)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.caption.weight(.medium))
+            Spacer(minLength: 8)
+            Text(presentation.status)
+                .font(.caption)
+                .foregroundStyle(presentation.tint)
         }
+        .help(presentation.helpText)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(presentation.status)")
+    }
+
+    private func coveragePresentation(title: String, path: CoveragePathModel) -> (symbol: String, tint: Color, status: String, helpText: String) {
+        let status: String
+        let symbol: String
+        let tint: Color
+        switch path.state {
+        case "observed":
+            status = "Observed"
+            symbol = "checkmark.circle.fill"
+            tint = .ok
+        case "not-observed":
+            status = "Not yet observed"
+            symbol = "circle.dashed"
+            tint = .secondary
+        case "unsupported":
+            status = "Not supported"
+            symbol = "minus.circle"
+            tint = .secondary
+        case "unattributed":
+            status = "Not attributed"
+            symbol = "exclamationmark.triangle.fill"
+            tint = .warn
+        case "stale":
+            status = "Last-known"
+            symbol = "clock.arrow.circlepath"
+            tint = .warn
+        case "off":
+            status = "Off"
+            symbol = "pause.circle"
+            tint = .secondary
+        default:
+            status = "Not yet reported"
+            symbol = "questionmark.circle"
+            tint = .secondary
+        }
+        var lines = [path.detail]
+        if let seen = path.lastSeen { lines.append("Last observed: \(seen)") }
+        if path.state == "not-observed" && path.supported {
+            lines.append(title == "Payload inspection"
+                         ? "Traffic routing is a separate opt-in. Review Traffic in Settings if needed."
+                         : "Run the sample task, then refresh. Check this harness's setup if activity is still missing.")
+        } else if path.state == "stale" || !["observed", "not-observed", "unsupported", "unattributed", "off"].contains(path.state) {
+            lines.append("Refresh observations before relying on this result.")
+        }
+        return (symbol, tint, status, lines.filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 
     private func capability(_ title: String, detail: String) -> some View {
@@ -367,15 +422,6 @@ struct OnboardingView: View {
     }
 
     static func title(_ harness: String) -> String {
-        switch harness {
-        case "claude": return "Claude Code"
-        case "cursor": return "Cursor"
-        case "codex": return "Codex"
-        case "openclaw": return "OpenClaw"
-        case "antigravity": return "Antigravity"
-        case "hermes": return "Hermes"
-        case "opencode": return "OpenCode"
-        default: return harness
-        }
+        AgentIdentity.displayName(harness)
     }
 }

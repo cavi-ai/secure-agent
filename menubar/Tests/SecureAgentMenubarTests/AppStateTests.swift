@@ -98,7 +98,11 @@ final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
         if let resolveGuardError { throw resolveGuardError }
         return nil
     }
-    func killProcess(pid: Int32, startedAt: String?) async throws -> Bool { true }
+    private(set) var killCalls: [(pid: Int32, startedAt: String?)] = []
+    func killProcess(pid: Int32, startedAt: String?) async throws -> Bool {
+        killCalls.append((pid, startedAt))
+        return true
+    }
     func deleteGuardRule(agent: String, ruleID: String) async throws {}
     var setFirewallModeCalls: [(rule: String, mode: String)] = []
     var refusedFirewallRules: Set<String> = []
@@ -119,8 +123,9 @@ final class StubDaemonClient: DaemonClientProtocol, @unchecked Sendable {
     }
     func fetchRouting() async throws -> RoutingInfo { routing }
     func registerSecrets() async throws -> [String] { [] }
+    var advisorDiscovery = AdvisorDiscovery(servers: [], managedModels: [])
     func fetchAdvisorDiscover() async throws -> AdvisorDiscovery {
-        AdvisorDiscovery(servers: [], managedModels: [])
+        advisorDiscovery
     }
     func fetchRollup(hours: Int) async throws -> [RollupPointModel] { [] }
     func fetchAudit(limit: Int) async throws -> [AuditEntryModel] { [] }
