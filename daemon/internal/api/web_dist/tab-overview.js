@@ -621,7 +621,7 @@ function renderSpend() {
   if (spendFact) {
     const cardTotal = (SA.t.costsCard && SA.t.costsCard.total) || total;
     const calls = Number(cardTotal.calls || 0);
-    spendFact.textContent = calls ? `${fmtUSD(cardTotal.cost_usd)} · ${calls} call${calls === 1 ? '' : 's'}` : spendHintText(total);
+    spendFact.textContent = calls ? `${fmtUSD(cardTotal.cost_usd)} · ${calls} call${calls === 1 ? '' : 's'}` : (spendHintText(total) || '—');
   }
   const notice = document.getElementById('spend-cache');
   if (notice) {

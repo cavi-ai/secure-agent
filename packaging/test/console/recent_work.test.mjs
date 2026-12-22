@@ -31,6 +31,24 @@ test('ended-only history remains discoverable and searchable without any running
   assert.match(c.sessionDailyHTML([session('unknown-time', 'idle', 'invalid')], null), /Activity time unavailable/);
 });
 
+test('recent work omits missing branch filler, hides untruncated footer, and renders relative times', () => {
+  const now = Date.parse('2026-10-16T12:10:00Z');
+  const bare = session('bare-1', 'active', '2026-10-16T12:08:00Z');
+  const old = { ...session('old-1', 'ended', '2026-09-09T09:00:00Z'), branch: 'main' };
+  const html = c.sessionDailyHTML([bare, old], null);
+  assert.doesNotMatch(html, /Branch not recorded/);
+  assert.doesNotMatch(html, /recent-work-count/);
+  assert.match(html, /<strong>project<\/strong>\s*<\/span>/);
+  assert.match(html, /<small title="main">main<\/small>/);
+  assert.match(html, /<time datetime="2026-10-16T12:08:00Z"/);
+  assert.match(html, /<time datetime="2026-09-09T09:00:00Z"/);
+  assert.equal(c.relativeActivityTime('2026-10-16T12:09:40Z', now), 'just now');
+  assert.equal(c.relativeActivityTime('2026-10-16T12:08:00Z', now), '2m ago');
+  assert.equal(c.relativeActivityTime('2026-10-16T09:00:00Z', now), '3h ago');
+  assert.equal(c.relativeActivityTime('2026-09-09T09:00:00Z', now), 'Sep 9');
+  assert.equal(c.relativeActivityTime('invalid', now), '—');
+});
+
 test('recent work keeps deterministic ties, does not mutate history and escapes labels', () => {
   const sessions = [session('b', 'ended', ''), { ...session('a', 'idle', ''), repo: '<img>' }];
   const original = JSON.stringify(sessions);

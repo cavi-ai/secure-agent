@@ -219,17 +219,17 @@ def read_dump(proc, url, timeout):
 
 SHOT_SIZE = (1280, 800)
 SHOTS = (
+    ("live", "?tab=home&shot", ("dark", "light")),
     ("sessions", "?tab=sessions&shot&raildemo", ("dark", "light")),
-    ("agents", "?tab=agents&shot", ("dark", "light")),
-    ("overview", "?tab=overview&shot", ("dark", "light")),
-    ("agent", "?tab=agent&shot", ("dark", "light")),
+    ("sessions-processes", "?tab=sessions/processes&shot", ("dark", "light")),
     ("monitoring", "?tab=monitoring&shot", ("dark", "light")),
-    ("protection-traffic", "?tab=protection/traffic&shot", ("dark", "light")),
     ("protection-rules", "?tab=protection/rules&shot", ("dark", "light")),
-    ("system-resources", "?tab=system/resources&shot", ("dark", "light")),
-    ("system-clutter", "?tab=system/clutter&shot", ("dark", "light")),
-    ("worktrees-removing", "?tab=worktrees&shot&worktreedemo&removerunning", ("dark", "light")),
-    ("worktrees-history", "?tab=worktrees&shot&historydemo", ("dark", "light")),
+    ("protection-firewall", "?tab=protection/firewall&shot", ("dark", "light")),
+    ("protection-traffic", "?tab=protection/traffic&shot", ("dark", "light")),
+    ("models", "?tab=models&shot", ("dark", "light")),
+    ("clean-worktrees-removing", "?tab=system/worktrees&shot&worktreedemo&removerunning", ("dark", "light")),
+    ("clean-worktrees-history", "?tab=system/worktrees&shot&historydemo", ("dark", "light")),
+    ("clean-clutter", "?tab=system/clutter&shot", ("dark", "light")),
 )
 
 

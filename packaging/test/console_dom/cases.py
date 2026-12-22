@@ -19,6 +19,8 @@ from cases_incident_cards import CASES as incident_cards
 from cases_frontend_bounds import CASES as frontend_bounds
 from cases_egress_expectation import CASES as egress_expectation
 from cases_masthead_toggle import CASES as masthead_toggle
+from cases_live_queue import CASES as live_queue
+from cases_nav_ia import CASES as nav_ia
 
 CASES = (*reports, *sessions, *spend, *policy, *worktrees, *review_results, *expected_removal, *policy_health,
-         *protection_context, *worktree_selection, *flag_recovery, *attention_stability, *worktree_layout, *console_density, *overview_layout, *incident_cards, *frontend_bounds, *egress_expectation, *masthead_toggle)
+         *protection_context, *worktree_selection, *flag_recovery, *attention_stability, *worktree_layout, *console_density, *overview_layout, *incident_cards, *frontend_bounds, *egress_expectation, *masthead_toggle, *live_queue, *nav_ia)

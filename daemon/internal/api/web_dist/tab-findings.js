@@ -382,12 +382,13 @@ function needView(item, ctx) {
     case 'guard': {
       const workspace = String(item.workspace || '').split('/').filter(Boolean).pop() || '';
       const a = (verdict, scope, expiry, kind) => html`data-action="guard-resolve" data-id="${id}" data-verdict="${verdict}" data-scope="${scope}"${expiry ? raw(html` data-expiry="${expiry}"`) : ''}${kind ? raw(' data-category="kind"') : ''}`;
-      const facts = html`<dl class="finding-facts guard-request-facts"><dt>Operation</dt><dd>${item.tool || 'Unknown'}</dd><dt>Resource</dt><dd>${item.path || 'Unknown'}</dd><dt>Workspace</dt><dd>${item.workspace || 'Unknown'}</dd><dt>Matched rule</dt><dd>${item.rule || item.rule_id || 'Unknown'}</dd><dt>Executable path</dt><dd>${item.reader_exe || 'Unknown; once only'}</dd></dl>`;
-      return { ...v, sev: 'sev-warn', word: 'access request', facts,
+      const facts = guardFactsHTML(item);
+      const headline = guardHeadline(item, v.agent) || v.what;
+      return { ...v, sev: 'sev-warn', word: 'access request', facts, what: headline, whatTitle: item.path || headline,
         why: [`${v.agent || 'The agent'} is paused until you answer`, (item.available_scopes || []).some(s => s.kind !== 'once') ? 'Future access requires a chosen limit' : 'Identity incomplete; once only', workspace].filter(Boolean).join(' · '),
         items: [
-          { label: 'Allow once', attrs: a('allow', 'once'), bar: true },
-          { label: 'Deny', attrs: a('deny', 'once'), kind: 'danger', bar: true },
+          { label: 'Deny', attrs: a('deny', 'once'), kind: 'danger-solid', keyHint: 'D', keyShortcut: 'd Enter', bar: true },
+          { label: 'Allow once', attrs: a('allow', 'once'), kind: 'secondary', keyHint: 'A', keyShortcut: 'a', bar: true },
           ...(item.session_id ? [{ label:'Inspect session',attrs:html`data-action="guard-inspect" data-id="${id}"`,bar:true }] : []),
           ...(item.available_scopes || []).filter(s => s.kind !== 'once').map(s => ({label:guardChoiceLabel(s,item.categories),attrs:a('allow',s.kind,s.expiry,s.category === true)})),
         ],
@@ -458,17 +459,86 @@ function needView(item, ctx) {
   }
 }
 
+const GUARD_VERBS = {
+  read: 'read', write: 'write', edit: 'edit', multiedit: 'edit',
+  bash: 'run', shell: 'run', exec: 'run',
+  grep: 'search', glob: 'search', ls: 'list',
+  fetch: 'fetch', webfetch: 'fetch', websearch: 'search',
+};
+
+function shortGuardResource(path, workspace) {
+  const p = String(path || '').trim();
+  if (!p) return '';
+  const ws = String(workspace || '').trim().replace(/\/+$/, '');
+  if (ws && p.startsWith(ws + '/')) {
+    const wsBase = ws.split('/').filter(Boolean).pop();
+    const rel = p.slice(ws.length + 1);
+    return wsBase ? `${wsBase}/${rel}` : rel;
+  }
+  const parts = p.split('/').filter(Boolean);
+  if (parts.length > 2) return parts.slice(-2).join('/');
+  return p;
+}
+
+// guardHeadline: subject-first decision headline when agent and resource are
+// known (e.g. "Claude Code wants to read api-service/.env"); empty otherwise
+// so the caller falls back to the served title/detail.
+function guardHeadline(item, agent) {
+  const who = String(agent || '').trim();
+  const resource = shortGuardResource(item && item.path, item && item.workspace);
+  if (!who || !resource) return '';
+  const label = harnessMeta(who).label || who;
+  const verb = GUARD_VERBS[String((item && item.tool) || '').trim().toLowerCase()] || 'access';
+  return `${label} wants to ${verb} ${resource}`;
+}
+
+// handleGuardDecisionKeydown: keyboard shortcuts for focused guard decision
+// cards — D denies, A allows once, Enter invokes the safe primary default
+// (Deny) when focus is on the card itself rather than another control.
+function handleGuardDecisionKeydown(e) {
+  if (!e || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const target = e.target;
+  if (!target || typeof target.closest !== 'function') return false;
+  if (target.isContentEditable || target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return false;
+  const confirmLayer = typeof document !== 'undefined' ? document.getElementById('confirm-layer') : null;
+  if (confirmLayer && !confirmLayer.hidden) return false;
+  const card = target.closest('.need-row[data-kind="guard"]');
+  if (!card) return false;
+  const key = String(e.key || '');
+  let selector = '';
+  if (key === 'd' || key === 'D') selector = '[data-action="guard-resolve"][data-verdict="deny"][data-scope="once"]';
+  else if (key === 'a' || key === 'A') selector = '[data-action="guard-resolve"][data-verdict="allow"][data-scope="once"]';
+  else if (key === 'Enter' && !target.closest('button, a, summary, [role="button"], details')) {
+    selector = '[data-action="guard-resolve"][data-verdict="deny"][data-scope="once"]';
+  }
+  if (!selector) return false;
+  const btn = card.querySelector(selector);
+  if (!btn || btn.disabled) return false;
+  e.preventDefault();
+  btn.click();
+  return true;
+}
+
+// guardFactsHTML: the recorded request. Fields the hook did not report are
+// omitted rather than shown as "Unknown"; the executable row always stays,
+// because an unverified process identity is itself decision-relevant.
+function guardFactsHTML(item) {
+  const rows = [['Operation', item.tool], ['Resource', item.path], ['Workspace', item.workspace], ['Matched rule', item.rule || item.rule_id]]
+    .filter(([, value]) => value);
+  rows.push(['Executable path', item.reader_exe || 'Not verified']);
+  return html`<dl class="finding-facts guard-request-facts">${rows.map(([term, value]) => raw(html`<dt>${term}</dt><dd>${value}</dd>`))}</dl>`;
+}
+
 // needRowHTML: one decision — the agent, what it wants or did, why, the kind
-// and clock; the row's choices; the detail body while open.
+// and clock; the row's choices; the detail body when available.
 function needRowHTML(v, open, nowMs) {
   const dom = 'need-' + v.key.replace(/[^A-Za-z0-9_-]/g, '_');
   const clock = clockText(v.at, nowMs);
-  const meta = html`<span class="need-meta"><span class="need-badge">${v.word}</span>${clock ? ' · ' + clock : ''}`
-    + html`${v.body ? raw('<svg class="icon need-chev" aria-hidden="true"><use href="#i-arrow"/></svg>') : ''}</span>`;
+  const meta = html`<span class="need-meta"><span class="need-badge">${v.word}</span>${clock ? ' · ' + clock : ''}</span>`;
   const chipsHTML = (v.chips && v.chips.length)
     ? html`<span class="need-chips">${v.chips.map(c => raw(html`<span class="need-chip" data-chip-kind="${c.kind}"${c.title ? raw(html` title="${c.title}"`) : ''}>${c.text}</span>`))}</span>`
     : '';
-  const inner = html`${raw(harnessChipHTML(v.agent))}<span class="need-what" title="${v.what}">${v.what}</span>`
+  const inner = html`${raw(harnessChipHTML(v.agent))}<span class="need-what" title="${v.whatTitle || v.what}">${v.what}</span>`
     + html`<span class="need-why">${v.why}</span>${raw(chipsHTML)}${raw(meta)}`;
   const [kind, ...id] = v.key.split(':');
   const selected = !!v.selected;
@@ -476,7 +546,7 @@ function needRowHTML(v, open, nowMs) {
   const lead = (v.items || []).find(i => i.bar);
   return html`<li class="need need-row ${v.sev}${v.assessment ? ' need-assessed' : ''}${selected ? ' is-selected' : ''}" data-kind="${v.kind}" data-need-key="${v.key}">${raw(head)}`
     + (v.assessment ? html`<div class="need-assessment">${raw(assessmentHTML(v.assessment))}</div>` : '')
-    + (v.facts ? html`<div class="guard-request-summary">${raw(v.facts)}<p>Once answers only this request. Inspection leaves it unanswered; its timeout continues.</p></div>` : '')
+    + (v.facts ? html`<div class="guard-request-summary">${raw(v.facts)}<p>Allow once covers only this request. Inspecting the session does not answer it, and the timeout keeps running.</p></div>` : '')
     + (lead && lead.title ? html`<p class="need-consequence">${lead.title}</p>` : '')
     + html`<div class="need-actions">${raw(actionBarHTML(v.items))}</div></li>`;
 }

@@ -20,7 +20,9 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Tests: `plugin/hooks/test_injection_eval.py` checks the prompt-injection detector offline against direct, disguised and harmless samples.
 
 ### Changed
-- Console navigation & UX: redesigned console around **Live**, **Sessions**, **Rules & Secrets**, and **Clean** tabs with top-layer clamped action popovers, **Local inference activity** and **Session sandbox & MCP proxy** controls in **Rules & Secrets**, actionable **Move orphan(s) to Trash** controls for missing-repo worktrees, and cloud/CDN carrier folding in recurring traffic.
+- Console design system & Live UX: unified type/spacing/radius tokens (`--fs-*`, `--sp-*`, `--r-*`, `--select-chevron`, `--scroll-shadow`) with a cool-neutral light theme, sentence-case badges, WCAG `>= 24px` theme toggle targets, custom select chevrons, `tabular-nums`, and an extended CSS lint guard covering `style.css` and `monitoring.css`. Live decision cards add subject-first headlines, safe-default **Deny `D`** / **Allow once `A`** keyboard shortcuts (key hints hidden below `720px`), scroll-state edge shadows, compact off-Live attention banners, hover-revealed Results chevrons with relative timestamps, and a 2-column Usage / Findings history summary strip.
+- Menu bar truth, appearance & Settings: disconnected state reporting and safe notification termination, system-appearance tracking with shared `Palette` colors, native popover polish with all-clear state and template status glyphs, and consolidated `NavigationSplitView` Settings with a unified Local model pane.
+- Console navigation & UX: redesigned console around **Live**, **Sessions**, **Rules & Secrets**, **Local Models**, and **Clean** tabs with Monitoring mapped to **Sessions**, narrow-viewport badge alignment, top-layer clamped action popovers, **Local inference activity** and **Session sandbox & MCP proxy** controls in **Rules & Secrets**, actionable **Move orphan(s) to Trash** controls for missing-repo worktrees, and cloud/CDN carrier folding in recurring traffic.
 - GitHub hosting & updates: release links, update checks, and published docs target `github.com/cavi-ai/secure-agent`.
 - Internal decomposition: extracted `capability_policy.py` and `instruction_scanner.py` from `secret_guard.py`, added narrow store interfaces (`daemon/internal/store/interfaces.go`), grouped API dependencies behind `LocalModelService`, `CleanupService`, and `SecurityService` (`daemon/internal/api/services.go`), and extracted `render-scheduler.js` and `sparkline-controller.js` from `app.js`.
 - Findings log: at start, an `events.jsonl` that has no hash chain or fails its check is kept as `events.jsonl.unverified-*` and a new log begins.
@@ -32,6 +34,7 @@ All notable changes to `secure-agent` are documented here. The format follows
 - CI: GitHub Actions checks pull requests and pushes to `main`. On `main`, jobs with the merged-PR check skip a rerun when the identical tree already passed PR CI.
 
 ### Fixed
+- Console: access request cards omit unreported `Unknown` fields and label an unverified process executable `Not verified`, and routine attention banners stay hidden off **Live** while critical and stale/error banners remain visible.
 - Proxy: requests to loopback and unspecified addresses are refused with 403, including host names that resolve to them.
 - Proxy: the error for a refused console request is encoded as JSON, so any text in it stays valid.
 - Egress firewall: typed patterns are matched in request headers and query strings after decoding, as they are in bodies, and JSON escapes are decoded in text that contains line breaks.

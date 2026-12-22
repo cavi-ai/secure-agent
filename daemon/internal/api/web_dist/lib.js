@@ -1310,12 +1310,15 @@ function actionBarHTML(items) {
   const list = (items || []).filter(Boolean);
   const bar = list.filter(i => i.bar).slice(0, ACTION_BAR_MAX);
   const rest = list.filter(i => !bar.includes(i));
-  const extra = i => raw(html`${i.title ? raw(html` title="${i.title}"`) : ''}${i.disabled ? raw(' disabled') : ''}`);
-  const out = bar.map(i => html`<button class="btn btn-${i.kind || 'ghost'} btn-sm" ${raw(i.attrs)}${extra(i)}>${i.label}</button>`);
+  const extra = i => raw(html`${i.title ? raw(html` title="${i.title}"`) : ''}${i.keyShortcut ? raw(html` aria-keyshortcuts="${i.keyShortcut}"`) : ''}${i.disabled ? raw(' disabled') : ''}`);
+  const btnCls = i => i.kind === 'secondary' ? 'btn btn-sm' : `btn btn-${i.kind || 'ghost'} btn-sm`;
+  const hint = i => i.keyHint ? raw(html` <kbd class="kbd-hint" aria-hidden="true">${i.keyHint}</kbd>`) : '';
+  const out = bar.map(i => html`<button class="${btnCls(i)}" ${raw(i.attrs)}${extra(i)}>${i.label}${hint(i)}</button>`);
   if (rest.length) {
-    const entry = i => html`<button class="act-menu-item${i.kind === 'danger' ? ' danger' : ''}" ${raw(i.attrs)}${extra(i)}>${i.label}</button>`;
-    const safe = rest.filter(i => i.kind !== 'danger').map(entry).join('');
-    const danger = rest.filter(i => i.kind === 'danger').map(entry).join('');
+    const isDanger = i => i.kind === 'danger' || i.kind === 'danger-solid';
+    const entry = i => html`<button class="act-menu-item${isDanger(i) ? ' danger' : ''}" ${raw(i.attrs)}${extra(i)}>${i.label}</button>`;
+    const safe = rest.filter(i => !isDanger(i)).map(entry).join('');
+    const danger = rest.filter(isDanger).map(entry).join('');
     out.push(html`<details class="act-more"><summary class="btn btn-ghost btn-sm">More</summary>`
       + html`<div class="act-menu">${raw(safe)}${safe && danger ? raw(html`<hr>`) : ''}${raw(danger)}</div></details>`);
   }
@@ -1722,6 +1725,20 @@ function fmtAge(iso, nowMs) {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   return m ? `${h}h${m}m` : `${h}h`;
+}
+
+// relativeActivityTime: compact relative stamp for recent activity rows —
+// "just now", "2m ago", "3h ago", or "Sep 9" for older dates.
+function relativeActivityTime(iso, nowMs) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '—';
+  const now = nowMs ?? Date.now();
+  const sec = Math.max(0, Math.floor((now - t) / 1000));
+  if (sec < 60) return 'just now';
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+  const d = new Date(t);
+  return `${EVENT_MONTHS[d.getMonth()]} ${d.getDate()}`;
 }
 
 function isFamilyRoot(a, members) {
