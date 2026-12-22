@@ -428,12 +428,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
     /// A banner never terminates anything by itself. "Terminate session…"
     /// opens the popover on the same confirmation the session card uses,
     /// carrying the process start time so the daemon rejects a reused PID.
-    /// Without a start time there is nothing safe to confirm: the popover
-    /// opens without a pending termination.
+    /// Older banners without verified identity go to the console for review.
     func handleNotificationAction(_ action: String, target: TerminateTarget?) {
         switch action {
         case NotificationManager.terminateAction:
-            if let target { state.requestTerminate(target) }
+            guard let target else {
+                state.openDashboard()
+                return
+            }
+            state.requestTerminate(target)
             showPopover()
         case NotificationManager.openAction, UNNotificationDefaultActionIdentifier:
             state.openDashboard()

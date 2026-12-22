@@ -43,7 +43,7 @@ struct ConsoleView: View {
             presenting: state.terminateConfirmation
         ) { target in
             Button("Terminate session", role: .destructive) {
-                state.confirmTerminate()
+                state.confirmTerminate(target)
             }
             Button("Cancel", role: .cancel) { state.terminateConfirmation = nil }
         } message: { target in

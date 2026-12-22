@@ -82,10 +82,9 @@ public final class AppState: ObservableObject {
     /// and made the socket path a per-open computation.
     public lazy var uiClient: DaemonClientProtocol = client
     /// Notification sink — a closure so tests can count deliveries instead of
-    /// touching UNUserNotificationCenter. The banner carries the flagged
-    /// process's start time so its terminate action survives PID reuse.
+    /// touching UNUserNotificationCenter.
     lazy var notify: (FlagModel) -> Void = { [unowned self] flag in
-        NotificationManager.shared.sendNotification(for: flag, process: self.activeAgents.first { $0.pid == flag.pid })
+        NotificationManager.shared.sendNotification(for: flag, trees: self.status?.trees ?? [])
     }
     var notifyResource: (ResourceInterventionNotice) -> Void = { NotificationManager.shared.sendResourceNotification($0) }
     private var notifiedFlagIDs: Set<String> = []
@@ -804,14 +803,14 @@ public final class AppState: ObservableObject {
     /// Ask for confirmation before terminating. Ignored while disconnected:
     /// the PID came from state that is no longer live.
     public func requestTerminate(_ target: TerminateTarget) {
-        guard connected, !target.startedAt.isEmpty else { return }
+        guard connected, terminateConfirmation == nil, !target.startedAt.isEmpty else { return }
         terminateConfirmation = target
     }
 
     /// The operator confirmed: terminate with the start time, so the daemon
     /// refuses a PID that now names a different process.
-    public func confirmTerminate() {
-        guard let target = terminateConfirmation else { return }
+    public func confirmTerminate(_ target: TerminateTarget) {
+        guard connected, terminateConfirmation == target else { return }
         terminateConfirmation = nil
         kill(pid: target.pid, startedAt: target.startedAt)
     }

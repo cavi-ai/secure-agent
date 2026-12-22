@@ -169,7 +169,7 @@ struct SettingsView: View {
     @State var exceptionsError: String?
     @State var advisorMode: SetupManager.AdvisorMode = .managed
     @State var selectedManagedModel = ""
-    @State var selectedServerID = ""
+    @State var editingCustomServer = false
     @State var serverAddressDraft = ""
     @State var selectedModel = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -236,9 +236,11 @@ struct SettingsView: View {
             loadPathAllows()
             loadMutes()
         }
-        .onChange(of: selectedServerID) { _, _ in
+        .onChange(of: serverAddressDraft) { oldValue, newValue in
+            guard let endpoint = AdvisorPreferences.normalizedLoopback(newValue),
+                  endpoint != AdvisorPreferences.normalizedLoopback(oldValue) else { return }
             let server = setup.advisorDiscovery.servers.first {
-                AdvisorPreferences.normalizedLoopback($0.endpoint) == selectedServerID
+                AdvisorPreferences.normalizedLoopback($0.endpoint) == endpoint
             }
             // Hydration and recommendations set both fields together. Keep
             // that model when it belongs to the newly selected server.

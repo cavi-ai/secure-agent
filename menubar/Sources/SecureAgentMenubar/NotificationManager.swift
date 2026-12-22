@@ -6,8 +6,10 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     public static let shared = NotificationManager()
 
     public static let flagCategory = "secure-agent.flag"
+    private static let reviewFlagCategory = "secure-agent.flag.review"
     public static let terminateAction = "secure-agent.terminate"
     public static let openAction = "secure-agent.open"
+    private static let verifiedStartKey = "verified_started_at"
 
     /// The notification center needs an app bundle; a test runner or a bare
     /// executable has none, and the center throws.
@@ -56,7 +58,9 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
         let open = UNNotificationAction(identifier: Self.openAction, title: "Open console", options: [.foreground])
         let category = UNNotificationCategory(identifier: Self.flagCategory, actions: [terminate, open],
                                               intentIdentifiers: [], options: [])
-        UNUserNotificationCenter.current().setNotificationCategories([category])
+        let reviewCategory = UNNotificationCategory(identifier: Self.reviewFlagCategory, actions: [open],
+                                                    intentIdentifiers: [], options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([category, reviewCategory])
     }
 
     /// Strip anything path-like or host-like from evidence for the lock screen:
@@ -76,29 +80,34 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
          body: Self.redactedBody(for: flag))
     }
 
-    /// The payload a flag banner carries. `started_at` is the flagged
-    /// process's start time from /status; without it the terminate action
-    /// cannot prove the PID still names the same process.
-    static func userInfo(for flag: FlagModel, process: AgentSummaryModel?) -> [String: Any] {
+    /// A PID from a finding can be reused even within the same session tree.
+    /// Only attach a start time if the process belongs to the finding's
+    /// session and already existed when the finding was raised.
+    static func userInfo(for flag: FlagModel, trees: [AgentTreeModel]) -> [String: Any] {
         var info: [String: Any] = ["pid": Int(flag.pid), "agent": flag.agent, "rule": flag.rule]
-        if let process, process.pid == flag.pid, let startedAt = process.startedAt, !startedAt.isEmpty {
-            info["started_at"] = startedAt
-            info["title"] = process.cardTitle
-        }
+        guard flag.pid > 0, let sessionID = flag.sessionId, !sessionID.isEmpty,
+              let findingTime = EventTime.parse(flag.ts),
+              let tree = trees.first(where: { $0.root.sessionID == sessionID && !$0.root.isInfra }) else { return info }
+        let process = tree.root.pid == flag.pid ? tree.root : tree.children.first { $0.pid == flag.pid }
+        guard let process, !process.isInfra, let startedAt = process.startedAt,
+              let processStart = EventTime.parse(startedAt), processStart < findingTime else { return info }
+        info[Self.verifiedStartKey] = startedAt
+        info["title"] = process.cardTitle
         return info
     }
 
     /// The termination a banner may ask the popover to confirm; nil unless
-    /// both the PID and its start time are present.
+    /// both the PID and a verified start time are present. Banners from earlier
+    /// app versions used a PID-only lookup and carry a different key.
     static func terminateTarget(from userInfo: [AnyHashable: Any]) -> TerminateTarget? {
         guard let pid = userInfo["pid"] as? Int, pid > 0, pid <= Int(Int32.max),
-              let startedAt = userInfo["started_at"] as? String, !startedAt.isEmpty else { return nil }
+              let startedAt = userInfo[Self.verifiedStartKey] as? String, !startedAt.isEmpty else { return nil }
         let agent = (userInfo["agent"] as? String) ?? ""
         let title = (userInfo["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? AgentIdentity.displayName(agent)
         return TerminateTarget(pid: Int32(pid), startedAt: startedAt, title: title)
     }
 
-    public func sendNotification(for flag: FlagModel, process: AgentSummaryModel? = nil) {
+    public func sendNotification(for flag: FlagModel, trees: [AgentTreeModel]) {
         guard isSupported else {
             print("[secure-agent-menubar] Alert [\(flag.rule)]: \(flag.evidence.map(\.displayText).joined(separator: ", "))")
             return
@@ -108,8 +117,9 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
         content.title = text.title
         content.subtitle = text.subtitle
         content.body = text.body
-        content.categoryIdentifier = Self.flagCategory
-        content.userInfo = Self.userInfo(for: flag, process: process)
+        let info = Self.userInfo(for: flag, trees: trees)
+        content.categoryIdentifier = info[Self.verifiedStartKey] == nil ? Self.reviewFlagCategory : Self.flagCategory
+        content.userInfo = info
         content.interruptionLevel = flag.assessmentSeverity >= 3 ? .timeSensitive : .active
         content.sound = flag.assessmentSeverity >= 3 ? .defaultCritical : .default
 

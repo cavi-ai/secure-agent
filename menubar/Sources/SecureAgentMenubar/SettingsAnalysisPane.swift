@@ -27,7 +27,6 @@ extension SettingsView {
             advisorMode = mode == "managed" ? .managed : .existing
         }
         if let endpoint = persisted.endpoint {
-            selectedServerID = AdvisorPreferences.normalizedLoopback(endpoint) ?? endpoint
             if serverAddressDraft.isEmpty { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
         }
         if let model = persisted.model, !model.isEmpty {
@@ -44,7 +43,6 @@ extension SettingsView {
                 if choice.mode == .managed {
                     selectedManagedModel = choice.model
                 } else {
-                    selectedServerID = AdvisorPreferences.normalizedLoopback(choice.endpoint ?? "") ?? (choice.endpoint ?? "")
                     if let endpoint = choice.endpoint { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
                     selectedModel = choice.model
                 }
@@ -53,7 +51,6 @@ extension SettingsView {
             } else if setup.systemAgentEnabled {
                 advisorMode = .existing
                 let ep = AdvisorPreferences.normalizedLoopback(setup.systemAgentEndpoint) ?? "http://127.0.0.1:11434"
-                selectedServerID = ep
                 serverAddressDraft = AdvisorPreferences.displayAddress(ep)
                 selectedModel = setup.systemAgentModel
             }
@@ -61,7 +58,6 @@ extension SettingsView {
         if serverAddressDraft.isEmpty {
             let ep = AdvisorPreferences.normalizedLoopback(setup.systemAgentEndpoint) ?? "http://127.0.0.1:11434"
             serverAddressDraft = AdvisorPreferences.displayAddress(ep)
-            selectedServerID = ep
         }
         if selectedModel.isEmpty && !setup.systemAgentModel.isEmpty {
             selectedModel = setup.systemAgentModel
@@ -72,9 +68,8 @@ extension SettingsView {
     func fillEmptyAdvisorSelections() {
         let discovery = setup.advisorDiscovery
         if selectedManagedModel.isEmpty { selectedManagedModel = discovery.managedModels.first ?? "" }
-        if serverAddressDraft.isEmpty, let first = discovery.servers.first {
+        if !editingCustomServer, serverAddressDraft.isEmpty, let first = discovery.servers.first {
             serverAddressDraft = AdvisorPreferences.displayAddress(first.endpoint)
-            selectedServerID = AdvisorPreferences.normalizedLoopback(first.endpoint) ?? first.endpoint
         }
         if selectedModel.isEmpty {
             let server = discovery.servers.first {
@@ -92,7 +87,7 @@ extension SettingsView {
             selectedManagedModel = c.model
         } else {
             if let endpoint = c.endpoint {
-                selectedServerID = AdvisorPreferences.normalizedLoopback(endpoint) ?? endpoint
+                editingCustomServer = false
                 serverAddressDraft = AdvisorPreferences.displayAddress(endpoint)
             }
             selectedModel = c.model
@@ -213,6 +208,7 @@ extension SettingsView {
         let selectedServer = endpoint.flatMap { ep in
             discovery.servers.first { AdvisorPreferences.normalizedLoopback($0.endpoint) == ep }
         }
+        let showsCustomAddress = editingCustomServer || selectedServer == nil
         let cleanModel = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanManagedModel = selectedManagedModel.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasValidExisting = endpoint != nil && !cleanModel.isEmpty && (selectedServer?.models.isEmpty != false || selectedServer?.models.contains(cleanModel) == true)
@@ -281,18 +277,13 @@ extension SettingsView {
                 } else {
                     if !discovery.servers.isEmpty {
                         Picker("Server", selection: Binding(
-                            get: {
-                                if let ep = endpoint, discovery.servers.contains(where: { AdvisorPreferences.normalizedLoopback($0.endpoint) == ep }) {
-                                    return ep
-                                }
-                                return Self.customServerTag
-                            },
+                            get: { showsCustomAddress ? Self.customServerTag : (endpoint ?? Self.customServerTag) },
                             set: { value in
                                 if value == Self.customServerTag {
-                                    selectedServerID = ""
+                                    editingCustomServer = true
                                 } else if let srv = discovery.servers.first(where: { AdvisorPreferences.normalizedLoopback($0.endpoint) == value }) {
+                                    editingCustomServer = false
                                     serverAddressDraft = AdvisorPreferences.displayAddress(srv.endpoint)
-                                    selectedServerID = value
                                     selectedModel = AdvisorModelList.preferred(in: srv.models, keeping: selectedModel)
                                 }
                             }
@@ -310,11 +301,8 @@ extension SettingsView {
                         .pickerStyle(.menu)
                         .accessibilityIdentifier("settings.localModel.server")
                     }
-                    if discovery.servers.isEmpty || selectedServer == nil {
+                    if showsCustomAddress {
                         TextField("Address", text: $serverAddressDraft, prompt: Text("127.0.0.1:11434"))
-                            .onChange(of: serverAddressDraft) { _, value in
-                                selectedServerID = AdvisorPreferences.normalizedLoopback(value) ?? ""
-                            }
                             .accessibilityIdentifier("settings.localModel.address")
                         if !serverAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, endpoint == nil {
                             Text("Use a loopback address on this Mac, such as 127.0.0.1:11434.")
@@ -354,12 +342,7 @@ extension SettingsView {
 
                 Toggle(isOn: Binding(
                     get: { setup.systemAgentEnabled },
-                    set: { enabled in
-                        if enabled, advisorMode == .existing, let endpoint {
-                            setup.setSystemAgentConfig(endpoint: endpoint, model: cleanModel)
-                        }
-                        setup.setSystemAgentEnabled(enabled)
-                    }
+                    set: { setup.setSystemAgentEnabled($0) }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Chat")

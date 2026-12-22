@@ -95,7 +95,9 @@ final class NotificationReconcileTests: XCTestCase {
         XCTAssertEqual(clawText.body, "keychain access")
         XCTAssertEqual(clawText.subtitle, "OpenClaw · PID 99")
 
-        let target = NotificationManager.terminateTarget(from: ["pid": 99, "started_at": "2026-12-21T10:00:00Z", "agent": "openclaw"])
+        let legacyInfo = ["pid": 99, "started_at": "2026-12-21T10:00:00Z", "agent": "openclaw"] as [String: Any]
+        XCTAssertNil(NotificationManager.terminateTarget(from: legacyInfo))
+        let target = NotificationManager.terminateTarget(from: ["pid": 99, "verified_started_at": "2026-12-21T10:00:00Z", "agent": "openclaw"])
         XCTAssertEqual(target?.title, "OpenClaw")
     }
 }

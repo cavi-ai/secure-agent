@@ -89,9 +89,9 @@ final class StatusPresentationTests: XCTestCase {
 
     // MARK: notification terminate
 
-    private func flag(pid: Int32) -> FlagModel {
-        FlagModel(id: "f1", rule: "proxy-secret-leak", severity: 3, ts: "", pid: pid,
-                  agent: "claude", evidence: [.legacy("e")])
+    private func flag(pid: Int32, sessionID: String? = "session-1") -> FlagModel {
+        FlagModel(id: "f1", rule: "proxy-secret-leak", severity: 3, ts: "2026-12-21T10:01:00Z", pid: pid,
+                  agent: "claude", evidence: [.legacy("e")], sessionId: sessionID)
     }
 
     private func settle() async {
@@ -99,38 +99,37 @@ final class StatusPresentationTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 50_000_000)
     }
 
-    func testTerminateWithoutStartTimeNeverKills() async {
-        let stub = StubDaemonClient()
-        let state = AppState(client: stub)
-        await state.performFetch()
-        let delegate = AppDelegate(state: state)
-        // The flagged pid is not in /status, so no start time is known.
-        let info = NotificationManager.userInfo(for: flag(pid: 4242), process: nil)
-        XCTAssertNil(info["started_at"])
-        let target = NotificationManager.terminateTarget(from: info)
-        XCTAssertNil(target)
-        delegate.handleNotificationAction(NotificationManager.terminateAction, target: target)
-        await settle()
-        XCTAssertTrue(stub.killCalls.isEmpty, "a banner without a start time must not kill")
-        XCTAssertNil(state.terminateConfirmation)
+    func testBannerWithoutProcessIdentityHasNoTerminateTarget() {
+        let info = NotificationManager.userInfo(for: flag(pid: 4242), trees: [])
+        XCTAssertNil(NotificationManager.terminateTarget(from: info))
     }
 
     func testTerminateFromBannerWaitsForConfirmationAndCarriesStartTime() async throws {
         let stub = StubDaemonClient()
-        let process = AgentSummaryModel(pid: 4242, name: "claude", cwd: "/work/repo", startedAt: "2026-12-21T10:00:00Z")
+        let process = AgentSummaryModel(pid: 4242, name: "claude", cwd: "/work/repo",
+                                        startedAt: "2026-12-21T10:00:00Z")
+        let root = AgentSummaryModel(pid: 42, name: "claude", sessionID: "session-1")
+        let trees = [AgentTreeModel(root: root, children: [process])]
         stub.status = StatusResponse(running: true, uptime: "1m", activeAgents: 1, agents: [process],
-                                     proxyEnabled: false, proxyPort: 0, uninspectedEgress: 0, firewallStats: nil)
+                                     trees: trees, proxyEnabled: false, proxyPort: 0, uninspectedEgress: 0, firewallStats: nil)
         let state = AppState(client: stub)
         await state.performFetch()
         let delegate = AppDelegate(state: state)
-        let info = NotificationManager.userInfo(for: flag(pid: 4242), process: process)
+        let info = NotificationManager.userInfo(for: flag(pid: 4242), trees: trees)
         let target = try XCTUnwrap(NotificationManager.terminateTarget(from: info))
         delegate.handleNotificationAction(NotificationManager.terminateAction, target: target)
         await settle()
         XCTAssertTrue(stub.killCalls.isEmpty, "the banner only asks; the popover confirms")
         XCTAssertEqual(state.terminateConfirmation, TerminateTarget(pid: 4242, startedAt: "2026-12-21T10:00:00Z", title: "repo"))
 
-        state.confirmTerminate()
+        let anotherTarget = TerminateTarget(pid: 4243, startedAt: "2026-12-21T10:00:00Z", title: "other")
+        state.requestTerminate(anotherTarget)
+        state.confirmTerminate(anotherTarget)
+        await settle()
+        XCTAssertTrue(stub.killCalls.isEmpty)
+        XCTAssertEqual(state.terminateConfirmation, target)
+
+        state.confirmTerminate(target)
         await settle()
         XCTAssertEqual(stub.killCalls.count, 1)
         XCTAssertEqual(stub.killCalls.first?.pid, 4242)
@@ -138,9 +137,16 @@ final class StatusPresentationTests: XCTestCase {
     }
 
     func testStartTimeOfADifferentProcessIsNotAttached() {
-        let other = AgentSummaryModel(pid: 7, name: "codex", startedAt: "2026-12-21T09:00:00Z")
-        let info = NotificationManager.userInfo(for: flag(pid: 4242), process: other)
-        XCTAssertNil(info["started_at"])
+        let differentPID = AgentSummaryModel(pid: 7, name: "claude", startedAt: "2026-12-21T09:00:00Z", sessionID: "session-1")
+        let differentSession = AgentSummaryModel(pid: 4242, name: "claude", startedAt: "2026-12-21T09:00:00Z", sessionID: "session-2")
+        let reusedPID = AgentSummaryModel(pid: 4242, name: "claude", startedAt: "2026-12-21T10:02:00Z", sessionID: "session-1")
+        for process in [differentPID, differentSession, reusedPID] {
+            let info = NotificationManager.userInfo(for: flag(pid: 4242), trees: [AgentTreeModel(root: process)])
+            XCTAssertNil(NotificationManager.terminateTarget(from: info))
+        }
+
+        let process = AgentSummaryModel(pid: 4242, name: "claude", startedAt: "2026-12-21T09:00:00Z", sessionID: "session-1")
+        let info = NotificationManager.userInfo(for: flag(pid: 4242, sessionID: nil), trees: [AgentTreeModel(root: process)])
         XCTAssertNil(NotificationManager.terminateTarget(from: info))
     }
 
