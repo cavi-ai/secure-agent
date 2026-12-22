@@ -7,7 +7,7 @@ import UserNotifications
 public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private lazy var statusItemController = StatusItemController { [weak self] in self?.makeStatusItem() }
     private var statusItem: NSStatusItem? { statusItemController.item }
-    private let state = AppState()
+    private let state: AppState
     let popover = NSPopover()
     private var launchTask: Task<Void, Never>?
     private var daemonStartTask: Task<Void, Never>?
@@ -17,6 +17,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
     private var launched = false
     private var telemetryRepairRequested = false
     private var consoleReconnectRequested = false
+
+    public override init() {
+        state = AppState()
+        super.init()
+    }
+
+    /// Tests drive the status item from a state backed by a stub daemon.
+    init(state: AppState) {
+        self.state = state
+        super.init()
+    }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         // The Dock is the durable fallback control when macOS hides a status
@@ -162,15 +173,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
     func makeStatusItem() -> NSStatusItem? {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.isVisible = true
+        let presentation = state.statusPresentation
+        let colors = Self.colors(for: presentation.tone)
         guard let button = item.button,
-              let icon = Self.statusIcon("checkmark.shield.fill") else {
+              let icon = Self.statusIcon(presentation.glyph.rawValue, foreground: colors.foreground, detail: colors.detail, isTemplate: presentation.isTemplate) else {
             NSStatusBar.system.removeStatusItem(item)
             return nil
         }
         button.image = icon
         button.title = ""
-        button.toolTip = "Secure Agent"
-        button.setAccessibilityLabel("Secure Agent")
+        button.toolTip = presentation.label
+        button.setAccessibilityLabel(presentation.label)
         button.target = self
         button.action = #selector(statusItemClicked)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -242,61 +255,62 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         let name: String
         let fg: [CGFloat]
         let detail: [CGFloat]
+        let isTemplate: Bool
     }
     private static var iconCache: [StatusIconCacheKey: NSImage] = [:]
-    private var lastAppliedStatusIcon: (buttonID: ObjectIdentifier, key: StatusIconCacheKey, count: String)?
+    private var lastAppliedStatusIcon: (buttonID: ObjectIdentifier, key: StatusIconCacheKey, title: String, label: String)?
+    /// True while the critical-flag badge pulse shows "!". Part of the
+    /// applied-state cache key, so turning it off restores the count.
+    var badgeFlashOn = false
 
-    private static func iconKey(_ name: String, foreground: NSColor, detail: NSColor) -> StatusIconCacheKey {
+    private static func iconKey(_ name: String, foreground: NSColor, detail: NSColor, isTemplate: Bool) -> StatusIconCacheKey {
         func rgba(_ c: NSColor) -> [CGFloat] {
             let s = c.usingColorSpace(.sRGB) ?? c
             return [s.redComponent, s.greenComponent, s.blueComponent, s.alphaComponent]
         }
-        return StatusIconCacheKey(name: name, fg: rgba(foreground), detail: rgba(detail))
+        return StatusIconCacheKey(name: name, fg: rgba(foreground), detail: rgba(detail), isTemplate: isTemplate)
     }
 
-    private func applyStatusIcon(to button: NSStatusBarButton) {
-        let name: String
-        let foreground: NSColor
-        let detail: NSColor
-        var count = ""
-        if state.isPaused {
-            name = "pause.shield.fill"
-            foreground = .systemGray
-            detail = .white
-        } else if state.needsAttention {
-            // /posture state: the same verdict the hero and console use.
-            // Previously this counted raw flags and
-            // incidents, so an acknowledged flag or resolved incident kept the
-            // warning lit forever — the "always there no matter what" report.
-            name = "exclamationmark.shield.fill"
-            foreground = .systemYellow
-            detail = .black
-        } else if let s = state.status, s.activeAgents > 0 {
-            name = "checkmark.shield.fill"
-            foreground = Self.statusTint
-            detail = .white
-            count = " \(s.activeAgents)"
-        } else {
-            name = "checkmark.shield.fill"
-            foreground = Self.statusTint
-            detail = .white
+    static func colors(for tone: StatusPresentation.Tone) -> (foreground: NSColor, detail: NSColor) {
+        switch tone {
+        case .neutral: return (.systemGray, .white)
+        case .attention: return (.systemYellow, .black)
+        case .brand: return (statusTint, .white)
         }
-        let key = Self.iconKey(name, foreground: foreground, detail: detail)
+    }
+
+    /// Renders `state.statusPresentation`. needsAttention is the /posture
+    /// verdict the hero and console use, so an acknowledged flag or resolved
+    /// incident does not keep the warning lit.
+    func applyStatusIcon(to button: NSStatusBarButton) {
+        let presentation = state.statusPresentation
+        let name = presentation.glyph.rawValue
+        let (foreground, detail) = Self.colors(for: presentation.tone)
+        let title = presentation.title(flashOn: badgeFlashOn)
+        let key = Self.iconKey(name, foreground: foreground, detail: detail, isTemplate: presentation.isTemplate)
         let buttonID = ObjectIdentifier(button)
-        if let last = lastAppliedStatusIcon, last.buttonID == buttonID, last.key == key, last.count == count, button.image != nil {
+        if let last = lastAppliedStatusIcon, last.buttonID == buttonID, last.key == key,
+           last.title == title, last.label == presentation.label, button.image != nil {
             return
         }
-        button.image = Self.statusIcon(name, foreground: foreground, detail: detail)
-        button.attributedTitle = NSAttributedString(string: count, attributes: [.foregroundColor: Self.statusTint])
-        lastAppliedStatusIcon = (buttonID, key, count)
+        button.image = Self.statusIcon(name, foreground: foreground, detail: detail, isTemplate: presentation.isTemplate)
+        if badgeFlashOn {
+            button.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.systemYellow])
+        } else {
+            button.title = title
+        }
+        button.toolTip = presentation.label
+        button.setAccessibilityLabel(presentation.label)
+        lastAppliedStatusIcon = (buttonID, key, title, presentation.label)
     }
 
     static func statusIcon(
         _ name: String,
         foreground: NSColor = statusTint,
-        detail: NSColor = .white
+        detail: NSColor = .white,
+        isTemplate: Bool = false
     ) -> NSImage? {
-        let key = iconKey(name, foreground: foreground, detail: detail)
+        let key = iconKey(name, foreground: foreground, detail: detail, isTemplate: isTemplate)
         if let cached = iconCache[key] {
             return cached
         }
@@ -313,7 +327,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         let scale = NSAffineTransform()
         scale.scale(by: 2)
         scale.concat()
-        foreground.setFill()
+        (isTemplate ? NSColor.black : foreground).setFill()
         let shield = NSBezierPath()
         shield.move(to: NSPoint(x: 9, y: 16.6))
         shield.curve(to: NSPoint(x: 16.2, y: 13.8), controlPoint1: NSPoint(x: 11.2, y: 16.6), controlPoint2: NSPoint(x: 14.4, y: 15.7))
@@ -324,7 +338,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         shield.curve(to: NSPoint(x: 9, y: 16.6), controlPoint1: NSPoint(x: 3.6, y: 15.7), controlPoint2: NSPoint(x: 6.8, y: 16.6))
         shield.close()
         shield.fill()
-        detail.setStroke()
+        if isTemplate {
+            context.compositingOperation = .destinationOut
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+        } else {
+            detail.setStroke()
+        }
         let mark = NSBezierPath()
         mark.lineWidth = 2.1
         mark.lineCapStyle = .round
@@ -337,6 +357,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         } else if name == "exclamationmark.shield.fill" {
             mark.move(to: NSPoint(x: 9, y: 7.9))
             mark.line(to: NSPoint(x: 9, y: 11.9))
+        } else if name == "shield.slash" {
+            mark.move(to: NSPoint(x: 5.2, y: 5.0))
+            mark.line(to: NSPoint(x: 12.8, y: 12.6))
         } else {
             mark.move(to: NSPoint(x: 5.4, y: 8.8))
             mark.line(to: NSPoint(x: 7.8, y: 6.4))
@@ -344,14 +367,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         }
         mark.stroke()
         if name == "exclamationmark.shield.fill" {
-            detail.setFill()
+            if !isTemplate { detail.setFill() }
             NSBezierPath(ovalIn: NSRect(x: 8, y: 5.1, width: 2, height: 2)).fill()
         }
         context.flushGraphics()
         NSGraphicsContext.restoreGraphicsState()
         let image = NSImage(size: NSSize(width: 18, height: 18))
         image.addRepresentation(bitmap)
-        image.isTemplate = false
+        image.isTemplate = isTemplate
         iconCache[key] = image
         return image
     }
@@ -370,9 +393,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
             guard let self else { return }
             for i in 0..<6 {
                 if Task.isCancelled { break }
-                self.statusItem?.button?.title = (i % 2 == 0) ? " !" : ""
+                self.badgeFlashOn = (i % 2 == 0)
+                self.updateStatusIcon()
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
+            self.badgeFlashOn = false
             self.updateStatusIcon()
         }
     }
@@ -393,18 +418,37 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let action = response.actionIdentifier
-        let pid = (response.notification.request.content.userInfo["pid"] as? Int).map { Int32($0) }
+        let target = NotificationManager.terminateTarget(from: response.notification.request.content.userInfo)
         Task { @MainActor in
-            switch action {
-            case NotificationManager.killAction:
-                if let pid { self.state.kill(pid: pid) }
-            case NotificationManager.openAction, UNNotificationDefaultActionIdentifier:
-                self.state.openDashboard()
-            default:
-                break
-            }
+            self.handleNotificationAction(action, target: target)
         }
         completionHandler()
+    }
+
+    /// A banner never terminates anything by itself. "Terminate session…"
+    /// opens the popover on the same confirmation the session card uses,
+    /// carrying the process start time so the daemon rejects a reused PID.
+    /// Older banners without verified identity go to the console for review.
+    func handleNotificationAction(_ action: String, target: TerminateTarget?) {
+        switch action {
+        case NotificationManager.terminateAction:
+            guard let target else {
+                state.openDashboard()
+                return
+            }
+            state.requestTerminate(target)
+            showPopover()
+        case NotificationManager.openAction, UNNotificationDefaultActionIdentifier:
+            state.openDashboard()
+        default:
+            break
+        }
+    }
+
+    private func showPopover() {
+        guard let button = statusItem?.button else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        if !popover.isShown { togglePopover(button) }
     }
 
     // MARK: - Right-click actions

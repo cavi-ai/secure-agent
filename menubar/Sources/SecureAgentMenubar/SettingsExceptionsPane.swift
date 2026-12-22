@@ -19,7 +19,7 @@ extension SettingsView {
             Section {
                 SettingsStatusCard(
                     symbol: "eye.slash",
-                    tint: .orange,
+                    tint: .warn,
                     headline: mutes.isEmpty ? "Nothing muted"
                         : "\(mutes.count) muted rule and host pair\(mutes.count == 1 ? "" : "s")",
                     detail: mutes.isEmpty
@@ -73,8 +73,9 @@ extension SettingsView {
                                 .font(.body.monospaced())
                                 .lineLimit(1)
                                 .help(g.path)
-                            Text("\(g.agent) · \(g.ruleID)")
+                            Text("\(g.agent) · \(GuardRuleCatalog.title(for: g.ruleID))")
                                 .font(.caption).foregroundStyle(.secondary)
+                                .help("Rule ID: \(g.ruleID)")
                         }
                         Spacer()
                         Button("Revoke") {

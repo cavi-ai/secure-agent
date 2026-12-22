@@ -36,6 +36,17 @@ final class GuardPromptPanelTests: XCTestCase {
         XCTAssertNil(pending(ruleID: "untrusted-egress", detail: "Some other reason.").untrustedSources)
     }
 
+    func testFriendlyRuleNameAndTechnicalDetailsFacts() {
+        let p = GuardPending(id: "g2", agent: "claude", tool: "Read", path: "/Users/x/.ssh/id_ed25519",
+                             ruleID: "ssh-keys", ts: "", scopeText: nil, advisor: nil)
+        XCTAssertEqual(p.ruleTitle, "SSH private keys")
+        let rows = Dictionary(uniqueKeysWithValues: p.requestFactRows.map { ($0.label, $0.value) })
+        XCTAssertEqual(rows["Matched rule"], "SSH private keys")
+        XCTAssertEqual(rows["Rule ID"], "ssh-keys")
+        XCTAssertEqual(rows["Workspace"], "Not yet reported")
+        XCTAssertEqual(rows["Session"], "Not yet reported")
+    }
+
     func testUntrustedEgressPromptShowsWhatItReadAndDenies() async throws {
         let choice = await run(GuardPromptContent(pending: egress(read: [Self.githubRead]), inspectUnavailableReason: nil)) { panel in
             XCTAssertEqual(panel.model.durations, [.once], "no recorded identity: once only")
@@ -227,13 +238,16 @@ final class GuardPromptPanelTests: XCTestCase {
                 model.duration = duration
                 for covers in model.offersKind ? [false, true] : [false] {
                     model.coversKind = covers
-                    let renderer = ImageRenderer(content: GuardPromptView(model: model))
-                    renderer.scale = 1
-                    guard let image = renderer.cgImage else { XCTFail("no render"); continue }
-                    let deny = self.rows(of: .bad, in: image)
-                    XCTAssertGreaterThanOrEqual(deny, 28, "Deny not found")
-                    XCTAssertEqual(self.rows(of: .ok, in: image), deny,
-                                   "\(model.allowTitle) is not one green line for \(duration.label), covers \(covers)")
+                    for scheme in [ColorScheme.light, .dark] {
+                        let appearance: NSAppearance.Name = scheme == .dark ? .darkAqua : .aqua
+                        let renderer = ImageRenderer(content: GuardPromptView(model: model).environment(\.colorScheme, scheme))
+                        renderer.scale = 1
+                        guard let image = renderer.cgImage else { XCTFail("no render"); continue }
+                        let deny = self.rows(of: .bad, in: image, appearance: appearance)
+                        XCTAssertGreaterThanOrEqual(deny, 28, "Deny not found in \(scheme)")
+                        XCTAssertEqual(self.rows(of: .ok, in: image, appearance: appearance), deny,
+                                       "\(model.allowTitle) is not one green line for \(duration.label), covers \(covers), \(scheme)")
+                    }
                     titles[duration.label] = model.allowTitle
                 }
             }
@@ -244,9 +258,14 @@ final class GuardPromptPanelTests: XCTestCase {
                                 "7 days": "Allow for 7 days", "Always": "Allow always"])
     }
 
-    /// Rows of `image` holding a button-wide run of `color`.
-    private func rows(of color: Color, in image: CGImage) -> Int {
-        guard let c = NSColor(color).usingColorSpace(.sRGB) else { return 0 }
+    /// Rows of `image` holding a button-wide run of `color`, resolved in the
+    /// appearance the image was rendered in.
+    private func rows(of color: Color, in image: CGImage, appearance: NSAppearance.Name) -> Int {
+        var resolved: NSColor?
+        NSAppearance(named: appearance)?.performAsCurrentDrawingAppearance {
+            resolved = NSColor(color).usingColorSpace(.sRGB)
+        }
+        guard let c = resolved else { return 0 }
         let target = [c.redComponent, c.greenComponent, c.blueComponent].map { Int($0 * 255) }
         let (w, h) = (image.width, image.height)
         var px = [UInt8](repeating: 0, count: w * h * 4)

@@ -38,7 +38,6 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: hosting)
         window.title = "Secure Agent Settings"
-        window.appearance = NSAppearance(named: .darkAqua)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.setContentSize(NSSize(width: 860, height: 640))
         window.contentMinSize = NSSize(width: 760, height: 520)
@@ -70,14 +69,18 @@ enum SettingsSection: String, CaseIterable {
 }
 
 enum SettingsTab: Hashable, CaseIterable {
-    case fileGuard, firewall, notifications, exceptions, providers, telemetry, chat, analysis, traffic, app, updates
+    case fileGuard, firewall, notifications, exceptions, providers, telemetry, localModel, traffic, app, updates
+
+    // Legacy aliases preserved for deep links and existing callers.
+    static let chat: SettingsTab = .localModel
+    static let analysis: SettingsTab = .localModel
 
     var section: SettingsSection {
         switch self {
         case .fileGuard, .firewall: .protection
         case .notifications, .exceptions: .alerts
         case .providers, .telemetry: .monitoring
-        case .chat, .analysis, .traffic: .secureAgent
+        case .localModel, .traffic: .secureAgent
         case .app, .updates: .general
         }
     }
@@ -90,8 +93,7 @@ enum SettingsTab: Hashable, CaseIterable {
         case .exceptions: "Exceptions"
         case .providers: "Providers"
         case .telemetry: "Telemetry"
-        case .chat: "Chat"
-        case .analysis: "Analysis"
+        case .localModel: "Local model"
         case .traffic: "Traffic"
         case .app: "App"
         case .updates: "Updates"
@@ -106,8 +108,7 @@ enum SettingsTab: Hashable, CaseIterable {
         case .exceptions: "checklist"
         case .providers: "square.stack.3d.up"
         case .telemetry: "waveform.path.ecg"
-        case .chat: "bubble.left.and.text.bubble.right"
-        case .analysis: "cpu"
+        case .localModel: "cpu"
         case .traffic: "arrow.left.arrow.right"
         case .app: "gearshape"
         case .updates: "arrow.triangle.2.circlepath"
@@ -116,16 +117,10 @@ enum SettingsTab: Hashable, CaseIterable {
 
     var tint: Color {
         switch self {
-        case .fileGuard: .blue
-        case .firewall: .indigo
-        case .notifications: .red
-        case .exceptions: .orange
-        case .providers: .teal
-        case .telemetry: .green
-        case .chat: .brand
-        case .analysis: .purple
-        case .traffic: .cyan
-        case .app, .updates: .gray
+        case .fileGuard, .firewall, .providers, .telemetry, .localModel, .traffic:
+            .brand
+        case .notifications, .exceptions, .app, .updates:
+            .secondary
         }
     }
 
@@ -137,9 +132,8 @@ enum SettingsTab: Hashable, CaseIterable {
         case .exceptions: "Muted flags and allowed files, each revocable"
         case .providers: "Harness monitoring and hook setup"
         case .telemetry: "File coverage and collector health"
-        case .chat: "Chat with a local model on this Mac"
-        case .analysis: "The local model that reviews flags"
-        case .traffic: "Hook setup and traffic routing for each agent"
+        case .localModel: "On-device model for incident analysis, finding review, and chat"
+        case .traffic: "Traffic routing and payload inspection per agent"
         case .app: "Startup, setup, and removal"
         case .updates: "Build version and update channel"
         }
@@ -163,6 +157,7 @@ struct SettingsView: View {
     @State private var trafficHarness = "claude"
     @State var advisorSelectionInitialized = false
     @State var advisorOptionsExpanded = false
+    @State var reviewOptionsExpanded = false
     @State private var ruleEdit: ProtectionRuleEdit?
     @State private var removal: ProtectionRuleEdit?
     @State private var confirmRemoval = false
@@ -174,12 +169,9 @@ struct SettingsView: View {
     @State var exceptionsError: String?
     @State var advisorMode: SetupManager.AdvisorMode = .managed
     @State var selectedManagedModel = ""
-    @State var selectedServerID = ""
+    @State var editingCustomServer = false
     @State var serverAddressDraft = ""
     @State var selectedModel = ""
-    @State var chatSelectionInitialized = false
-    @State var chatServerAddressDraft = ""
-    @State var chatSelectedModel = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(state: AppState, setup: SetupManager = .shared, protection: ProtectionSettings? = nil, advisorOptionsExpanded: Bool = false) {
@@ -190,7 +182,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             List(selection: $nav.tab) {
                 ForEach(SettingsSection.allCases, id: \.self) { section in
                     Section(section.rawValue) {
@@ -206,24 +198,17 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.sidebar)
-            .frame(width: 196)
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsPageHeader(tab: nav.tab)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 20)
-                    .padding(.bottom, 4)
-
-                selectedPane
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            .navigationSplitViewColumnWidth(min: 196, ideal: 204, max: 240)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            selectedPane
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle(nav.tab.title)
+                .navigationSubtitle(nav.tab.summary)
         }
         .frame(minWidth: 760, minHeight: 520)
-        .background(Color.appSurface)
+        .background(Color.windowBackground)
         .tint(Color.brand)
-        .preferredColorScheme(.dark)
         .sheet(item: $ruleEdit) { edit in
             ProtectionRuleEditor(edit: edit, settings: protection) { state.refresh() }
         }
@@ -236,7 +221,10 @@ struct SettingsView: View {
                 }
             }
         } message: {
-            Text("\(removal?.ruleID ?? "This rule") will stop protecting its matching \(removal?.kind == .firewall ? "outbound traffic" : "paths").")
+            let title = removal.map {
+                $0.kind == .firewall ? FirewallRuleCatalog.title(for: $0.ruleID) : GuardRuleCatalog.title(for: $0.ruleID)
+            } ?? "This rule"
+            Text("\(title) will stop protecting its matching \(removal?.kind == .firewall ? "outbound traffic" : "paths").")
         }
         .alert("Rule was not saved", isPresented: Binding(get: { policyError != nil }, set: { if !$0 { policyError = nil } })) {
             Button("OK", role: .cancel) { policyError = nil }
@@ -245,13 +233,14 @@ struct SettingsView: View {
             await protection.load()
             await setup.refreshState()
             initializeAdvisorSelection()
-            initializeChatSelection()
             loadPathAllows()
             loadMutes()
         }
-        .onChange(of: selectedServerID) { _, _ in
+        .onChange(of: serverAddressDraft) { oldValue, newValue in
+            guard let endpoint = AdvisorPreferences.normalizedLoopback(newValue),
+                  endpoint != AdvisorPreferences.normalizedLoopback(oldValue) else { return }
             let server = setup.advisorDiscovery.servers.first {
-                AdvisorPreferences.normalizedLoopback($0.endpoint) == selectedServerID
+                AdvisorPreferences.normalizedLoopback($0.endpoint) == endpoint
             }
             // Hydration and recommendations set both fields together. Keep
             // that model when it belongs to the newly selected server.
@@ -263,7 +252,6 @@ struct SettingsView: View {
         }
         .onChange(of: setup.advisorDiscovery.servers.count) { _, _ in
             fillEmptyAdvisorSelections()
-            fillEmptyChatSelections()
         }
     }
 
@@ -276,8 +264,7 @@ struct SettingsView: View {
         case .exceptions: exceptionsPane
         case .providers: providersTab
         case .telemetry: visibilityTab
-        case .chat: chatPane
-        case .analysis: analysisPane
+        case .localModel: localModelPane
         case .traffic: trafficPane
         case .app: generalTab
         case .updates: updatesTab
@@ -509,7 +496,7 @@ struct SettingsView: View {
             Section {
                 SettingsStatusCard(
                     symbol: "bell.badge.fill",
-                    tint: .red,
+                    tint: .brand,
                     headline: custom == 0 ? "Critical flags only" : "Critical flags, plus \(custom) custom choice\(custom == 1 ? "" : "s")",
                     detail: "Every other flag waits quietly in the menu bar and the web console."
                 )
@@ -608,7 +595,7 @@ struct SettingsView: View {
                 }
             }
             if let err = setup.lastError {
-                Text(err).foregroundStyle(.red).font(.caption)
+                Text(err).foregroundStyle(Color.bad).font(.caption)
             }
         }
         .formStyle(.grouped)
@@ -659,16 +646,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Secure Agent — local chat, analysis model, traffic routing
-
-    private var chatPane: some View {
-        Form {
-            chatSection
-            automaticReviewSection
-            setupError
-        }
-        .formStyle(.grouped)
-    }
+    // MARK: Secure Agent — local model, traffic routing
 
     private var trafficPane: some View {
         Form {
@@ -686,162 +664,7 @@ struct SettingsView: View {
     @ViewBuilder
     var setupError: some View {
         if let err = setup.lastError {
-            Text(err).foregroundStyle(.red).font(.caption)
-        }
-    }
-
-    private func initializeChatSelection() {
-        guard !chatSelectionInitialized else {
-            fillEmptyChatSelections()
-            return
-        }
-        chatSelectionInitialized = true
-        let persistedEndpoint = AdvisorPreferences.normalizedLoopback(setup.systemAgentEndpoint) ?? "http://127.0.0.1:11434"
-        chatServerAddressDraft = AdvisorPreferences.displayAddress(persistedEndpoint)
-        chatSelectedModel = setup.systemAgentModel
-        fillEmptyChatSelections()
-    }
-
-    private func fillEmptyChatSelections() {
-        let discovery = setup.advisorDiscovery
-        if chatServerAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = discovery.servers.first {
-            chatServerAddressDraft = AdvisorPreferences.displayAddress(first.endpoint)
-        }
-        let endpoint = AdvisorPreferences.normalizedLoopback(chatServerAddressDraft)
-        let selectedServer = endpoint.flatMap { ep in
-            discovery.servers.first { AdvisorPreferences.normalizedLoopback($0.endpoint) == ep }
-        }
-        if chatSelectedModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let server = selectedServer, !server.models.isEmpty {
-            chatSelectedModel = AdvisorModelList.preferred(in: server.models, keeping: "")
-        }
-    }
-
-    private var chatSection: some View {
-        let discovery = setup.advisorDiscovery
-        let endpoint = AdvisorPreferences.normalizedLoopback(chatServerAddressDraft)
-        let selectedServer = endpoint.flatMap { ep in
-            discovery.servers.first { AdvisorPreferences.normalizedLoopback($0.endpoint) == ep }
-        }
-        let cleanModel = chatSelectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let persistedEndpoint = AdvisorPreferences.normalizedLoopback(setup.systemAgentEndpoint)
-        let hasUnappliedChanges = endpoint != nil && (endpoint != persistedEndpoint || cleanModel != setup.systemAgentModel)
-
-        return Section("Chat") {
-            Toggle("Enable chat", isOn: Binding(
-                get: { setup.systemAgentEnabled },
-                set: { setup.setSystemAgentEnabled($0) }
-            ))
-            Text("Chat with a local mlx-agent (mlx-lm), Ollama, LM Studio, llama.cpp, or custom OpenAI-compatible server on this Mac. Shell commands require your confirmation before they run.")
-                .font(.caption).foregroundStyle(.secondary)
-            if !discovery.servers.isEmpty {
-                ForEach(discovery.servers) { srv in
-                    serverChoiceCard(
-                        srv,
-                        selected: AdvisorPreferences.normalizedLoopback(srv.endpoint) == endpoint,
-                        idPrefix: "settings.chat"
-                    ) {
-                        chatServerAddressDraft = AdvisorPreferences.displayAddress(srv.endpoint)
-                        chatSelectedModel = AdvisorModelList.preferred(in: srv.models, keeping: chatSelectedModel)
-                    }
-                }
-            }
-            TextField("Address", text: $chatServerAddressDraft, prompt: Text("127.0.0.1:11434"))
-                .accessibilityIdentifier("settings.chat.address")
-            if !chatServerAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, endpoint == nil {
-                Text("Use a loopback address on this Mac, such as 127.0.0.1:11434.")
-                    .font(.caption).foregroundStyle(Color.warn)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let server = selectedServer, !server.models.isEmpty {
-                let groups = AdvisorModelList.ordered(server.models)
-                Picker("Model", selection: $chatSelectedModel) {
-                    if !chatSelectedModel.isEmpty && !server.models.contains(chatSelectedModel) {
-                        Text("\(chatSelectedModel) (not on server)").tag(chatSelectedModel)
-                        Divider()
-                    }
-                    ForEach(groups.chat, id: \.self) { Text($0).tag($0) }
-                    if !groups.chat.isEmpty && !groups.other.isEmpty { Divider() }
-                    ForEach(groups.other, id: \.self) { Text($0).tag($0) }
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("settings.chat.model")
-            } else {
-                TextField("Model (optional)", text: $chatSelectedModel, prompt: Text("Auto-select compact local model"))
-                    .accessibilityIdentifier("settings.chat.modelField")
-            }
-            HStack(spacing: 10) {
-                Button("Apply server & model") {
-                    if let endpoint {
-                        setup.setSystemAgentConfig(endpoint: endpoint, model: cleanModel)
-                    }
-                }
-                .disabled(endpoint == nil || !hasUnappliedChanges)
-                Button("Recheck servers") { Task { await setup.refreshState() } }
-            }
-            Button("Open Live console") { state.openDashboard(tab: "home") }
-                .disabled(state.dashboardUnavailableReason != nil)
-            DisclosureGroup("Tools and diagnostics") {
-                Text("The agent can read built-in procedures and a bounded snapshot of recorded findings and related session activity. It cannot read arbitrary files or execute a tool command.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("System agent debug logging", isOn: Binding(
-                    get: { setup.systemAgentDebug },
-                    set: { setup.setSystemAgentDebug($0) }
-                ))
-                Text("Logs include tool names, sizes and timings. Prompts, evidence, arguments and replies are excluded.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("Open daemon log") { setup.openSystemAgentLog() }
-            }
-        }
-    }
-
-    private var automaticReviewSection: some View {
-        Section("Automatic finding review") {
-            Toggle("Review new findings automatically", isOn: Binding(
-                get: { setup.systemAgentAutoReview },
-                set: { setup.setSystemAgentAutoReview($0) }
-            ))
-            .disabled(!setup.systemAgentEnabled)
-            Text("Your configured local model reviews a masked evidence summary and saves a recommendation. Review does not run commands, dismiss findings or change protection. Commands and harness dispatches require your separate confirmation.")
-                .font(.caption).foregroundStyle(.secondary)
-
-            Text("A new finding is a newly recorded security observation, such as a secret in agent traffic or a transcript, Keychain access, or a suspected prompt injection. Repeats grouped into an existing finding do not trigger another review. Turning this on does not review older findings.")
-                .font(.caption).foregroundStyle(.secondary)
-
-            Picker("Minimum detector severity", selection: Binding(
-                get: { setup.autoReviewPolicy.minimumSeverity },
-                set: { setup.setAutoReviewMinimumSeverity($0) }
-            )) {
-                Text("Informational and above (1+)").tag(1)
-                Text("Warning and above (2+, default)").tag(2)
-                Text("Critical only (3)").tag(3)
-            }
-            .disabled(!setup.autoReviewPolicyAvailable)
-
-            DisclosureGroup("Finding types (\(Self.autoReviewRules.filter { !setup.autoReviewPolicy.excludedRules.contains($0.id) }.count) of \(Self.autoReviewRules.count) included)") {
-                ForEach(Self.autoReviewRules, id: \.id) { rule in
-                    Toggle(rule.label, isOn: Binding(
-                        get: { !setup.autoReviewPolicy.excludedRules.contains(rule.id) },
-                        set: { setup.setAutoReviewRule(rule.id, included: $0) }
-                    ))
-                }
-            }
-            .disabled(!setup.autoReviewPolicyAvailable)
-
-            Text("Only unacknowledged findings that meet both choices qualify. Changes are saved automatically and apply to future findings and batches still waiting. Previously skipped findings can be sent for review manually.")
-                .font(.caption).foregroundStyle(.secondary)
-            Text("To change what is detected, use File Guard or Egress Firewall under Protection. These choices control automatic review; notification choices are separate.")
-                .font(.caption).foregroundStyle(.secondary)
-
-            DisclosureGroup("Review timing and test-value evidence") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("A batch waits 2 minutes after its first finding. Reviews are at least 10 minutes apart, with up to 10 findings each. A busy agent retries later. Acknowledged or newly excluded findings are skipped before sending.")
-                    Text("The model considers sample keys, placeholders and test-value evidence; test context alone does not prove a value is safe.")
-                }
-                .font(.caption).foregroundStyle(.secondary)
-            }
-
-            Button("Open Agent review queue") { state.openDashboard(tab: "agent/queue") }
-                .disabled(state.dashboardUnavailableReason != nil)
+            Text(err).foregroundStyle(Color.bad).font(.caption)
         }
     }
 
@@ -889,7 +712,7 @@ struct SettingsView: View {
 
     // Review also covers inspection failures and the generic proxy finding;
     // these do not have notification overrides in the existing alert pane.
-    private static let autoReviewRules: [(id: String, label: String, symbol: String)] = notifyRules + [
+    static let autoReviewRules: [(id: String, label: String, symbol: String)] = notifyRules + [
         ("proxy-inspection-incomplete", "Agent request could not be fully inspected", "exclamationmark.shield"),
         ("proxy-payload-inspection", "Other agent traffic inspection finding", "network"),
     ]
@@ -964,13 +787,14 @@ struct SettingsView: View {
     }
 
     private func ruleActions(_ edit: ProtectionRuleEdit) -> some View {
-        HStack(spacing: 8) {
+        let label = edit.kind == .firewall ? FirewallRuleCatalog.title(for: edit.ruleID) : GuardRuleCatalog.title(for: edit.ruleID)
+        return HStack(spacing: 8) {
             Button("Edit") { ruleEdit = edit }
-                .accessibilityLabel("Edit \(edit.ruleID)")
+                .accessibilityLabel("Edit \(label)")
             Button(role: .destructive) { removal = edit; confirmRemoval = true } label: {
                 Image(systemName: "trash")
             }
-            .accessibilityLabel("Remove \(edit.ruleID)")
+            .accessibilityLabel("Remove \(label)")
         }
         .buttonStyle(.borderless)
     }
@@ -1021,24 +845,24 @@ struct SettingsView: View {
                 SettingsRowIcon(symbol: blocking ? "shield.fill" : "eye", tint: blocking ? .ok : .secondary)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(named ? .body : .body.monospaced())
-                    HStack(spacing: 6) {
-                        if named {
-                            Text(rule.id).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        }
-                        if rule.stat.blocked > 0 {
-                            CountBadge(text: "\(rule.stat.blocked) blocked", tint: .bad)
-                        }
-                        if rule.stat.wouldBlock > 0 {
-                            CountBadge(text: "\(rule.stat.wouldBlock) would block", tint: .warn)
-                        }
-                        if rule.stat.legit > 0 {
-                            CountBadge(text: "\(rule.stat.legit) legit", tint: .secondary)
+                    if rule.stat.blocked > 0 || rule.stat.wouldBlock > 0 || rule.stat.legit > 0 {
+                        HStack(spacing: 6) {
+                            if rule.stat.blocked > 0 {
+                                CountBadge(text: "\(rule.stat.blocked) blocked", tint: .bad)
+                            }
+                            if rule.stat.wouldBlock > 0 {
+                                CountBadge(text: "\(rule.stat.wouldBlock) would block", tint: .warn)
+                            }
+                            if rule.stat.legit > 0 {
+                                CountBadge(text: "\(rule.stat.legit) legit", tint: .secondary)
+                            }
                         }
                     }
                 }
             }
         }
         .toggleStyle(.switch)
+        .help("Rule ID: \(rule.id)")
     }
 
     // MARK: Updates
@@ -1059,9 +883,10 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 if updates.channel == .nightly {
-                    Text("Nightly builds from origin/main of a local git checkout (packaging/update_nightly.sh). Stable installs from the verified release DMG.")
+                    Text("Nightly builds directly from your local repository checkout. Stable installs from the verified release DMG.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .help("Builds from origin/main using packaging/update_nightly.sh")
                 }
             }
             Section {
@@ -1087,21 +912,22 @@ struct SettingsView: View {
     private func statusLine(_ s: UpdateManager.State) -> some View {
         switch s {
         case .idle:
-            EmptyView()
+            Label(UpdateManager.lastCheckedText(for: updates.lastCheckedAt), systemImage: "clock")
+                .font(.caption).foregroundStyle(.secondary)
         case .checking:
             Label("Checking…", systemImage: "arrow.triangle.2.circlepath").font(.caption).foregroundStyle(.secondary)
         case .upToDate(let msg):
-            Label(msg, systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+            Label(msg, systemImage: "checkmark.circle").font(.caption).foregroundStyle(Color.ok)
         case .available(let v):
-            Label("Update available: \(v)", systemImage: "arrow.down.circle").font(.caption).foregroundStyle(.orange)
+            Label("Update available: \(v)", systemImage: "arrow.down.circle").font(.caption).foregroundStyle(Color.warn)
         case .downloading:
             Label("Downloading & verifying…", systemImage: "arrow.down.doc").font(.caption).foregroundStyle(.secondary)
         case .installing:
             Label("Installing…", systemImage: "shippingbox").font(.caption).foregroundStyle(.secondary)
         case .nightlyRunning:
-            Label("Building from origin/main…", systemImage: "hammer").font(.caption).foregroundStyle(.secondary)
+            Label("Building nightly update…", systemImage: "hammer").font(.caption).foregroundStyle(.secondary)
         case .error(let msg):
-            Label(msg, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+            Label(msg, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Color.bad)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1121,7 +947,7 @@ struct SettingsView: View {
 /// A collector installed by an earlier version outside the bundle shares
 /// the launchd label, so "Remove old helper" comes before everything else.
 /// SetupManager's autopilot takes A–D on its own and polls while C/D wait;
-/// every stage but active offers "Run Doctor".
+/// Doctor actions live in TelemetryDoctorSection below.
 @MainActor
 struct ESFileTelemetryCard: View {
     @ObservedObject var setup: SetupManager
@@ -1140,15 +966,10 @@ struct ESFileTelemetryCard: View {
                 }
                 Spacer()
                 controls
-                if stage != .active {
-                    Button("Run Doctor") { Task { await setup.runDoctor() } }
-                        .controlSize(.small)
-                        .disabled(setup.doctorActivity != .idle)
-                }
             }
             if stage == .needsGrant || stage == .needsRegrant {
                 Label(ESStage.grantInstruction, systemImage: "cursorarrow.click.2")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.caption).foregroundStyle(Color.warn)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1430,7 +1251,7 @@ enum ESStage: CaseIterable {
         switch self {
         case .wrongLocation, .legacyInstalled, .notFound: return .warn
         case .notRegistered: return .secondary
-        case .requiresApproval, .needsGrant, .needsRegrant: return .orange
+        case .requiresApproval, .needsGrant, .needsRegrant: return .warn
         case .active: return .ok
         }
     }

@@ -34,12 +34,28 @@ public final class UpdateManager: ObservableObject {
     @Published public private(set) var state: State = .idle
     /// Latest successfully-checked remote version (for the Apply button).
     @Published public private(set) var availableVersion: String?
+    /// Timestamp of the last completed update check.
+    @Published public private(set) var lastCheckedAt: Date?
 
     private static let releasesURL = URL(string: "https://api.github.com/repos/cavi-ai/secure-agent/releases/latest")!
+    private static let lastCheckedKey = "updateLastCheckedAt"
 
     private init() {
         let saved = AppPreferences.shared.string(forKey: "updateChannel")
         channel = Channel(rawValue: saved ?? "") ?? .stable
+        let checkedTimestamp = AppPreferences.shared.double(forKey: Self.lastCheckedKey)
+        lastCheckedAt = checkedTimestamp > 0 ? Date(timeIntervalSince1970: checkedTimestamp) : nil
+    }
+
+    /// Human-readable "Last checked" string for the idle state.
+    public nonisolated static func lastCheckedText(for date: Date?) -> String {
+        guard let date else { return "Not checked yet" }
+        return "Last checked \(date.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    private func recordCheckCompleted(at date: Date = Date()) {
+        lastCheckedAt = date
+        AppPreferences.shared.set(date.timeIntervalSince1970, forKey: Self.lastCheckedKey)
     }
 
     // MARK: - Version comparison (pure)
@@ -123,6 +139,7 @@ public final class UpdateManager: ObservableObject {
                 return
             }
             let rel = try JSONDecoder().decode(Release.self, from: data)
+            recordCheckCompleted()
             if Self.isNewer(remoteTag: rel.tag_name, localVersion: currentVersion) {
                 availableVersion = rel.tag_name
                 state = .available(rel.tag_name)
@@ -147,11 +164,12 @@ public final class UpdateManager: ObservableObject {
         }
         let behind = await Self.run("/usr/bin/git", ["-C", repo, "rev-list", "--count", "HEAD..origin/main"])
         let n = Int(behind.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        recordCheckCompleted()
         if n > 0 {
             availableVersion = "main+\(n)"
-            state = .available("main is \(n) commit\(n == 1 ? "" : "s") ahead")
+            state = .available("nightly build is \(n) commit\(n == 1 ? "" : "s") ahead")
         } else {
-            state = .upToDate("checkout is at origin/main")
+            state = .upToDate("checkout is up to date")
         }
     }
 

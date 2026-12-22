@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Each agent exposes hook registration and the routing it actually supports.
+/// Traffic routing and payload inspection per agent.
+/// Guard hook installation lives in Providers.
 @MainActor
 struct HarnessTrafficSetupSection: View {
     @ObservedObject var setup: SetupManager
@@ -17,10 +18,36 @@ struct HarnessTrafficSetupSection: View {
             .accessibilityIdentifier("settings.traffic.harness")
         }
         if harness == "claude" {
-            HarnessHookSetupSection(setup: setup, harnesses: [harness], onSetup: onSetup)
+            claudeRouting
+        } else {
+            directSetup
         }
-        if harness == "claude" { claudeRouting }
-        else { directSetup }
+        if FirstUseSetupState.supportsHook(harness) {
+            hookStatusNotice
+        }
+    }
+
+    private var hookStatusNotice: some View {
+        let standing = setup.firstUseState.hookSetupStatus(for: harness)
+        return Section("Guard hooks") {
+            HStack(spacing: 10) {
+                Image(systemName: standing.symbol)
+                    .foregroundStyle(standingTint(standing))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(standing.headline).font(.subheadline.weight(.medium))
+                    if let guidance = standing.guidance(for: harness) {
+                        Text(guidance)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                Button("Manage in Providers…") {
+                    SettingsWindowController.shared.show(tab: .providers)
+                }
+                .controlSize(.small)
+            }
+        }
     }
 
     private var claudeRouting: some View {
@@ -37,18 +64,7 @@ struct HarnessTrafficSetupSection: View {
     }
 
     private var directSetup: some View {
-        Section(OnboardingView.title(harness)) {
-            if FirstUseSetupState.supportsHook(harness) {
-                let standing = setup.firstUseState.hookSetupStatus(for: harness)
-                Label(standing.headline, systemImage: standing.symbol)
-                    .foregroundStyle(standing == .ready ? Color.ok : (standing == .notInstalled || standing == .configured) ? Color.secondary : Color.warn)
-                    .font(.subheadline.weight(.medium))
-                if let guidance = standing.guidance(for: harness) {
-                    Text(guidance)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+        Section("\(OnboardingView.title(harness)) traffic routing") {
             Button(setup.agentSetupRunning == harness ? "Setting Up…" : "Set Up & Open") {
                 Task { await setup.setUpAndOpen(harness) }
             }
@@ -57,6 +73,14 @@ struct HarnessTrafficSetupSection: View {
             if let status = setup.agentSetupStatus[harness] { Text(status).foregroundStyle(.secondary) }
             Text("Launch here for tunnel routing; payloads are not inspected. Running apps restart.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func standingTint(_ standing: HookSetupStanding) -> Color {
+        switch standing {
+        case .notInstalled, .configured: return .secondary
+        case .ready: return .ok
+        case .needsActivation, .pluginInstalled: return .warn
         }
     }
 }

@@ -79,9 +79,21 @@ public enum GuardSendKind {
 }
 
 extension GuardPending {
+    var ruleTitle: String { GuardRuleCatalog.title(for: ruleID) }
+
     var requestFactRows: [(label: String, value: String)] {
-        [("Operation", tool), ("Resource", path), ("Workspace", workspace ?? "Unknown"), ("Matched rule", ruleID),
-         ("Executable path", readerExe ?? "Unknown; once only"), ("Session", sessionID ?? "Unknown")]
+        var rows: [(label: String, value: String)] = [
+            ("Operation", tool),
+            ("Resource", path),
+            ("Workspace", workspace ?? "Not yet reported"),
+            ("Matched rule", ruleTitle),
+        ]
+        if ruleTitle != ruleID {
+            rows.append(("Rule ID", ruleID))
+        }
+        rows.append(("Executable path", readerExe ?? "Not reported; once only"))
+        rows.append(("Session", sessionID ?? "Not yet reported"))
+        return rows
     }
 
     /// The untrusted inputs an untrusted-egress request names, one per entry,

@@ -131,4 +131,26 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertEqual(FirewallRuleCatalog.title(for: "anthropic-key"), "Anthropic API key")
         XCTAssertEqual(FirewallRuleCatalog.title(for: "fp-7c1e9a"), "fp-7c1e9a")
     }
+
+    func testLegacyLocalModelAliasesRouteToMergedTab() {
+        XCTAssertEqual(SettingsTab.chat, .localModel)
+        XCTAssertEqual(SettingsTab.analysis, .localModel)
+        XCTAssertTrue(SettingsTab.allCases.contains(.localModel))
+        XCTAssertEqual(SettingsTab.allCases.filter { $0 == .localModel }.count, 1)
+    }
+
+    func testSidebarTintsStayNeutralOrBrand() {
+        for tab in SettingsTab.allCases {
+            XCTAssertTrue(tab.tint == .brand || tab.tint == .secondary,
+                          "Unexpected non-neutral sidebar tint on \(tab.title)")
+        }
+    }
+
+    func testGuardRuleCatalogFriendlyTitlesAndFallback() {
+        XCTAssertEqual(GuardRuleCatalog.title(for: "ssh-keys"), "SSH private keys")
+        XCTAssertEqual(GuardRuleCatalog.title(for: "cloud-creds"), "Cloud credentials")
+        XCTAssertEqual(GuardRuleCatalog.title(for: "untrusted-egress"), "Untrusted egress")
+        XCTAssertEqual(GuardRuleCatalog.title(for: "anthropic-key"), "Anthropic API key")
+        XCTAssertEqual(GuardRuleCatalog.title(for: "custom-rule-id"), "custom-rule-id")
+    }
 }

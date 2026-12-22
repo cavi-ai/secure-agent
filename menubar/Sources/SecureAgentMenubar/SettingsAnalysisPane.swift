@@ -1,11 +1,13 @@
 import SwiftUI
 
 extension SettingsView {
-    // MARK: Advisor
+    // MARK: Local model (unified Analysis, Finding Review, and Chat)
 
-    var analysisPane: some View {
+    private static let customServerTag = "__custom__"
+
+    var localModelPane: some View {
         Form {
-            analysisSections
+            localModelSections
                 .disabled(!advisorSelectionInitialized)
             setupError
         }
@@ -25,7 +27,6 @@ extension SettingsView {
             advisorMode = mode == "managed" ? .managed : .existing
         }
         if let endpoint = persisted.endpoint {
-            selectedServerID = AdvisorPreferences.normalizedLoopback(endpoint) ?? endpoint
             if serverAddressDraft.isEmpty { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
         }
         if let model = persisted.model, !model.isEmpty {
@@ -42,13 +43,24 @@ extension SettingsView {
                 if choice.mode == .managed {
                     selectedManagedModel = choice.model
                 } else {
-                    selectedServerID = AdvisorPreferences.normalizedLoopback(choice.endpoint ?? "") ?? (choice.endpoint ?? "")
                     if let endpoint = choice.endpoint { serverAddressDraft = AdvisorPreferences.displayAddress(endpoint) }
                     selectedModel = choice.model
                 }
             } else if setup.advisorDiscovery.servers.contains(where: { $0.models.contains(where: AdvisorModelList.isChat) }) {
                 advisorMode = .existing
+            } else if setup.systemAgentEnabled {
+                advisorMode = .existing
+                let ep = AdvisorPreferences.normalizedLoopback(setup.systemAgentEndpoint) ?? "http://127.0.0.1:11434"
+                serverAddressDraft = AdvisorPreferences.displayAddress(ep)
+                selectedModel = setup.systemAgentModel
             }
+        }
+        if serverAddressDraft.isEmpty {
+            let ep = AdvisorPreferences.normalizedLoopback(setup.systemAgentEndpoint) ?? "http://127.0.0.1:11434"
+            serverAddressDraft = AdvisorPreferences.displayAddress(ep)
+        }
+        if selectedModel.isEmpty && !setup.systemAgentModel.isEmpty {
+            selectedModel = setup.systemAgentModel
         }
         fillEmptyAdvisorSelections()
     }
@@ -56,9 +68,8 @@ extension SettingsView {
     func fillEmptyAdvisorSelections() {
         let discovery = setup.advisorDiscovery
         if selectedManagedModel.isEmpty { selectedManagedModel = discovery.managedModels.first ?? "" }
-        if serverAddressDraft.isEmpty, let first = discovery.servers.first {
+        if !editingCustomServer, serverAddressDraft.isEmpty, let first = discovery.servers.first {
             serverAddressDraft = AdvisorPreferences.displayAddress(first.endpoint)
-            selectedServerID = AdvisorPreferences.normalizedLoopback(first.endpoint) ?? first.endpoint
         }
         if selectedModel.isEmpty {
             let server = discovery.servers.first {
@@ -68,7 +79,7 @@ extension SettingsView {
         }
     }
 
-    /// Point the pickers at a recommendation and write the config.
+    /// Point the pickers at a recommendation and apply it.
     private func useRecommendation(_ r: ModelRecommendationModel) {
         let c = SetupManager.advisorChoice(for: r)
         advisorMode = c.mode
@@ -76,10 +87,11 @@ extension SettingsView {
             selectedManagedModel = c.model
         } else {
             if let endpoint = c.endpoint {
-                selectedServerID = AdvisorPreferences.normalizedLoopback(endpoint) ?? endpoint
+                editingCustomServer = false
                 serverAddressDraft = AdvisorPreferences.displayAddress(endpoint)
             }
             selectedModel = c.model
+            setup.setSystemAgentConfig(endpoint: c.endpoint ?? setup.systemAgentEndpoint, model: c.model)
         }
         setup.applyRecommendation(r)
     }
@@ -118,6 +130,28 @@ extension SettingsView {
             health: health, reported: state.status != nil, unapplied: analysisUnapplied)
     }
 
+    private var localModelStanding: (symbol: String, tint: Color, headline: String, detail: String) {
+        if setup.advisorEnabled {
+            let standing = analysisStatus
+            var detail = standing.detail
+            var activeExtras: [String] = []
+            if setup.systemAgentEnabled { activeExtras.append("Chat on") }
+            if setup.systemAgentEnabled && setup.systemAgentAutoReview { activeExtras.append("Auto-review on") }
+            if !activeExtras.isEmpty {
+                detail += " · " + activeExtras.joined(separator: " · ")
+            }
+            return (standing.symbol, analysisTint(standing.kind), standing.headline, detail)
+        }
+        if setup.systemAgentEnabled {
+            let addr = AdvisorPreferences.displayAddress(setup.systemAgentEndpoint)
+            let modelSuffix = setup.systemAgentModel.isEmpty ? "" : " · \(setup.systemAgentModel)"
+            let headline = setup.systemAgentAutoReview ? "Chat & finding review on" : "Chat on"
+            return ("checkmark.circle.fill", .ok, headline, "\(addr)\(modelSuffix)")
+        }
+        return ("cpu", .secondary, "Off",
+                "No local model feature is active. Choose a model below or use a recommendation to enable analysis, review, or chat.")
+    }
+
     private func analysisTint(_ kind: AnalysisStanding.Kind) -> Color {
         switch kind {
         case .off: return .secondary
@@ -128,45 +162,17 @@ extension SettingsView {
         }
     }
 
-    private func serverChoice(_ srv: DiscoveredServerModel, selected: Bool) -> some View {
-        serverChoiceCard(srv, selected: selected, idPrefix: "settings.analysis") {
-            serverAddressDraft = AdvisorPreferences.displayAddress(srv.endpoint)
-            selectedServerID = AdvisorPreferences.normalizedLoopback(srv.endpoint) ?? srv.endpoint
-            selectedModel = AdvisorModelList.preferred(in: srv.models, keeping: selectedModel)
-        }
-    }
-
-    func serverChoiceCard(_ srv: DiscoveredServerModel, selected: Bool, idPrefix: String, onSelect: @escaping () -> Void) -> some View {
-        let name = switch srv.kind {
+    private func serverKindLabel(_ kind: String) -> String {
+        switch kind {
         case "ollama": "Ollama"
         case "mlx-agent": "mlx-agent"
         case "mlx-lm": "MLX-LM"
         default: "Local server"
         }
-        let address = AdvisorPreferences.displayAddress(srv.endpoint)
-        let count = srv.models.count
-        return Button(action: onSelect) {
-            HStack(spacing: 10) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(selected ? Color.brand : Color.secondary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(address).font(.body.monospaced())
-                    Text("\(name) · \(count) model\(count == 1 ? "" : "s")")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(name), \(address), \(count) models")
-        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
-        .accessibilityIdentifier("\(idPrefix).server.\(address)")
     }
 
     @ViewBuilder
-    private func analysisModelPicker(_ server: DiscoveredServerModel?) -> some View {
+    private func existingModelPicker(_ server: DiscoveredServerModel?) -> some View {
         if let server, !server.models.isEmpty {
             let groups = AdvisorModelList.ordered(server.models)
             Picker("Model", selection: $selectedModel) {
@@ -180,46 +186,66 @@ extension SettingsView {
                 ForEach(groups.other, id: \.self) { Text($0).tag($0) }
             }
             .pickerStyle(.menu)
-            .accessibilityIdentifier("settings.analysis.model")
+            .accessibilityIdentifier("settings.localModel.model")
             if !selectedModel.isEmpty && !server.models.contains(selectedModel) {
                 Text("This model is no longer available. Choose another model.")
                     .font(.caption).foregroundStyle(Color.warn)
             }
             if !selectedModel.isEmpty, !AdvisorModelList.isChat(selectedModel) {
-                Text("This model does not write. Analysis needs a chat model, not an embedding or speech model.")
+                Text("This model does not write. Analysis and chat need a chat model, not an embedding or speech model.")
                     .font(.caption).foregroundStyle(Color.warn)
                     .fixedSize(horizontal: false, vertical: true)
             }
         } else {
             TextField("Model", text: $selectedModel, prompt: Text("model name"))
-                .accessibilityIdentifier("settings.analysis.model")
+                .accessibilityIdentifier("settings.localModel.model")
         }
     }
 
-    private var analysisSections: some View {
+    private var localModelSections: some View {
         let discovery = setup.advisorDiscovery
         let endpoint = AdvisorPreferences.normalizedLoopback(serverAddressDraft)
-        let selectedServer = discovery.servers.first { AdvisorPreferences.normalizedLoopback($0.endpoint) == endpoint }
+        let selectedServer = endpoint.flatMap { ep in
+            discovery.servers.first { AdvisorPreferences.normalizedLoopback($0.endpoint) == ep }
+        }
+        let showsCustomAddress = editingCustomServer || selectedServer == nil
+        let cleanModel = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanManagedModel = selectedManagedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasValidExisting = endpoint != nil && !cleanModel.isEmpty && (selectedServer?.models.isEmpty != false || selectedServer?.models.contains(cleanModel) == true)
+        let chatUnapplied = advisorMode == .existing && endpoint != nil && (endpoint != AdvisorPreferences.normalizedLoopback(setup.systemAgentEndpoint) || cleanModel != setup.systemAgentModel)
+        let canApplyConfig = advisorMode == .managed
+            ? (!discovery.managedModels.isEmpty && analysisUnapplied)
+            : (hasValidExisting && (analysisUnapplied || chatUnapplied || (!setup.advisorEnabled && !setup.systemAgentEnabled)))
+        let isConfigured = setup.advisorEnabled || setup.systemAgentEnabled
+        let status = localModelStanding
+
         return Group {
-            Section("Analysis model") {
-                Text("Secure Agent uses a local model to analyze flags and write incident reports. Choose its model separately from chat. Analysis never changes enforcement.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Picker("Model source", selection: $advisorMode) {
-                    Text("Managed local model").tag(SetupManager.AdvisorMode.managed)
-                    Text("Use my existing server").tag(SetupManager.AdvisorMode.existing)
-                }
-                .pickerStyle(.radioGroup)
+            Section {
+                SettingsStatusCard(
+                    symbol: status.symbol,
+                    tint: status.tint,
+                    headline: status.headline,
+                    detail: status.detail
+                )
             }
 
-            if advisorMode == .managed {
-                Section("Managed model") {
-                    Button(setup.modelRuntimeInstalling ? "Installing runtime…" : "Install private model runtime") {
-                        Task { await setup.installModelRuntime() }
+            if !isConfigured, let rec = discovery.recommended {
+                Section("Recommended for this Mac") {
+                    if let m = discovery.machine {
+                        Text(m.summary).font(.caption).foregroundStyle(.secondary)
                     }
-                    .disabled(setup.modelRuntimeInstalling)
-                    if !setup.modelRuntimeInstallStatus.isEmpty {
-                        Text(setup.modelRuntimeInstallStatus).font(.caption).foregroundStyle(.secondary)
-                    }
+                    recommendationRow(rec, prominent: true)
+                }
+            }
+
+            Section("Model & server") {
+                Picker("Model source", selection: $advisorMode) {
+                    Text("Managed local runtime").tag(SetupManager.AdvisorMode.managed)
+                    Text("Use my existing server").tag(SetupManager.AdvisorMode.existing)
+                }
+                .pickerStyle(.menu)
+
+                if advisorMode == .managed {
                     if discovery.managedModels.isEmpty {
                         Text("Daemon discovery unavailable — restart the app to refresh.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -228,107 +254,234 @@ extension SettingsView {
                             ForEach(discovery.managedModels, id: \.self) { Text($0).tag($0) }
                         }
                         .pickerStyle(.menu)
-                        Text("Managed analysis uses mlx-agent over a private connection. Prepare the selected model locally before enabling analysis; this path does not download weights.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
-                }
-            } else {
-                Section("Existing server") {
-                    if discovery.servers.isEmpty {
-                        Text("No server answered on the usual Ollama, mlx-agent, MLX-LM, LM Studio, or custom ports. Enter an address on this Mac, or start one and recheck.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text(discovery.servers.count == 1
-                             ? "This server was found on this Mac. Choose it, or edit the address to use a different one."
-                             : "Choose a server found on this Mac, or edit the address.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        ForEach(discovery.servers) { srv in
-                            serverChoice(srv, selected: AdvisorPreferences.normalizedLoopback(srv.endpoint) == endpoint)
+                    HStack(spacing: 10) {
+                        Button(setup.modelRuntimeInstalling ? "Installing runtime…" : "Install private model runtime") {
+                            Task { await setup.installModelRuntime() }
+                        }
+                        .disabled(setup.modelRuntimeInstalling)
+                        if analysisUnapplied {
+                            Button("Apply model") {
+                                setup.setAdvisorConfig(
+                                    mode: .managed,
+                                    endpoint: nil,
+                                    model: cleanManagedModel.isEmpty ? (discovery.managedModels.first ?? "") : cleanManagedModel
+                                )
+                            }
+                            .disabled(discovery.managedModels.isEmpty)
                         }
                     }
-                    TextField("Address", text: $serverAddressDraft, prompt: Text("127.0.0.1:11434"))
-                        .onChange(of: serverAddressDraft) { _, value in
-                            selectedServerID = AdvisorPreferences.normalizedLoopback(value) ?? ""
-                        }
-                        .accessibilityIdentifier("settings.analysis.address")
-                    if !serverAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, endpoint == nil {
-                        Text("Use a loopback address on this Mac, such as 127.0.0.1:11434.")
-                            .font(.caption).foregroundStyle(Color.warn)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if !setup.modelRuntimeInstallStatus.isEmpty {
+                        Text(setup.modelRuntimeInstallStatus).font(.caption).foregroundStyle(.secondary)
                     }
-                    analysisModelPicker(selectedServer)
-                    Button("Recheck servers") { Task { await setup.refreshState() } }
+                } else {
+                    if !discovery.servers.isEmpty {
+                        Picker("Server", selection: Binding(
+                            get: { showsCustomAddress ? Self.customServerTag : (endpoint ?? Self.customServerTag) },
+                            set: { value in
+                                if value == Self.customServerTag {
+                                    editingCustomServer = true
+                                } else if let srv = discovery.servers.first(where: { AdvisorPreferences.normalizedLoopback($0.endpoint) == value }) {
+                                    editingCustomServer = false
+                                    serverAddressDraft = AdvisorPreferences.displayAddress(srv.endpoint)
+                                    selectedModel = AdvisorModelList.preferred(in: srv.models, keeping: selectedModel)
+                                }
+                            }
+                        )) {
+                            ForEach(discovery.servers) { srv in
+                                let ep = AdvisorPreferences.normalizedLoopback(srv.endpoint) ?? srv.endpoint
+                                let addr = AdvisorPreferences.displayAddress(srv.endpoint)
+                                let count = srv.models.count
+                                Text("\(serverKindLabel(srv.kind)) (\(addr) · \(count) model\(count == 1 ? "" : "s"))")
+                                    .tag(ep)
+                            }
+                            Divider()
+                            Text("Custom address…").tag(Self.customServerTag)
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("settings.localModel.server")
+                    }
+                    if showsCustomAddress {
+                        TextField("Address", text: $serverAddressDraft, prompt: Text("127.0.0.1:11434"))
+                            .accessibilityIdentifier("settings.localModel.address")
+                        if !serverAddressDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, endpoint == nil {
+                            Text("Use a loopback address on this Mac, such as 127.0.0.1:11434.")
+                                .font(.caption).foregroundStyle(Color.warn)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    existingModelPicker(selectedServer)
+                    HStack(spacing: 10) {
+                        Button("Apply server & model") {
+                            applySharedExistingConfig(endpoint: endpoint, model: cleanModel)
+                        }
+                        .disabled(!canApplyConfig)
+                        Button("Recheck servers") { Task { await setup.refreshState() } }
+                    }
                 }
             }
 
-            Section("Automatic analysis") {
-                let standing = analysisStatus
-                SettingsStatusCard(symbol: standing.symbol, tint: analysisTint(standing.kind),
-                                   headline: standing.headline, detail: standing.detail)
-                let modelName = selectedModel.trimmingCharacters(in: .whitespacesAndNewlines)
-                let canEnable = advisorMode == .managed
-                    ? !discovery.managedModels.isEmpty
-                    : endpoint != nil && !modelName.isEmpty && (selectedServer?.models.isEmpty != false || selectedServer?.models.contains(modelName) == true)
-                Button(setup.advisorEnabled ? "Apply configuration" : "Enable automatic analysis") {
-                    switch advisorMode {
-                    case .managed:
-                        setup.setAdvisorConfig(mode: .managed, endpoint: nil,
-                                               model: selectedManagedModel.isEmpty ? (discovery.managedModels.first ?? "") : selectedManagedModel)
-                    case .existing:
-                        if let endpoint {
-                            setup.setAdvisorConfig(mode: .existing, endpoint: endpoint, model: modelName)
+            Section("Features") {
+                Toggle(isOn: Binding(
+                    get: { setup.advisorEnabled },
+                    set: { enabled in
+                        if enabled {
+                            enableAdvisorWithCurrentSelection(managedModels: discovery.managedModels, endpoint: endpoint, model: cleanModel)
+                        } else {
+                            setup.setAdvisorEnabled(false)
                         }
                     }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Automatic analysis")
+                        Text("Triages flags, writes incident narratives, and evaluates guard prompts. Never changes enforcement.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                .disabled(!canEnable)
-                if setup.advisorEnabled {
-                    Button("Disable automatic analysis") { setup.setAdvisorEnabled(false) }
+                .disabled(!setup.advisorEnabled && (advisorMode == .managed ? discovery.managedModels.isEmpty : !hasValidExisting))
+
+                Toggle(isOn: Binding(
+                    get: { setup.systemAgentEnabled },
+                    set: { setup.setSystemAgentEnabled($0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Chat")
+                        Text("Interactive security chat in the web console. Shell commands require your confirmation.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+
+                if setup.systemAgentEnabled {
+                    Button("Open Live console") { state.openDashboard(tab: "home") }
+                        .disabled(state.dashboardUnavailableReason != nil)
+                }
+
+                Toggle(isOn: Binding(
+                    get: { setup.systemAgentAutoReview },
+                    set: { setup.setSystemAgentAutoReview($0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Automatic finding review")
+                        Text(setup.systemAgentEnabled
+                             ? "Reviews new unacknowledged findings on a schedule and saves recommendations."
+                             : "Turn on Chat above to enable automatic finding review.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!setup.systemAgentEnabled)
+
+                if setup.systemAgentEnabled && setup.systemAgentAutoReview {
+                    Button("Open Agent review queue") { state.openDashboard(tab: "agent/queue") }
+                        .disabled(state.dashboardUnavailableReason != nil)
+                }
+
                 if let note = setup.advisorNote {
                     Text(note).font(.caption).foregroundStyle(.secondary)
                 }
             }
 
             Section {
-                DisclosureGroup("Advisor tools and diagnostics", isExpanded: $advisorOptionsExpanded) {
-                    Text("Reviews start fresh with bounded context and read-only evidence tools. Tool calls never execute commands or change protection.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    AdvisorOptionsView()
-                }
-            }
+                DisclosureGroup("Finding review options", isExpanded: $reviewOptionsExpanded) {
+                    Picker("Minimum detector severity", selection: Binding(
+                        get: { setup.autoReviewPolicy.minimumSeverity },
+                        set: { setup.setAutoReviewMinimumSeverity($0) }
+                    )) {
+                        Text("Informational and above (1+)").tag(1)
+                        Text("Warning and above (2+, default)").tag(2)
+                        Text("Critical only (3)").tag(3)
+                    }
+                    .disabled(!setup.autoReviewPolicyAvailable)
 
-            if let recs = discovery.recommendations, !recs.isEmpty {
-                Section {
-                    DisclosureGroup("Recommended for this Mac", isExpanded: $recommendationsExpanded) {
+                    DisclosureGroup("Finding types (\(Self.autoReviewRules.filter { !setup.autoReviewPolicy.excludedRules.contains($0.id) }.count) of \(Self.autoReviewRules.count) included)") {
+                        ForEach(Self.autoReviewRules, id: \.id) { rule in
+                            Toggle(rule.label, isOn: Binding(
+                                get: { !setup.autoReviewPolicy.excludedRules.contains(rule.id) },
+                                set: { setup.setAutoReviewRule(rule.id, included: $0) }
+                            ))
+                        }
+                    }
+                    .disabled(!setup.autoReviewPolicyAvailable)
+
+                    Text("A batch waits 2 minutes after its first finding and runs at least 10 minutes apart (up to 10 findings). Repeats grouped into an existing finding do not trigger another review.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                if let recs = discovery.recommendations, !recs.isEmpty, (isConfigured || recs.count > 1) {
+                    DisclosureGroup("All recommended models", isExpanded: $recommendationsExpanded) {
                         if let m = discovery.machine {
                             Text(m.summary).font(.caption).foregroundStyle(.secondary)
                         }
                         ForEach(Array(recs.prefix(4))) { r in
-                            HStack(alignment: .firstTextBaseline) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 6) {
-                                        Text(r.label).font(.callout.weight(r.recommended == true ? .semibold : .regular))
-                                        if r.recommended == true {
-                                            Text("Recommended").font(.caption2.weight(.semibold))
-                                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                                .background(Capsule().fill(Color.accentColor.opacity(0.18)))
-                                        }
-                                    }
-                                    Text((r.source == "installed" ? "On your server · " : "Managed · ") + r.note)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                Spacer()
-                                Button("Use") { useRecommendation(r) }
-                                    .disabled(r.fit == "too-big")
-                                    .accessibilityLabel("Use \(r.label) for analysis")
-                            }
+                            recommendationRow(r, prominent: false)
                         }
                     }
                 }
+
+                DisclosureGroup("Advanced & diagnostics", isExpanded: $advisorOptionsExpanded) {
+                    Text("Reviews start fresh with bounded context and read-only evidence tools. Tool calls never execute commands or change protection.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    AdvisorOptionsView()
+                    Divider()
+                    Toggle("System agent debug logging", isOn: Binding(
+                        get: { setup.systemAgentDebug },
+                        set: { setup.setSystemAgentDebug($0) }
+                    ))
+                    Text("Logs include tool names, sizes and timings. Prompts, evidence, arguments and replies are excluded.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Open daemon log") { setup.openSystemAgentLog() }
+                }
+            }
+        }
+    }
+
+    private func recommendationRow(_ r: ModelRecommendationModel, prominent: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(r.label).font(.callout.weight(r.recommended == true ? .semibold : .regular))
+                    if r.recommended == true {
+                        Text("Recommended").font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Capsule().fill(Color.brand.opacity(0.18)))
+                    }
+                }
+                Text((r.source == "installed" ? "On your server · " : "Managed · ") + r.note)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if prominent {
+                Button("Use recommended") { useRecommendation(r) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(r.fit == "too-big")
+                    .accessibilityLabel("Use \(r.label) for local model")
+                    .accessibilityIdentifier("settings.localModel.useRecommended")
+            } else {
+                Button("Use") { useRecommendation(r) }
+                    .disabled(r.fit == "too-big")
+                    .accessibilityLabel("Use \(r.label) for local model")
+            }
+        }
+    }
+
+    private func applySharedExistingConfig(endpoint: String?, model: String) {
+        guard let endpoint else { return }
+        setup.setSystemAgentConfig(endpoint: endpoint, model: model)
+        if setup.advisorEnabled {
+            setup.setAdvisorConfig(mode: .existing, endpoint: endpoint, model: model)
+        }
+    }
+
+    private func enableAdvisorWithCurrentSelection(managedModels: [String], endpoint: String?, model: String) {
+        switch advisorMode {
+        case .managed:
+            let selected = selectedManagedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            setup.setAdvisorConfig(mode: .managed, endpoint: nil, model: selected.isEmpty ? (managedModels.first ?? "") : selected)
+        case .existing:
+            if let endpoint {
+                setup.setAdvisorConfig(mode: .existing, endpoint: endpoint, model: model)
+            } else {
+                setup.setAdvisorEnabled(true)
             }
         }
     }

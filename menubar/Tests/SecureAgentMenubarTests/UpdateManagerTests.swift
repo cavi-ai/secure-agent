@@ -112,6 +112,12 @@ final class UpdateManagerTests: XCTestCase {
         }
         XCTAssertFalse(try UpdateManager.runningDesignatedRequirement().isEmpty)
     }
+
+    func testLastCheckedTextFormatsIdleAndTimestamp() {
+        XCTAssertEqual(UpdateManager.lastCheckedText(for: nil), "Not checked yet")
+        let sample = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertTrue(UpdateManager.lastCheckedText(for: sample).hasPrefix("Last checked "))
+    }
 }
 
 final class UpdateFeedTests: XCTestCase {
@@ -128,6 +134,7 @@ final class UpdateFeedTests: XCTestCase {
 
         XCTAssertEqual(manager.state, .available("v1.9.0"))
         XCTAssertEqual(manager.availableVersion, "v1.9.0")
+        XCTAssertNotNil(manager.lastCheckedAt)
     }
 }
 

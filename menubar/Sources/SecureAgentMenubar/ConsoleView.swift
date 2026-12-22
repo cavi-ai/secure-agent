@@ -22,7 +22,6 @@ struct ConsoleView: View {
     /// "what is running" without becoming a list.
     private let maxSessionCards = 3
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var confirmKillTarget: (pid: Int32, startedAt: String, title: String)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -37,18 +36,16 @@ struct ConsoleView: View {
             footer
         }
         .frame(width: 340)
-        .background(Color.appSurface)
-        .preferredColorScheme(.dark)
         .confirmationDialog(
             "Terminate session?",
-            isPresented: Binding(get: { confirmKillTarget != nil }, set: { if !$0 { confirmKillTarget = nil } }),
+            isPresented: Binding(get: { state.terminateConfirmation != nil }, set: { if !$0 { state.terminateConfirmation = nil } }),
             titleVisibility: .visible,
-            presenting: confirmKillTarget
+            presenting: state.terminateConfirmation
         ) { target in
             Button("Terminate session", role: .destructive) {
-                state.kill(pid: target.pid, startedAt: target.startedAt)
+                state.confirmTerminate(target)
             }
-            Button("Cancel", role: .cancel) { confirmKillTarget = nil }
+            Button("Cancel", role: .cancel) { state.terminateConfirmation = nil }
         } message: { target in
             Text("Send a terminate signal to \(target.title) and its child processes?")
         }
@@ -65,33 +62,105 @@ struct ConsoleView: View {
             }
             if showsHero { hero }
             if let pending = state.pendingGuard, state.connected { guardDecisionCard(pending) }
-            if let notice = state.guardRequestNotice { Text(notice).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if let notice = state.guardRequestNotice { Text(notice).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if let result = state.guardResult { guardResultCard(result) }
             if let result = actionResultModel { actionResultCard(result) }
             if !state.agentRoots.isEmpty { sessionCards }
-            if let incident = state.incidents.first(where: { $0.remediation?.steps.contains { $0.status == "reported" } == true }), let remediation = incident.remediation {
+            if let item = activeRemediation {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Incident remediation · \(incident.agent)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(remediation.summary).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
-                    Button("Review remediation") { state.openDashboard(destination: .incident(id: incident.id, sessionID: incident.sessionId)) }.font(.system(size: 11))
+                    Text("Incident remediation · \(item.incident.agent)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(item.remediation.summary).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    Button("Review remediation") { state.openDashboard(destination: .incident(id: item.incident.id, sessionID: item.incident.sessionId)) }.font(.subheadline)
                 }
             }
             if let result = state.resources?.interventions?.last {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Last resource action").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(result.summary).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
-                    if let error = result.error { Text(error).font(.system(size: 10)).foregroundStyle(Color.warn) }
-                    Text("Observed effects do not establish recovery or task completion.").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text("Last resource action").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(result.summary).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    if let error = result.error { Text(error).font(.subheadline).foregroundStyle(Color.warn) }
                 }
+                .help("Observed effects do not establish recovery or task completion.")
+            }
+            if let clear = allClearModel {
+                allClearBlock(clear)
             }
         }
+    }
+
+    private var activeRemediation: (incident: IncidentReportModel, remediation: IncidentRemediationModel)? {
+        guard let incident = state.incidents.first(where: { $0.remediation?.steps.contains { $0.status == "reported" } == true }),
+              let remediation = incident.remediation else { return nil }
+        return (incident, remediation)
+    }
+
+    struct AllClearModel: Equatable {
+        let title: String
+        let statusLine: String
+    }
+
+    var allClearModel: AllClearModel? {
+        guard state.connected, !state.isPaused, !showsHero,
+              state.pendingGuard == nil,
+              state.agentRoots.isEmpty,
+              state.lastError == nil,
+              state.advisorNotice == nil,
+              state.abandonedCollectors?.isEmpty != false,
+              state.guardRequestNotice == nil,
+              state.guardResult == nil,
+              actionResultModel == nil,
+              activeRemediation == nil,
+              state.resources?.interventions?.last == nil else {
+            return nil
+        }
+        return AllClearModel(
+            title: "No pending decisions",
+            statusLine: Self.allClearStatusLine(
+                agentCount: state.activeAgentCount,
+                isEnforcing: state.isEnforcing,
+                lastRefreshedAt: state.lastRefreshedAt
+            )
+        )
+    }
+
+    static func allClearStatusLine(agentCount: Int, isEnforcing: Bool, lastRefreshedAt: Date?, now: Date = Date()) -> String {
+        let monitored = "\(agentCount) agent\(agentCount == 1 ? "" : "s") monitored · firewall \(isEnforcing ? "enforcing" : "monitoring")"
+        guard let lastRefreshedAt else { return monitored }
+        let age = relativeTime(from: lastRefreshedAt, now: now)
+        let refreshLabel = age == "now" ? "updated just now" : "updated \(age) ago"
+        return "\(monitored) · \(refreshLabel)"
+    }
+
+    private func allClearBlock(_ model: AllClearModel) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Color.ok)
+                .frame(width: 34, height: 34)
+                .background(Color.ok.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.title)
+                    .font(.callout.weight(.semibold))
+                Text(model.statusLine)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ok.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .help("No pending decisions or active alerts. Zero queued items is not a safety verdict.")
     }
 
     /// A shared banner row: icon, message, optional action.
     private func banner(_ message: String, icon: String, tint: Color) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: icon).font(.system(size: 11)).foregroundStyle(tint)
-            Text(message).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(message).font(.subheadline).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(10)
@@ -111,10 +180,10 @@ struct ConsoleView: View {
                         .font(.system(size: 11)).foregroundStyle(Color.warn)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(h.name) collector stopped — \(h.lastError ?? "repeated failures")")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(esloggerHint(for: h))
-                            .font(.system(size: 10)).foregroundStyle(.tertiary)
+                            .font(.subheadline).foregroundStyle(.tertiary)
                     }
                     Spacer(minLength: 0)
                     if h.name == "eslogger" {
@@ -122,12 +191,12 @@ struct ConsoleView: View {
                         // menu bar app cannot help. The fix lives on the
                         // Setup & Permissions card (install/repair/grant).
                         Button { OnboardingWindowController.shared.show() } label: {
-                            Text("Fix").font(.system(size: 10, weight: .semibold))
+                            Text("Fix").font(.subheadline.weight(.semibold))
                         }
                         .buttonStyle(.bordered).controlSize(.mini).tint(Color.brand)
                     } else {
                         Button { DaemonSupervisor.shared.restart(); state.refresh() } label: {
-                            Text("Retry").font(.system(size: 10, weight: .semibold))
+                            Text("Retry").font(.subheadline.weight(.semibold))
                         }
                         .buttonStyle(.bordered).controlSize(.mini).tint(Color.brand)
                     }
@@ -157,7 +226,7 @@ struct ConsoleView: View {
             Image(systemName: "brain")
                 .font(.system(size: 11)).foregroundStyle(Color.brand)
             Text(notice)
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button { state.clearAdvisorNotice() } label: {
@@ -227,8 +296,8 @@ struct ConsoleView: View {
                     .background(m.color.opacity(0.14))
                     .clipShape(RoundedRectangle(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(m.title).font(.system(size: 14, weight: .bold))
-                    Text(m.subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(m.title).font(.title3.weight(.bold))
+                    Text(m.subtitle).font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -241,23 +310,22 @@ struct ConsoleView: View {
                             Text(bucket.kind == "monitoring"
                                  ? "\(bucket.title): \(bucket.count + bucket.coverageCount) current problem\(bucket.count + bucket.coverageCount == 1 ? "" : "s")"
                                  : "\(bucket.title): \(bucket.count) queued")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.subheadline.weight(.semibold))
                             if let first = bucket.first {
-                                Text(first.title).font(.system(size: 11)).foregroundStyle(.secondary)
+                                Text(first.title).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }.fixedSize(horizontal: false, vertical: true)
                     }
                     Button("Review attention in console") { state.openDashboard(tab: "home") }
                         .buttonStyle(.bordered).controlSize(.small)
-                    Text("Zero queued items is not a safety verdict.")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .help("Zero queued items is not a safety verdict.")
                 }
             }
             if let flag = m.flag {
                 heroFlagBlock(flag, lines: m.flagLines, action: m.action, label: m.buttonLabel)
             } else if let item = m.item {
                 ForEach(Array(m.flagLines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(line).font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Button("Open in console") {
@@ -282,14 +350,11 @@ struct ConsoleView: View {
         return VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                 Text(line)
-                    .font(.system(size: i == 0 ? 12 : 11, weight: i == 0 ? .semibold : .regular))
+                    .font(i == 0 ? .callout.weight(.semibold) : .subheadline)
                     .foregroundStyle(i == 0 ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let action, let label, state.connected {
-                Text(Self.actionHelp(action))
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Button {
                     switch action {
                     case .perform(let a):
@@ -298,7 +363,7 @@ struct ConsoleView: View {
                         state.openDashboard(destination: .flag(id: flag.id, sessionID: flag.sessionId))
                     }
                 } label: {
-                    Text(label).font(.system(size: 11, weight: .semibold))
+                    Text(label).font(.subheadline.weight(.semibold))
                         .lineLimit(2).multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -308,7 +373,7 @@ struct ConsoleView: View {
             }
             if case .perform = action {
                 Button { state.openDashboard(destination: .flag(id: flag.id, sessionID: flag.sessionId)) } label: {
-                    Text("Open console").font(.system(size: 10)).foregroundStyle(Color.brand)
+                    Text("Open console").font(.subheadline).foregroundStyle(Color.brand)
                 }
                 .buttonStyle(.plain)
             }
@@ -366,30 +431,34 @@ struct ConsoleView: View {
     private func actionResultCard(_ result: ActionResultModel) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top) {
-                Text(result.heading).font(.system(size: 11, weight: .semibold)).foregroundStyle(result.color)
+                Text(result.heading).font(.subheadline.weight(.semibold)).foregroundStyle(result.color)
                 Spacer(minLength: 0)
                 if result.canDismiss {
                     Button { state.dismissInPlaceResult() } label: {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .frame(minWidth: 22, minHeight: 22)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .accessibilityLabel("Close action result")
+                    .help("Close action result")
                 }
             }
-            Text(result.findingTitle).font(.system(size: 11, weight: .semibold))
-            Text(result.actionLabel).font(.system(size: 11))
-            if result.detail != result.actionLabel { Text(result.detail).font(.system(size: 11)) }
+            Text(result.findingTitle).font(.subheadline.weight(.semibold))
+            Text(result.actionLabel).font(.subheadline)
+            if result.detail != result.actionLabel { Text(result.detail).font(.subheadline) }
             if !result.evidenceLines.isEmpty {
-                Text("Evidence before this action").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                Text("Evidence before this action").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(Array(result.evidenceLines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(line).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             if state.connected {
                 Button("View finding") {
                     state.openDashboard(destination: .flag(id: result.flagID, sessionID: result.sessionID))
                 }
-                .buttonStyle(.plain).font(.system(size: 10)).foregroundStyle(Color.brand)
+                .buttonStyle(.plain).font(.subheadline).foregroundStyle(Color.brand)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -469,15 +538,15 @@ struct ConsoleView: View {
 
     private func guardResultCard(_ result: GuardDecisionResult) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(result.title).font(.system(size: 12, weight: .semibold))
-            Text("\(result.request.verdict) · \(result.request.scope)").font(.system(size: 11))
-            Text(result.detail).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(result.title).font(.callout.weight(.semibold))
+            Text("\(result.request.verdict) · \(result.request.scope)").font(.subheadline)
+            Text(result.detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Open session") {
                     state.openDashboard(tab: "sessions", destination: result.sessionID.flatMap { $0.isEmpty ? nil : .session($0) })
                 }.help("Open the session and choose Results to inspect recorded answers and linked permissions")
                 Button("Dismiss") { state.dismissGuardResult() }
-            }.font(.system(size: 11))
+            }.font(.subheadline)
         }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.secondary.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 8))
     }
@@ -493,22 +562,19 @@ struct ConsoleView: View {
                     .font(.system(size: 12)).foregroundStyle(Color.warn)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(Self.guardPromptHeadline(p))
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Text(Self.guardPromptDetail(p))
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Text("Once answers only this request. Inspection leaves it unanswered; its timeout continues.")
-                .font(.system(size: 10)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             if let advice = p.advisor {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: Self.advisorSymbol(advice.recommendation))
                         .font(.system(size: 10)).foregroundStyle(Self.advisorColor(advice.recommendation))
                     Text("Advisor interpretation: \(advice.rationale)")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(6)
@@ -517,8 +583,9 @@ struct ConsoleView: View {
             }
             HStack(spacing: 6) {
                 Button { Task { await state.resolvePendingGuard(id: p.id, verdict: "allow", scope: "once") } } label: {
-                    Text("Allow Once").font(.system(size: 11, weight: .semibold))
+                    Text("Allow Once").font(.subheadline.weight(.semibold))
                 }.buttonStyle(.bordered).controlSize(.small).tint(.brand)
+                    .help("Once answers only this request.")
 				if let scopes = p.availableScopes, scopes.contains(where: { $0.kind != "once" }) {
 					Menu("Future access") {
 						ForEach(scopes.filter { $0.kind != "once" }) { choice in
@@ -529,13 +596,13 @@ struct ConsoleView: View {
 					}.controlSize(.small)
 				}
                 Button { Task { await state.resolvePendingGuard(id: p.id, verdict: "deny", scope: "once") } } label: {
-                    Text("Deny").font(.system(size: 11, weight: .semibold))
+                    Text("Deny").font(.subheadline.weight(.semibold))
                 }.buttonStyle(.borderedProminent).controlSize(.small).tint(.bad)
             }
             Button("Inspect session") { state.inspectPendingGuard(id: p.id) }
-                .font(.system(size: 11)).buttonStyle(.bordered).controlSize(.small)
+                .font(.subheadline).buttonStyle(.bordered).controlSize(.small)
                 .disabled(p.sessionID?.isEmpty != false || state.dashboardUnavailableReason != nil)
-                .help(p.sessionID?.isEmpty == false ? state.dashboardUnavailableReason ?? "Open this session without answering" : "Session identity unavailable")
+                .help(p.sessionID?.isEmpty == false ? state.dashboardUnavailableReason ?? "Open this session without answering; its timeout continues." : "Session identity unavailable")
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -558,7 +625,7 @@ struct ConsoleView: View {
             if summary.overflowCount > 0 {
                 Button { state.openDashboard(tab: "sessions") } label: {
                     Text("+ \(summary.overflowCount) more — open the console")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
                         .contentShape(Rectangle())
                 }
@@ -583,7 +650,7 @@ struct ConsoleView: View {
         let agent = row.agent
         let rss = row.familyRSSBytes.flatMap(ByteCount.short)
         let seen = relativeTime(row.familyLastSeenAt ?? agent.lastSeenAt ?? "")
-        let working = seen?.hasSuffix("s") ?? false
+        let working = Self.isWorkingRelativeTime(seen)
         return HStack(spacing: 8) {
             Button { state.openDashboard(tab: "sessions", destination: ConsoleDestination.session(for: agent)) } label: {
                 HStack(spacing: 8) {
@@ -591,18 +658,18 @@ struct ConsoleView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 5) {
                             Text(agent.cardTitle)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.callout.weight(.semibold))
                                 .lineLimit(1).truncationMode(.middle)
                             HeartbeatDot(active: working)
                         }
                         HStack(spacing: 6) {
-                            Text(agent.name).font(.system(size: 9)).foregroundStyle(.secondary)
+                            Text(agent.name).font(.subheadline).foregroundStyle(.secondary)
                             if !agent.repoBranch.isEmpty {
-                                Text(agent.repoBranch).font(.system(size: 9, design: .monospaced)).foregroundStyle(.tertiary)
+                                Text(agent.repoBranch).font(.system(.subheadline, design: .monospaced)).foregroundStyle(.tertiary)
                                     .lineLimit(1).truncationMode(.middle)
                             }
-                            if let seen { Text(seen).font(.system(size: 9, design: .monospaced)).foregroundStyle(working ? Color.ok : Color.tertiaryText) }
-                            if let rss { Text(rss).font(.system(size: 9, design: .monospaced)).foregroundStyle(.tertiary) }
+                            if let seen { Text(seen).font(.system(.subheadline, design: .monospaced)).foregroundStyle(working ? Color.ok : Color.tertiaryText) }
+                            if let rss { Text(rss).font(.system(.subheadline, design: .monospaced)).foregroundStyle(.tertiary) }
                             if agent.isOrphanLike {
                                 Image(systemName: "questionmark.square").font(.system(size: 8)).foregroundStyle(Color.warn)
                                     .help("parent already exited")
@@ -619,11 +686,11 @@ struct ConsoleView: View {
             let canIdentifyProcess = agent.startedAt?.isEmpty == false
             Button {
                 if let startedAt = agent.startedAt, !startedAt.isEmpty {
-                    confirmKillTarget = (agent.pid, startedAt, agent.cardTitle)
+                    state.requestTerminate(TerminateTarget(pid: agent.pid, startedAt: startedAt, title: agent.cardTitle))
                 }
             } label: {
-                Image(systemName: "power")
-                    .font(.system(size: 10, weight: .semibold))
+                Image(systemName: "stop.circle")
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.bad)
                     .frame(minWidth: 24, minHeight: 24)
                     .contentShape(Rectangle())
@@ -645,25 +712,27 @@ struct ConsoleView: View {
         HStack(spacing: 10) {
             AppBrandMark(size: 38)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Secure Agent").font(.system(size: 15, weight: .semibold))
+                Text("Secure Agent").font(.title3.weight(.semibold))
                 HStack(spacing: 5) {
                     Circle().fill(state.connected ? Color.ok : Color.bad).frame(width: 6, height: 6)
-                    Text(state.statusText).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(state.statusText).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             Spacer()
             if state.connected {
                 VStack(alignment: .trailing, spacing: 3) {
-                    if let host = state.resources?.host,
-                       let available = ByteCount.short(host.availableMemoryBytes) {
-                        Label("\(available) available · \(host.headroomScore)/100", systemImage: "gauge.with.dots.needle.33percent")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    if let host = state.resources?.host {
+                        let available = ByteCount.short(host.availableMemoryBytes)
+                        Label(Self.headroomLabel(for: host), systemImage: "gauge.with.dots.needle.33percent")
+                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .monospacedDigit()
                             .foregroundStyle(host.capacity == "critical" ? Color.bad : host.capacity == "constrained" ? Color.warn : Color.ok)
-                            .help("Machine headroom · \(host.memoryPressure) memory pressure · \(host.thermalState) thermal · agents \(ByteCount.short(host.agentMemoryBytes) ?? "unavailable") · other apps \(ByteCount.short(host.nonAgentMemoryBytes) ?? "unavailable")")
+                            .help("Machine headroom · \(available ?? "unknown") available · \(host.memoryPressure) memory pressure · \(host.thermalState) thermal · agents \(ByteCount.short(host.agentMemoryBytes) ?? "unavailable") · other apps \(ByteCount.short(host.nonAgentMemoryBytes) ?? "unavailable")")
                     }
                     if let mem = ByteCount.short(state.totalAgentMemory) {
                         Label(mem, systemImage: "memorychip")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .monospacedDigit()
                             .help("Total resident memory across all agent processes")
                     }
                 }
@@ -681,11 +750,11 @@ struct ConsoleView: View {
                 // says "Disconnected" forever with no way back.
                 HStack(spacing: 8) {
                     Label("Daemon could not stay running and was left stopped", systemImage: "exclamationmark.octagon.fill")
-                        .font(.system(size: 11)).foregroundStyle(Color.bad)
+                        .font(.subheadline).foregroundStyle(Color.bad)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button { supervisor.restart(); state.refresh() } label: {
-                        Text("Restart").font(.system(size: 11, weight: .semibold))
+                        Text("Restart").font(.subheadline.weight(.semibold))
                     }
                     .buttonStyle(.borderedProminent).tint(Color.brandAction).controlSize(.small)
                 }
@@ -696,7 +765,7 @@ struct ConsoleView: View {
             HStack(spacing: 8) {
                 Button { openAgentTapped() } label: {
                     Label("Ask Agent", systemImage: "bubble.left.and.text.bubble.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.callout.weight(.semibold))
                 }
                 .buttonStyle(.bordered).controlSize(.regular)
                 .disabled(!state.connected || state.isEnablingConsole)
@@ -713,9 +782,9 @@ struct ConsoleView: View {
                 }
                 Button { openConsoleTapped() } label: {
                     if state.isEnablingConsole {
-                        Label("Enabling…", systemImage: "hourglass").font(.system(size: 12, weight: .semibold))
+                        Label("Enabling…", systemImage: "hourglass").font(.callout.weight(.semibold))
                     } else {
-                        Label("Open console", systemImage: "square.grid.2x2").font(.system(size: 12, weight: .semibold))
+                        Label("Open console", systemImage: "square.grid.2x2").font(.callout.weight(.semibold))
                     }
                 }
                 .buttonStyle(.borderedProminent).tint(Color.brandAction).controlSize(.regular)
@@ -802,9 +871,9 @@ struct ConsoleView: View {
 
     private func sectionHeader(_ title: String, trailing: String) -> some View {
         HStack {
-            Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).kerning(0.5)
+            Text(title.uppercased()).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).kerning(0.5)
             Spacer()
-            Text(trailing).font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary)
+            Text(trailing).font(.system(.subheadline, design: .monospaced, weight: .semibold)).foregroundStyle(.secondary)
         }
     }
 
@@ -827,6 +896,23 @@ struct ConsoleView: View {
         case "deny": return "xmark.octagon"
         default: return "questionmark.circle"
         }
+    }
+
+    static func headroomLabel(for host: HostPressureModel) -> String {
+        switch host.capacity {
+        case "critical": return "Headroom \(host.headroomScore) · Critical"
+        case "constrained": return "Headroom \(host.headroomScore) · Constrained"
+        default:
+            if let available = ByteCount.short(host.availableMemoryBytes) {
+                return "\(available) · Headroom \(host.headroomScore)"
+            }
+            return "Headroom \(host.headroomScore)"
+        }
+    }
+
+    static func isWorkingRelativeTime(_ seen: String?) -> Bool {
+        guard let seen else { return false }
+        return seen == "now" || seen.hasSuffix("s")
     }
 
     static func advisorColor(_ recommendation: String) -> Color {
@@ -867,11 +953,15 @@ private struct HeartbeatDot: View {
     }
 }
 
-/// Compact relative time for session cards: "14s", "3m", "2h", "5d".
+/// Compact relative time for session cards: "now", "14s", "3m", "2h", "5d".
 func relativeTime(_ iso: String, now: Date = Date()) -> String? {
     guard let t = EventTime.parse(iso) else { return nil }
+    return relativeTime(from: t, now: now)
+}
+
+func relativeTime(from t: Date, now: Date = Date()) -> String {
     let d = Int(now.timeIntervalSince(t))
-    if d < 0 { return "now" }
+    if d <= 0 { return "now" }
     if d < 60 { return "\(d)s" }
     if d < 3600 { return "\(d / 60)m" }
     if d < 86400 { return "\(d / 3600)h" }
