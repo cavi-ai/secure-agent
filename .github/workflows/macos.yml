@@ -20,7 +20,6 @@ on:
       - "daemon/internal/wiregen/**"
       - "**/*_darwin.go"
       - "**/*_darwin_test.go"
-      - ".github/workflows/macos.yml"
   workflow_dispatch:
 
 concurrency:
