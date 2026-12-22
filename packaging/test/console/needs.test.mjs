@@ -23,7 +23,7 @@ const guardItem = { kind: 'guard', priority: 5, id: 'g1', title: 'Guard decision
 const group = (items, over = {}) => ({ key: 'session:1', label: 'repo', agent: 'codex', workspace: '/work/repo', items, ...over });
 const bars = html => {
   const [bar, menu = ''] = html.split('<details class="act-more">');
-  const labels = s => [...s.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(m => m[1].replace(/<kbd[^>]*>[\s\S]*?<\/kbd>/g, '').replace(/<[^>]+>/g, '').trim());
+  const labels = s => [...s.matchAll(/<button[^>]*>([^<]+)/g)].map(m => m[1].trim());
   return { bar: labels(bar.split('<div class="need-actions">')[1] || ''), more: labels(menu) };
 };
 // needRow: one queue item rendered as its closed row.
