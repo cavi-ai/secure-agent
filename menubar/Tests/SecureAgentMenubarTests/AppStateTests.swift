@@ -752,14 +752,14 @@ func testWorkspaceScopeBeatsRuleOverrideAndDefault() async {
         XCTAssertEqual(delivered.count, 4)
         XCTAssertEqual(delivered[0].title, "Approval timed out")
         XCTAssertEqual(delivered[0].subtitle, "Claude Code · PID 412")
-        XCTAssertEqual(delivered[0].body, "Blocked Read for Claude Code (.env) — no response before deadline.")
+        XCTAssertEqual(delivered[0].body, "Blocked Read for Claude Code — no response before deadline.")
 
         XCTAssertEqual(delivered[1].title, "Approval queue full")
         XCTAssertNil(delivered[1].subtitle)
         XCTAssertEqual(delivered[1].body, "Blocked Bash for Codex — clear pending prompts in Secure Agent.")
 
         XCTAssertEqual(delivered[2].title, "Approval timed out")
-        XCTAssertEqual(delivered[2].body, "Blocked Write for grok-build (secret.txt) — no response before deadline.")
+        XCTAssertEqual(delivered[2].body, "Blocked Write for Grok Build — no response before deadline.")
 
         XCTAssertEqual(delivered[3].title, "Approval queue full")
         XCTAssertEqual(delivered[3].body, "Blocked Bash for OpenClaw — clear pending prompts in Secure Agent.")

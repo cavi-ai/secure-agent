@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 )
 
@@ -31,7 +32,8 @@ func scopeSession(q interface{ QueryRow(string, ...any) *sql.Row }, g model.Deci
 	var root int32
 	err := q.QueryRow(`SELECT harness,workspace,status,root_pid,root_started_at FROM sessions WHERE id=?`, g.SessionID).Scan(&harness, &workspace, &status, &root, &started)
 	at, e := time.Parse(time.RFC3339Nano, started)
-	return err == nil && e == nil && !at.IsZero() && root > 0 && (status == model.SessionActive || status == model.SessionIdle) && harness == g.Agent && workspace == g.Workspace
+	return err == nil && e == nil && !at.IsZero() && root > 0 && (status == model.SessionActive || status == model.SessionIdle) &&
+		config.CanonicalAgentName(harness) == config.CanonicalAgentName(g.Agent) && workspace == g.Workspace
 }
 
 func insertDecisionScope(tx *sql.Tx, g model.DecisionScope) error {
@@ -122,7 +124,8 @@ func (s *Store) MatchDecisionScopes(requests []model.DecisionScope) bool {
 	defer func() { s.noteRead("decision-scopes-match", readErr) }()
 	ctx, cancel := context.WithTimeout(context.Background(), decisionScopeReadTimeout)
 	defer cancel()
-	rows, readErr := s.db.QueryContext(ctx, `SELECT d.record_json,s.harness,s.workspace,s.status,s.root_pid,s.root_started_at FROM decision_scopes d JOIN sessions s ON s.id=? WHERE d.agent=? AND d.rule_id=? AND d.operation=?`, first.SessionID, first.Agent, first.RuleID, first.Operation)
+	agent := config.CanonicalAgentName(first.Agent)
+	rows, readErr := s.db.QueryContext(ctx, `SELECT d.record_json,s.harness,s.workspace,s.status,s.root_pid,s.root_started_at FROM decision_scopes d JOIN sessions s ON s.id=? WHERE d.agent IN (?,?) AND d.rule_id=? AND d.operation=?`, first.SessionID, agent, guardAgentAlias(agent), first.RuleID, first.Operation)
 	if readErr != nil {
 		return false
 	}
@@ -137,13 +140,15 @@ func (s *Store) MatchDecisionScopes(requests []model.DecisionScope) bool {
 			return false
 		}
 		at, e := time.Parse(time.RFC3339Nano, started)
-		if e != nil || at.IsZero() || root <= 0 || harness != first.Agent || (first.Workspace != "" && workspace != first.Workspace) || (status != model.SessionActive && status != model.SessionIdle) {
+		if e != nil || at.IsZero() || root <= 0 || config.CanonicalAgentName(harness) != agent || (first.Workspace != "" && workspace != first.Workspace) || (status != model.SessionActive && status != model.SessionIdle) {
 			return false
 		}
 		if readErr = json.Unmarshal([]byte(raw), &g); readErr != nil {
 			return false
 		}
+		g.Agent = config.CanonicalAgentName(g.Agent)
 		for i, q := range requests {
+			q.Agent = agent
 			if q.Workspace == "" && q.Operation == "read-connect" {
 				q.Workspace = workspace
 			}
@@ -235,7 +240,8 @@ func (s *Store) ExplainDecisionScope(q model.DecisionScope) string {
 	defer cancel()
 	var raw string
 	var previous model.DecisionScope
-	err := s.db.QueryRowContext(ctx, `SELECT record_json FROM decision_scopes WHERE agent=? AND rule_id=? AND json_extract(record_json,'$.resource_path')=? ORDER BY rowid DESC LIMIT 1`, q.Agent, q.RuleID, q.ResourcePath).Scan(&raw)
+	agent := config.CanonicalAgentName(q.Agent)
+	err := s.db.QueryRowContext(ctx, `SELECT record_json FROM decision_scopes WHERE agent IN (?,?) AND rule_id=? AND json_extract(record_json,'$.resource_path')=? ORDER BY rowid DESC LIMIT 1`, agent, guardAgentAlias(agent), q.RuleID, q.ResourcePath).Scan(&raw)
 	if err == sql.ErrNoRows {
 		s.noteRead("decision-scopes-explain", nil)
 		return "No saved permission covers this request."

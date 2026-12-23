@@ -59,7 +59,7 @@ if _HOOK_DIR not in sys.path:
 import capability_policy  # noqa: E402
 import daemon_client  # noqa: E402
 import instruction_scanner  # noqa: E402
-from activity_log import app_running, log_payload, redact_str
+from activity_log import app_running, detect_harness, log_payload, normalize_payload, redact_str
 from guard_rules import (  # noqa: E402
     ALLOW_VERDICT,
     SHELLS,
@@ -300,7 +300,7 @@ def allow(rule: str = "", command: str = "", event: str = "", broker: bool = Fal
     if rule:
         audit("allow", rule, command, event, broker, untrusted)
     observe_shell("allow", command, event)
-    emit({"permission": "allow"})
+    emit(_allow_payload(runtime()))
     sys.exit(0)
 
 
@@ -907,7 +907,6 @@ def _guard_query(agent, tool, path, rule_id, deadline_s, workspace="", probe_id=
 
 
 def runtime() -> str:
-    from activity_log import detect_harness
     harness = detect_harness(_PAYLOAD)
     if harness:
         return harness
@@ -926,12 +925,16 @@ def hook_inactive(socket_connected: bool = False) -> bool:
     return not app_running(socket_connected=socket_connected)
 
 
+def _allow_payload(harness: str) -> dict:
+    return {"decision": "allow", "permission": "allow"} if harness == "grok-build" else {"permission": "allow"}
+
+
 def quiet_exit() -> None:
     event = str(_PAYLOAD.get("hook_event_name") or _PAYLOAD.get("hookEventName") or _PAYLOAD.get("event") or "")
     is_post = event in ("PostToolUse", "postToolUse")
     rt = runtime()
     if not is_post and rt in ("grok-build", "cursor", "codex", "openclaw", "hermes", "opencode", "antigravity"):
-        emit({"decision": "allow", "permission": "allow"} if rt == "grok-build" else {"permission": "allow"})
+        emit(_allow_payload(rt))
     else:
         emit({})
     sys.exit(0)
@@ -941,15 +944,15 @@ def _broker_deny_messages(reason: str, rule_id: str, base_user_msg: str,
                           base_agent_msg: str, target: str) -> tuple[str, str]:
     """Return explicit user/agent denial messages for non-human broker denials."""
     if reason == "timeout":
-        user_msg = (f"Timed out after {int(PROMPT_DEADLINE_S)}s waiting for Secure Agent approval "
+        user_msg = (f"Timed out waiting for Secure Agent approval "
                     f"for {target} (no response in Secure Agent menu bar or console).")
         agent_msg = (f"TIMED OUT by Secure Agent ({rule_id}): approval prompt for {target} timed out "
-                     f"after {int(PROMPT_DEADLINE_S)}s with no response. Tell the user to open Secure Agent "
+                     "with no response. Tell the user to open Secure Agent "
                      "and retry so they can approve or deny.")
         return user_msg, agent_msg
     if reason == "queue-full":
         user_msg = f"Blocked: Secure Agent approval queue is full while requesting {target}."
-        agent_msg = (f"DENIED by Secure Agent ({rule_id}): approval queue is full (32 pending prompts). "
+        agent_msg = (f"DENIED by Secure Agent ({rule_id}): approval queue is full. "
                      "Ask the user to clear pending prompts in Secure Agent, then retry.")
         return user_msg, agent_msg
     if reason == "withdrawn":
@@ -2720,40 +2723,6 @@ DEDUP_LOCK_PRUNE_AGE_S = 120.0
 DEDUP_EVENTS = frozenset(("PreToolUse", "preToolUse", "PostToolUse", "postToolUse"))
 
 
-def normalize_payload(data: dict) -> dict:
-    """Normalize camelCase Grok Build / Cursor payload fields into canonical keys."""
-    if not isinstance(data, dict):
-        return data
-    out = dict(data)
-    if not out.get("hook_event_name"):
-        event = out.get("hookEventName") or out.get("event")
-        if event:
-            out["hook_event_name"] = event
-    if not out.get("tool_name") and out.get("toolName"):
-        out["tool_name"] = out["toolName"]
-    if out.get("tool_input") is None and "toolInput" in out:
-        out["tool_input"] = out["toolInput"]
-    if not out.get("session_id"):
-        sid = out.get("sessionId") or out.get("conversation_id")
-        if sid:
-            out["session_id"] = sid
-    ws_root = out.get("workspaceRoot")
-    if not out.get("workspace_roots") and isinstance(ws_root, str) and ws_root:
-        out["workspace_roots"] = [ws_root]
-    if not out.get("cwd"):
-        if isinstance(ws_root, str) and ws_root:
-            out["cwd"] = ws_root
-        else:
-            ws_roots = out.get("workspace_roots")
-            if isinstance(ws_roots, list) and ws_roots and isinstance(ws_roots[0], str) and ws_roots[0]:
-                out["cwd"] = ws_roots[0]
-    if not out.get("tool_use_id"):
-        call_id = out.get("toolUseId") or out.get("call_id") or out.get("callId")
-        if call_id:
-            out["tool_use_id"] = call_id
-    return out
-
-
 def _dedup_dir() -> str:
     return os.environ.get("SECURE_AGENT_HOOK_DEDUP_DIR") or os.path.join(
         os.path.expanduser("~"), ".local", "state", "secure-agent", "hook-dedup")
@@ -2766,12 +2735,8 @@ def _dedup_state_sig(data: dict, sid: str, norm_event: str) -> object:
     sock = os.environ.get("SECURE_AGENT_SOCK") or os.path.join(cfg_dir, "daemon.sock")
     taint_dir = os.path.join(os.path.dirname(sock), "taint")
     if norm_event == "PostToolUse":
-        resp = {
-            k: data[k]
-            for k in ("tool_response", "tool_output", "toolResponse", "toolResult", "result", "output")
-            if k in data
-        }
-        raw = json.dumps(resp, sort_keys=True, separators=(",", ":"), default=str)
+        from injection_scan import extract_tool_result
+        raw = json.dumps(extract_tool_result(data), sort_keys=True, separators=(",", ":"), default=str)
         return [taint_dir, hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()]
     paths = (
         daemon_client.taint_path(taint_dir, sid),
@@ -2795,16 +2760,23 @@ def _dedup_key(data: dict) -> str:
     if not sid:
         return ""
     norm_event = "PostToolUse" if event in ("PostToolUse", "postToolUse") else "PreToolUse"
-    call_id = data.get("tool_use_id") or data.get("toolUseId") or data.get("call_id") or data.get("callId")
+    call_id = data.get("tool_use_id")
+    if not isinstance(call_id, str) or not call_id.strip():
+        return ""
+    harness = detect_harness(data)
+    if harness not in ("grok-build", "cursor"):
+        return ""
     canonical = json.dumps(
         [
             sid,
             norm_event,
-            str(call_id) if call_id else "",
+            call_id,
+            harness,
             str(data.get("tool_name") or ""),
             data.get("tool_input") or {},
             str(data.get("command") or ""),
             str(data.get("file_path") or ""),
+            str(data.get("path") or ""),
             str(data.get("cwd") or ""),
             os.getppid(),
             _dedup_state_sig(data, sid, norm_event),
