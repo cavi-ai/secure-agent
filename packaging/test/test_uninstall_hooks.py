@@ -65,6 +65,15 @@ class UnregisterHooksTest(unittest.TestCase):
                 "PreToolUse": [{"hooks": [{"type": "command", "command": guard, "timeout": 60}]},
                                {"matcher": "Bash", "hooks": [mine, {"type": "command", "command": guard}]}],
                 "PostToolUse": [{"hooks": [{"type": "command", "command": guard}]}]}})
+            grok_cmd = f"python3 '{home}/.config/secure-agent/hooks/grok-build/secret_guard.py'"
+            write_json(home / ".grok/hooks/secure-agent.json", {"hooks": {
+                "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": grok_cmd, "timeout": 60, "failClosed": True}]},
+                               {"matcher": "*", "hooks": [mine]}],
+                "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": grok_cmd, "timeout": 60}]}]}})
+            write_json(home / ".grok/hooks.json", {"hooks": {
+                "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": grok_cmd}]},
+                               {"matcher": "*", "hooks": [mine]}],
+                "preToolUse": [{"command": grok_cmd}, {"command": "other-grok"}]}})
             write_json(home / ".cursor/hooks.json", {"version": 1, "hooks": {
                 "preToolUse": [{"command": f"python3 '{home}/.cursor/hooks/secret_guard.py'"}, {"command": "other"}]}})
             write_json(home / ".codex/hooks.json", {"hooks": {
@@ -84,6 +93,14 @@ class UnregisterHooksTest(unittest.TestCase):
             self.assertEqual(claude["hooks"]["PreToolUse"], [{"matcher": "Bash", "hooks": [mine]}])
             self.assertEqual(claude["hooks"]["PostToolUse"], [])
             self.assertTrue((home / ".claude/settings.json.bak-secure-agent-uninstall").exists())
+            grok_sa = json.loads((home / ".grok/hooks/secure-agent.json").read_text())
+            self.assertEqual(grok_sa["hooks"]["PreToolUse"], [{"matcher": "*", "hooks": [mine]}])
+            self.assertEqual(grok_sa["hooks"]["PostToolUse"], [])
+            self.assertTrue((home / ".grok/hooks/secure-agent.json.bak-secure-agent-uninstall").exists())
+            grok_root = json.loads((home / ".grok/hooks.json").read_text())
+            self.assertEqual(grok_root["hooks"]["PreToolUse"], [{"matcher": "*", "hooks": [mine]}])
+            self.assertEqual(grok_root["hooks"]["preToolUse"], [{"command": "other-grok"}])
+            self.assertTrue((home / ".grok/hooks.json.bak-secure-agent-uninstall").exists())
             cursor = json.loads((home / ".cursor/hooks.json").read_text())
             self.assertEqual(cursor["hooks"]["preToolUse"], [{"command": "other"}])
             self.assertEqual(json.loads((home / ".codex/hooks.json").read_text())["hooks"]["PreToolUse"], [])

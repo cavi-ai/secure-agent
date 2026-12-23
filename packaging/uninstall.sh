@@ -72,7 +72,7 @@ remove_hook_dir() {
     rm -f "$dir/guard-rules.json"
   fi
 }
-for target in "${HOME}/.claude/hooks" "${HOME}/.cursor/hooks" "${HOME}/.codex/hooks" \
+for target in "${HOME}/.claude/hooks" "${HOME}/.config/secure-agent/hooks/grok-build" "${HOME}/.cursor/hooks" "${HOME}/.codex/hooks" \
   "${HOME}/.config/opencode/hooks" "${HOME}/.config/secure-agent/hooks/antigravity"; do
   remove_hook_dir "$target"
 done

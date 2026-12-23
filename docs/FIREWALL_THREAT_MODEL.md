@@ -30,7 +30,7 @@ legitimate, not a leak. That distinction is what makes blocking safe.
 ### Transcript scanning
 
 The daemon runs the fingerprint and typed-pattern layers over every line it
-tails from harness transcripts (Claude Code, Codex, Cursor, Antigravity) and
+tails from harness transcripts (Claude Code, Codex, Grok Build, Antigravity) and
 the hook activity log. The entropy layer is not used here: transcripts are
 dense with ids and encoded blobs.
 

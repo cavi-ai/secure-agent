@@ -6,7 +6,7 @@ Use this walkthrough after installing Secure Agent and choosing a harness in Set
 
 ## 1. Check the monitor
 
-Keep Secure Agent running. Open **Setup & Permissions…** and refresh your selected harness's result. For Claude Code or Cursor, install the selected hooks and run the installed-hook check. A passing check confirms a daemon round trip; live activity is checked in the next steps.
+Keep Secure Agent running. Open **Setup & Permissions…** and refresh your selected harness's result. For Claude Code or Grok Build, install the selected hooks and run the installed-hook check. A passing check confirms a daemon round trip; live activity is checked in the next steps.
 
 If you enabled the CLI under Optional capabilities, run:
 

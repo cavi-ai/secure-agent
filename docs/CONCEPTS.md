@@ -6,7 +6,7 @@ Secure Agent combines several independent sources. A session can have recorded a
 
 ## Three separate capabilities
 
-**Guarding** intercepts supported harness tool calls through hooks. Claude Code and Cursor have supported guard integrations. Named rules default to monitoring; independent safety checks can still deny credential-printing and guard/harness mutations. Hook coverage does not make arbitrary shell operations or other harnesses guarded. See [Protection](PROTECTION.md#directory-guard) and the [guard threat model](GUARD_THREAT_MODEL.md).
+**Guarding** intercepts supported harness tool calls through hooks. Claude Code and Grok Build have supported guard integrations. Named rules default to monitoring; independent safety checks can still deny credential-printing and guard/harness mutations. Hook coverage does not make arbitrary shell operations or other harnesses guarded. See [Protection](PROTECTION.md#directory-guard) and the [guard threat model](GUARD_THREAT_MODEL.md).
 
 **Recorded activity** comes from process/network sampling, harness records and optional macOS file telemetry. A transcript collector can identify tool or model activity that process sampling alone cannot. Source support varies by harness; see the [collector table](ARCHITECTURE.md#collectors). File telemetry observes access and does not block it.
 

@@ -6,7 +6,7 @@ HOOKS_DIR="${SCRIPT_DIR}/hooks"
 
 TARGET_DIRS=(
   "${HOME}/.claude/hooks"
-  "${HOME}/.cursor/hooks"
+  "${HOME}/.config/secure-agent/hooks/grok-build"
 )
 
 skipped=0

@@ -8,7 +8,8 @@ All notable changes to `secure-agent` are documented here. The format follows
 
 ### Added
 - MCP Shield: `secure-agent mcp-proxy` SHA-256 TOFU-pins `tools/list` catalogs (`--pin-dir`, `--no-pin`, `--trust-update`), rejects unapproved tool additions and changes, and scans each server's descriptions and schema text for known injection patterns.
-- Rules-file backdoor guard: `instruction_scanner.py` covers `SKILL.md`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md` and detects hidden Unicode tag characters, bidi overrides, and zero-width sequences.
+- Rules-file backdoor guard: `instruction_scanner.py` covers `SKILL.md`, `GROK.md`, `.grok/rules/*.md`, `.grok/rules/*.mdc`, legacy `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md` and detects hidden Unicode tag characters, bidi overrides, and zero-width sequences.
+- Grok Build support: rebranded `cursor`/`cursor-ide` to `grok-build`/`grok-build-ide` (keeping legacy `cursor` compatibility aliases for persisted rules, hooks, transcripts, and worktrees), added `.grok/hooks/secure-agent.json` and `~/.config/secure-agent/hooks/grok-build` hook installation, uninstall cleanup, and marketplace bundle (`--host grok-build`), plus `.grok/` transcript and worktree discovery.
 - Active Shield & 1-click proxy blocking: monitor-only `proxy-secret-leak` findings offer **Block `<rule>` in proxy**, and **Rules & Secrets** adds **Active Shield: block vendor keys**.
 - Zero-trust credential brokering: `brokered_secrets` substitutes `sa_tok_` placeholders in inspected request headers for matching verified HTTPS hosts. The broker returns `403` when it detects a registered placeholder in an inspected request to a disallowed host.
 - Workspace capability budgets: `directory_guard.cwd_overrides` supports `capability_profile` (`read-only`, `local-dev`, `release`) and `allowed_egress_hosts`. The proxy applies workspace budgets to requests attributed to a session.
@@ -40,6 +41,7 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Egress firewall: typed patterns are matched in request headers and query strings after decoding, as they are in bodies, and JSON escapes are decoded in text that contains line breaks.
 - Egress after untrusted input: a session's record stops applying 7 days after its last update, in the hooks and in the proxy.
 - Local advisor: `<` in recorded paths, hosts, labels and summaries is replaced before they enter a model prompt, so they cannot close the block that marks them as evidence. Guard assessments put the path and workspace in that block too.
+- Hooks & menu bar: `secret_guard.py` emits explicit denial reasons on broker `timeout`, `queue-full`, and `withdrawn` verdicts, deduplicates concurrent identical tool-call invocations, and surfaces guard timeout and queue-full alerts in the menu bar.
 
 ## [1.8.0] - 2026-12-01
 
