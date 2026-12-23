@@ -558,7 +558,7 @@ struct SettingsView: View {
             Section {
                 ForEach(SetupManager.knownAgents, id: \.name) { agent in
                     Toggle(isOn: Binding(
-                        get: { !setup.disabledAgents.contains(agent.name) },
+                        get: { !setup.isAgentDisabled(agent.name) },
                         set: { on in setup.setAgentDisabled(agent.name, disabled: !on) }
                     )) {
                         HStack(spacing: 10) {

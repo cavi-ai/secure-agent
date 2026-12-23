@@ -108,15 +108,20 @@ final class NotificationReconcileTests: XCTestCase {
         var delivered: [NotificationManager.GuardResolutionBanner] = []
         manager.guardResolutionDelivery = { delivered.append($0) }
 
-        let burstNotice = GuardResolutionNotice(reason: .timeout, agent: "claude", tool: "Read", path: nil)
-        manager.sendGuardResolutionNotification(burstNotice)
+        manager.sendGuardResolutionNotification(
+            GuardResolutionNotice(reason: .timeout, agent: "claude", tool: "Read", ts: "2026-12-23T20:00:00Z")
+        )
         now += 1
-        manager.sendGuardResolutionNotification(burstNotice)
+        manager.sendGuardResolutionNotification(
+            GuardResolutionNotice(reason: .timeout, agent: "claude", tool: "Read", ts: "2026-12-23T20:00:01Z")
+        )
         XCTAssertEqual(delivered.count, 1, "burst duplicates within 5s must be suppressed")
         XCTAssertEqual(delivered[0].body, "Blocked Read for Claude Code — no response before deadline.")
 
         now += 6
-        manager.sendGuardResolutionNotification(burstNotice)
+        manager.sendGuardResolutionNotification(
+            GuardResolutionNotice(reason: .timeout, agent: "claude", tool: "Read", ts: "2026-12-23T20:00:07Z")
+        )
         XCTAssertEqual(delivered.count, 2, "a fresh timeout after the burst window must notify")
 
         let keyedNotice = GuardResolutionNotice(eventID: "req-9", reason: .queueFull, agent: "codex", tool: "Bash", path: "api.example.com:8443")

@@ -333,7 +333,11 @@ func (g *guardHandlers) decideGuard(ctx context.Context, req guardDecisionReques
 	}
 	record(d)
 	if (d.Reason == "timeout" || d.Reason == "queue-full") && g.emitEvent != nil {
-		g.emitEvent(event.KindGuardResolved, fmt.Sprintf("%s:%s:%s:%s", d.Reason, req.Agent, req.Tool, req.Path))
+		tool := req.Tool
+		if len(tool) > 64 || !guardTokenRE.MatchString(tool) {
+			tool = ""
+		}
+		g.emitEvent(event.KindGuardResolved, d.Reason+":"+req.Agent+":"+tool)
 	}
 	// Downstream fleet delivery: every resolved decision (cached, prompt, or
 	// timeout-deny) is observable. Payload carries no secret material — paths

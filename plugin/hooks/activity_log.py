@@ -153,6 +153,48 @@ def session_id(payload: dict | None = None) -> str:
 
 _SESSION_ID = ""
 
+
+def normalize_payload(payload: dict) -> dict:
+    """Map Grok Build hook fields to the names shared by the guard and logger."""
+    if not isinstance(payload, dict):
+        return payload
+    out = dict(payload)
+    for name, alias in (
+        ("hook_event_name", "hookEventName"),
+        ("tool_name", "toolName"),
+        ("session_id", "sessionId"),
+        ("tool_use_id", "toolUseId"),
+    ):
+        if not out.get(name) and out.get(alias):
+            out[name] = out[alias]
+    for name, alias in (
+        ("tool_input", "toolInput"),
+        ("tool_response", "toolResponse"),
+        ("tool_result", "toolResult"),
+        ("tool_output", "toolOutput"),
+    ):
+        if out.get(name) is None and alias in out:
+            out[name] = out[alias]
+    if not out.get("hook_event_name") and out.get("event"):
+        out["hook_event_name"] = out["event"]
+    if not out.get("session_id") and out.get("conversation_id"):
+        out["session_id"] = out["conversation_id"]
+    if not out.get("tool_use_id"):
+        call_id = out.get("call_id") or out.get("callId")
+        if call_id:
+            out["tool_use_id"] = call_id
+    root = out.get("workspaceRoot")
+    roots = out.get("workspace_roots")
+    if not roots and isinstance(root, str) and root:
+        out["workspace_roots"] = [root]
+    if not out.get("cwd"):
+        if isinstance(root, str) and root:
+            out["cwd"] = root
+        elif isinstance(roots, list) and roots and isinstance(roots[0], str) and roots[0]:
+            out["cwd"] = roots[0]
+    return out
+
+
 _GROK_ENV_VARS = ("GROK_SESSION_ID", "GROK_BUILD", "GROK_HOOK_EVENT", "GROK_AGENT")
 _GROK_PAYLOAD_KEYS = ("toolName", "toolInput", "hookEventName", "workspaceRoot", "sessionId")
 _ANCESTOR_GROK_CACHE: bool | None = None
@@ -220,7 +262,8 @@ def _ancestor_is_grok_agents() -> bool:
                     if pbi_pid != cur:
                         break
                     verified_any = True
-                    comm = raw[40:56].split(b"\x00", 1)[0].decode("utf-8", errors="replace").lower()
+                    # pbi_comm follows twelve 32-bit fields in sys/proc_info.h.
+                    comm = raw[48:64].split(b"\x00", 1)[0].decode("utf-8", errors="replace").lower()
                     if os.path.basename(comm).startswith("grok-agents"):
                         result = True
                         break
@@ -383,7 +426,7 @@ def log_payload(payload: dict) -> None:
     cmd = ""
     tool_input = payload.get("tool_input") or {}
     if isinstance(tool_input, dict):
-        cmd = tool_input.get("command") or tool_input.get("file_path") or ""
+        cmd = tool_input.get("command") or tool_input.get("file_path") or tool_input.get("path") or ""
 
     if cmd:
         cmd = redact_str(str(cmd))[:MAX_CMD_CHARS]
@@ -435,7 +478,8 @@ def main():
 
     if time.monotonic() - t0 >= 0.1 and not app_running():
         return
-    log_payload(payload)
+    if isinstance(payload, dict):
+        log_payload(normalize_payload(payload))
 
 if __name__ == "__main__":
     main()

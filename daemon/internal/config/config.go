@@ -452,9 +452,9 @@ func normalizeAgentKinds(defs []AgentDef) []AgentDef {
 // IDs (case-insensitively). Unknown names are returned unchanged.
 func CanonicalAgentName(name string) string {
 	switch strings.ToLower(name) {
-	case "cursor":
+	case "cursor", "grok-build":
 		return "grok-build"
-	case "cursor-ide":
+	case "cursor-ide", "grok-build-ide":
 		return "grok-build-ide"
 	default:
 		return name

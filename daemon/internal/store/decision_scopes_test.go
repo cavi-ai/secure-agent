@@ -107,6 +107,39 @@ func saveScope(t *testing.T, s *Store, g model.DecisionScope) {
 	}
 }
 
+func TestGrokBuildMatchesLegacySessionPermissions(t *testing.T) {
+	s, grant := scopeFixture(t)
+	session, ok, err := s.GetSession(grant.SessionID)
+	if err != nil || !ok {
+		t.Fatalf("get session: %v, %v", ok, err)
+	}
+	session.Harness = "cursor"
+	if err := s.UpsertSession(session); err != nil {
+		t.Fatal(err)
+	}
+	grant.Agent = "cursor"
+	saveScope(t, s, grant)
+
+	request := grant
+	request.Agent = "grok-build"
+	if !s.MatchDecisionScopes([]model.DecisionScope{request}) {
+		t.Fatal("the renamed harness lost its saved permission")
+	}
+	other := request
+	other.ReaderExe = "/bin/other"
+	if s.MatchDecisionScopes([]model.DecisionScope{other}) {
+		t.Fatal("the alias must preserve executable scope")
+	}
+
+	request.ID = "grok-scope"
+	request.ResourcePath = "/work/other.env"
+	saveScope(t, s, request)
+	request.Agent = "cursor"
+	if !s.MatchDecisionScopes([]model.DecisionScope{request}) {
+		t.Fatal("the legacy harness lost the new permission")
+	}
+}
+
 func TestPermissionLookupSurvivesBriefConnectionContention(t *testing.T) {
 	s, g := scopeFixture(t)
 	saveScope(t, s, g)

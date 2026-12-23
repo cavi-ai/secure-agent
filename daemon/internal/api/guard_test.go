@@ -372,7 +372,7 @@ func TestGuardTimeoutAndQueueFullEmitResolvedEvent(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("HTTP %d: %s", rec.Code, rec.Body.String())
 			}
-			wantDetail := tc.reason + ":grok-build:Read:/x/.env"
+			wantDetail := tc.reason + ":grok-build:Read"
 			found := false
 			for _, e := range emitted {
 				if e.Kind == event.KindGuardResolved && e.Detail == wantDetail {

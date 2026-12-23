@@ -148,34 +148,15 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     private static let guardNoticeBurstWindow: TimeInterval = 5
     private static let guardNoticeIDWindow: TimeInterval = 300
 
-    static func shortenedTarget(_ path: String?) -> String? {
-        guard let trimmed = path?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty else { return nil }
-        let candidate: String
-        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") {
-            let last = (trimmed as NSString).lastPathComponent
-            candidate = last.isEmpty ? trimmed : last
-        } else {
-            candidate = trimmed
-        }
-        if candidate.count <= 48 { return candidate }
-        return String(candidate.prefix(45)) + "…"
-    }
-
     static func guardResolutionBanner(for notice: GuardResolutionNotice) -> GuardResolutionBanner {
         let agentLabel = notice.agent.isEmpty ? "an agent" : AgentIdentity.displayName(notice.agent)
         let toolLabel = notice.tool.isEmpty ? "tool access" : notice.tool
-        let target = shortenedTarget(notice.path)
         let title: String
         let body: String
         switch notice.reason {
         case .timeout:
             title = "Approval timed out"
-            if let target {
-                body = "Blocked \(toolLabel) for \(agentLabel) (\(target)) — no response before deadline."
-            } else {
-                body = "Blocked \(toolLabel) for \(agentLabel) — no response before deadline."
-            }
+            body = "Blocked \(toolLabel) for \(agentLabel) — no response before deadline."
         case .queueFull:
             title = "Approval queue full"
             body = "Blocked \(toolLabel) for \(agentLabel) — clear pending prompts in Secure Agent."
@@ -187,30 +168,29 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
     }
 
     private func shouldDeliverGuardResolution(_ notice: GuardResolutionNotice, now: Date) -> Bool {
-        let key: String
-        let window: TimeInterval
-        if let eventID = notice.eventID, !eventID.isEmpty {
-            key = "id:\(notice.reason.rawValue):\(eventID)"
-            window = .infinity
-        } else if let ts = notice.ts, !ts.isEmpty {
-            key = "ts:\(notice.reason.rawValue):\(ts):\(notice.pid ?? 0):\(notice.sessionID ?? ""):\(notice.agent):\(notice.tool):\(notice.path ?? "")"
-            window = Self.guardNoticeIDWindow
-        } else {
-            key = "sig:\(notice.reason.rawValue):\(notice.pid ?? 0):\(notice.sessionID ?? ""):\(notice.agent):\(notice.tool):\(notice.path ?? "")"
-            window = Self.guardNoticeBurstWindow
-        }
+        let signature = "\(notice.reason.rawValue):\(notice.pid ?? 0):\(notice.sessionID ?? ""):\(notice.agent):\(notice.tool):\(notice.path ?? "")"
+        let burstKey = "sig:\(signature)"
+        let idKey = notice.eventID.map { "id:\(notice.reason.rawValue):\($0)" }
+        let timestampKey = notice.ts.map { "ts:\($0):\(signature)" }
         return guardNoticeDedup.withLock { seen in
-            if let previous = seen[key] {
-                if window == .infinity || now.timeIntervalSince(previous) < window {
-                    return false
-                }
+            if let idKey, seen[idKey] != nil {
+                return false
             }
-            seen[key] = now
+            if let timestampKey, let previous = seen[timestampKey],
+               now.timeIntervalSince(previous) < Self.guardNoticeIDWindow {
+                return false
+            }
+            let suppressed = seen[burstKey].map {
+                now.timeIntervalSince($0) < Self.guardNoticeBurstWindow
+            } ?? false
+            if let idKey { seen[idKey] = now }
+            if let timestampKey { seen[timestampKey] = now }
+            if !suppressed { seen[burstKey] = now }
             if seen.count > 500 {
                 let cutoff = now.addingTimeInterval(-Self.guardNoticeIDWindow)
                 seen = seen.filter { $0.value > cutoff }
             }
-            return true
+            return !suppressed
         }
     }
 
@@ -232,7 +212,7 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
         }
         content.body = banner.body
         content.interruptionLevel = .timeSensitive
-        content.sound = .defaultCritical
+        content.sound = .default
         let request = UNNotificationRequest(identifier: banner.identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error {

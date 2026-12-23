@@ -54,6 +54,25 @@ final class SettingsNavigationTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testProviderCanReenableLegacyDisabledGrokBuild() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "ProviderSettings.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = ConfigStore(home: root.path)
+        try config.update { _ in "disabled_agents: [CURSOR, cursor-ide, codex]\n" }
+        let setup = SetupManager(esService: FakeESService(), defaults: defaults, configurationHome: root.path,
+            plistPresent: { false }, deferAutomaticTelemetry: true, daemonClient: StubDaemonClient())
+        await setup.refreshState()
+        XCTAssertTrue(setup.isAgentDisabled("grok-build"))
+
+        setup.setAgentDisabled("grok-build", disabled: false)
+        XCTAssertFalse(setup.isAgentDisabled("grok-build"))
+        XCTAssertEqual(try config.document().list("disabled_agents"), ["cursor-ide", "codex"])
+    }
+
     /// Harnesses without a drawn mark show their monogram, never an empty tile.
     @MainActor
     func testEveryProviderTileDrawsAMarkOrMonogram() {
