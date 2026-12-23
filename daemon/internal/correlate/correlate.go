@@ -246,7 +246,10 @@ func (c *Correlator) pruneUninspectedLocked(now time.Time) {
 func (c *Correlator) NoteAllowlistAdded(agent, host string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.uninspected, agent+"|"+strings.ToLower(host))
+	h := strings.ToLower(host)
+	for _, name := range agentAliases(agent) {
+		delete(c.uninspected, name+"|"+h)
+	}
 }
 
 // MutedCount reports how many flags were suppressed by dispositions — proof
@@ -1412,17 +1415,19 @@ func (c *Correlator) isVendorHost(agentName, host string) bool {
 	if host == "" {
 		return false
 	}
-	for _, allowed := range c.cfg.VendorAllowlist[agentName] {
-		if hostid.HostMatches(host, allowed) {
-			return true
-		}
-	}
-	// User-approved hosts (console allowlist suggestions) count as vendor
-	// traffic for this agent.
-	if c.allowlistOverrides != nil {
-		for _, allowed := range c.allowlistOverrides(agentName) {
+	for _, name := range agentAliases(agentName) {
+		for _, allowed := range c.cfg.VendorAllowlist[name] {
 			if hostid.HostMatches(host, allowed) {
 				return true
+			}
+		}
+		// User-approved hosts (console allowlist suggestions) count as vendor
+		// traffic for this agent.
+		if c.allowlistOverrides != nil {
+			for _, allowed := range c.allowlistOverrides(name) {
+				if hostid.HostMatches(host, allowed) {
+					return true
+				}
 			}
 		}
 	}

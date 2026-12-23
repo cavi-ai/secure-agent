@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/event"
 	"github.com/cavi-ai/secure-agent/daemon/internal/guard"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
@@ -230,7 +231,7 @@ func (g *guardHandlers) decideGuard(ctx context.Context, req guardDecisionReques
 	pid := peerPID
 	peerPID = 0
 	if pid > 0 && g.guardIdentity != nil {
-		if got, ok := g.guardIdentity(pid, req.SessionID); ok && got.Agent == req.Agent {
+		if got, ok := g.guardIdentity(pid, req.SessionID); ok && config.CanonicalAgentName(got.Agent) == config.CanonicalAgentName(req.Agent) {
 			identity = got
 			peerPID = pid
 			req.SessionID = identity.SessionID
@@ -331,6 +332,9 @@ func (g *guardHandlers) decideGuard(ctx context.Context, req guardDecisionReques
 		}
 	}
 	record(d)
+	if (d.Reason == "timeout" || d.Reason == "queue-full") && g.emitEvent != nil {
+		g.emitEvent(event.KindGuardResolved, fmt.Sprintf("%s:%s:%s:%s", d.Reason, req.Agent, req.Tool, req.Path))
+	}
 	// Downstream fleet delivery: every resolved decision (cached, prompt, or
 	// timeout-deny) is observable. Payload carries no secret material — paths
 	// and rule ids only, mirroring what the console already shows.
@@ -463,7 +467,7 @@ func (g *guardHandlers) handleGuardResolve(w http.ResponseWriter, r *http.Reques
 				return nil, nil, fmt.Errorf("this request does not offer that permission")
 			}
 			got, valid := g.guardIdentity(p.PeerPID, p.SessionID)
-			if !valid || got.Agent != p.Agent || got.Workspace != p.Workspace || got.ReaderExe != p.ReaderExe {
+			if !valid || config.CanonicalAgentName(got.Agent) != config.CanonicalAgentName(p.Agent) || got.Workspace != p.Workspace || got.ReaderExe != p.ReaderExe {
 				return nil, nil, fmt.Errorf("identity changed; choose once")
 			}
 			got.RuleID = p.RuleID

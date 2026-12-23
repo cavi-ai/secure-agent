@@ -18,7 +18,7 @@ func nodeProgram(argv []string, cwd string) string {
 	}
 	// Node applications may replace argv[0] with their process title.
 	switch strings.ToLower(argv[0]) {
-	case "openclaw", "openclaw-gateway", "openclaw-tui":
+	case "openclaw", "openclaw-gateway", "openclaw-tui", "grok-agents", "grok-build", "grok":
 		return argv[0]
 	}
 	for i := 1; i < len(argv); i++ {

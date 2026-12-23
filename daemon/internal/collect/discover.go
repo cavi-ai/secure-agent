@@ -14,6 +14,8 @@ import (
 // transcripts.
 func HarnessTranscriptGlobs(home string) []string {
 	claude := filepath.Join(home, ".claude", "projects")
+	grokHost := filepath.Join(home, ".grok", "agent-host-daemon", "projects")
+	grok := filepath.Join(home, ".grok", "projects")
 	cursor := filepath.Join(home, ".cursor", "projects")
 	return []string{
 		// Claude Code: one transcript per session, plus the subagent and
@@ -21,8 +23,12 @@ func HarnessTranscriptGlobs(home string) []string {
 		filepath.Join(claude, "*", "*.jsonl"),
 		filepath.Join(claude, "*", "*", "subagents", "*.jsonl"),
 		filepath.Join(claude, "*", "*", "subagents", "workflows", "*", "*.jsonl"),
-		// Cursor agent transcripts and their subagents; the rest of a Cursor
-		// project tree is workspace state.
+		// Grok Build agent transcripts and their subagents (host daemon and
+		// project roots), plus legacy Cursor transcripts with the same shape.
+		filepath.Join(grokHost, "*", "agent-transcripts", "*", "*.jsonl"),
+		filepath.Join(grokHost, "*", "agent-transcripts", "*", "subagents", "*.jsonl"),
+		filepath.Join(grok, "*", "agent-transcripts", "*", "*.jsonl"),
+		filepath.Join(grok, "*", "agent-transcripts", "*", "subagents", "*.jsonl"),
 		filepath.Join(cursor, "*", "agent-transcripts", "*", "*.jsonl"),
 		filepath.Join(cursor, "*", "agent-transcripts", "*", "subagents", "*.jsonl"),
 		CodexRolloutGlob(filepath.Join(home, ".codex")),

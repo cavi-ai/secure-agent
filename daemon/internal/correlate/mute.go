@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/safefile"
 )
 
@@ -30,7 +31,8 @@ type Mute struct {
 
 // Matches reports whether this mute covers host for agent.
 func (m Mute) Matches(host, agent string) bool {
-	return (m.Host == host || m.Host == "*") && (m.Agent == "" || m.Agent == agent)
+	return (m.Host == host || m.Host == "*") &&
+		(m.Agent == "" || m.Agent == agent || config.CanonicalAgentName(m.Agent) == config.CanonicalAgentName(agent))
 }
 
 func (m Mute) MarshalJSON() ([]byte, error) {

@@ -28,18 +28,27 @@ func TestLoadKeepsDisabledAgents(t *testing.T) {
 }
 
 func TestFilterDisabledAgents(t *testing.T) {
-	all := []AgentDef{
-		{Name: "claude"}, {Name: "cursor"}, {Name: "opencode"},
+	base := func() []AgentDef {
+		return []AgentDef{
+			{Name: "claude"}, {Name: "grok-build"}, {Name: "grok-build-ide", Kind: AgentKindInfra}, {Name: "opencode"},
+		}
 	}
-	got := filterDisabledAgents(all, []string{"CURSOR"})
-	if len(got) != 2 || got[0].Name != "claude" || got[1].Name != "opencode" {
-		t.Fatalf("got %+v", got)
+	got := filterDisabledAgents(base(), []string{"CURSOR"})
+	if len(got) != 3 || got[0].Name != "claude" || got[1].Name != "grok-build-ide" || got[2].Name != "opencode" {
+		t.Fatalf("legacy cursor alias did not disable grok-build: %+v", got)
 	}
-	got2 := filterDisabledAgents(all, []string{"nothere"})
-	if len(got2) != 3 {
+	gotIDE := filterDisabledAgents(base(), []string{"cursor-ide"})
+	if len(gotIDE) != 3 || gotIDE[1].Name != "grok-build" {
+		t.Fatalf("legacy cursor-ide alias did not disable grok-build-ide: %+v", gotIDE)
+	}
+	got2 := filterDisabledAgents(base(), []string{"nothere"})
+	if len(got2) != 4 {
 		t.Fatalf("stale disabled entry must not drop anything: %+v", got2)
 	}
-	if len(filterDisabledAgents(all, nil)) != 3 {
+	if len(filterDisabledAgents(base(), nil)) != 4 {
 		t.Fatal("nil disabled must pass through")
+	}
+	if CanonicalAgentName("Cursor") != "grok-build" || CanonicalAgentName("cursor-ide") != "grok-build-ide" || CanonicalAgentName("claude") != "claude" {
+		t.Fatal("CanonicalAgentName returned unexpected mapping")
 	}
 }

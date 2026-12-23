@@ -430,3 +430,38 @@ func TestScannerResolveReusesUnchangedDirectories(t *testing.T) {
 		t.Fatalf("listings = %v, want %s once and %s again after its change", listed, projects, repo)
 	}
 }
+
+func TestDiscoverGrokBuildTranscriptGlobs(t *testing.T) {
+	home := t.TempDir()
+	want := []string{
+		filepath.Join(home, ".grok", "agent-host-daemon", "projects", "repo-a", "agent-transcripts", "s1", "s1.jsonl"),
+		filepath.Join(home, ".grok", "agent-host-daemon", "projects", "repo-a", "agent-transcripts", "s1", "subagents", "sub1.jsonl"),
+		filepath.Join(home, ".grok", "projects", "repo-b", "agent-transcripts", "s2", "s2.jsonl"),
+		filepath.Join(home, ".cursor", "projects", "repo-c", "agent-transcripts", "s3", "s3.jsonl"),
+	}
+	decoy := filepath.Join(home, ".grok", "projects", "repo-b", "state", "other.jsonl")
+	for _, p := range append(append([]string(nil), want...), decoy) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, tgt := range HarnessTranscriptGlobs(home) {
+		for _, f := range globFiles(tgt, os.ReadDir) {
+			got = append(got, f.path)
+		}
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

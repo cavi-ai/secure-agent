@@ -86,7 +86,7 @@ func egressPrompt(e store.EgressEpisode, hostKnown bool) string {
 	scope := sha256.Sum256([]byte(e.Scope.ExePath + "\x00" + e.Scope.Harness + "\x00" + e.Scope.Workspace))
 	agent := "other"
 	switch strings.ToLower(e.Scope.Agent) {
-	case "claude", "codex", "cursor", "opencode", "openclaw", "hermes":
+	case "claude", "codex", "grok-build", "cursor", "opencode", "openclaw", "hermes":
 		agent = strings.ToLower(e.Scope.Agent)
 	}
 	return fmt.Sprintf("<evidence>\nagent=%s\nscope_ref=%x\ndestination=%s\nprotocol=%s\nport=%d\ncount=%d\ninterval_min_minutes=%d\ninterval_max_minutes=%d\nhost_previously_seen=%t\n</evidence>", agent, scope[:6], sanitizeEvidenceLine(e.Host), sanitizeEvidenceLine(e.Protocol), e.Port, e.Count, int(minGap/time.Minute), int(maxGap/time.Minute), hostKnown)

@@ -64,7 +64,7 @@ func TestUninspectedSummaryCounts(t *testing.T) {
 	if sum[0].Host != "logs.example.com" || sum[0].Count != 5 {
 		t.Fatalf("most frequent first with count: %+v", sum[0])
 	}
-	if sum[0].Agent != "cursor" {
+	if sum[0].Agent != "grok-build" {
 		t.Fatalf("agent should be resolved through the tagger, got %q", sum[0].Agent)
 	}
 }

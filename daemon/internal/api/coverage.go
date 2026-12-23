@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/posture"
 	"github.com/cavi-ai/secure-agent/daemon/internal/store"
 )
@@ -63,11 +64,22 @@ func harnessCoverage(status Status, activity func() map[string]store.HarnessActi
 	for name := range names {
 		row := HarnessCoverage{Name: name, GuardSupported: supportsGuard(name)}
 		switch name {
-		case "claude", "cursor", "codex", "antigravity", "opencode", "openclaw", "hermes":
+		case "claude", "grok-build", "cursor", "codex", "antigravity", "opencode", "openclaw", "hermes":
 			row.TraceSupported = true
 		}
-		row.HookLastSeen = seen[name].HookLastSeen
-		row.TraceLastSeen = seen[name].TraceLastSeen
+		activityRow := seen[name]
+		if legacy := config.LegacyAgentName(name); legacy != "" {
+			if legacyRow, ok := seen[legacy]; ok {
+				if legacyRow.HookLastSeen > activityRow.HookLastSeen {
+					activityRow.HookLastSeen = legacyRow.HookLastSeen
+				}
+				if legacyRow.TraceLastSeen > activityRow.TraceLastSeen {
+					activityRow.TraceLastSeen = legacyRow.TraceLastSeen
+				}
+			}
+		}
+		row.HookLastSeen = activityRow.HookLastSeen
+		row.TraceLastSeen = activityRow.TraceLastSeen
 		rows = append(rows, row)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })

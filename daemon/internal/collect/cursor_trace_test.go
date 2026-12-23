@@ -61,11 +61,25 @@ func TestCursorRejectsForeign(t *testing.T) {
 }
 
 func TestIsCursorTranscriptPath(t *testing.T) {
-	if !IsCursorTranscriptPath("/Users/x/.cursor/projects/slug/agent-transcripts/abc/abc.jsonl") {
-		t.Fatal("cursor agent transcript not recognized")
+	grokHost := "/Users/x/.grok/agent-host-daemon/projects/slug/agent-transcripts/abc/abc.jsonl"
+	grokProj := "/Users/x/.grok/projects/slug/agent-transcripts/abc/abc.jsonl"
+	legacy := "/Users/x/.cursor/projects/slug/agent-transcripts/abc/abc.jsonl"
+	for _, p := range []string{grokHost, grokProj, legacy} {
+		if !IsCursorTranscriptPath(p) || !IsGrokBuildTranscriptPath(p) {
+			t.Fatalf("agent transcript not recognized: %s", p)
+		}
 	}
-	if IsCursorTranscriptPath("/Users/x/.cursor/logs/foo.jsonl") {
-		t.Fatal("legacy cursor log misclassified as an agent transcript")
+	if IsCursorTranscriptPath("/Users/x/.cursor/logs/foo.jsonl") || IsGrokBuildTranscriptPath("/Users/x/.grok/logs/foo.jsonl") {
+		t.Fatal("non-transcript log misclassified as an agent transcript")
+	}
+	if got := harnessForPath(grokHost); got != "grok-build" {
+		t.Fatalf("harnessForPath(grokHost) = %q, want grok-build", got)
+	}
+	if got := harnessForPath(grokProj); got != "grok-build" {
+		t.Fatalf("harnessForPath(grokProj) = %q, want grok-build", got)
+	}
+	if got := harnessForPath(legacy); got != "cursor" {
+		t.Fatalf("harnessForPath(legacy) = %q, want cursor", got)
 	}
 }
 

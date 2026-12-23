@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/advisor"
+	"github.com/cavi-ai/secure-agent/daemon/internal/event"
 	"github.com/cavi-ai/secure-agent/daemon/internal/guard"
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 	"github.com/cavi-ai/secure-agent/daemon/internal/store"
@@ -327,5 +328,61 @@ func TestGuardDecisionReturns503WhenServerShuttingDown(t *testing.T) {
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d (%s), want 503 during daemon shutdown", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGuardTimeoutAndQueueFullEmitResolvedEvent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		full   bool
+		reason string
+	}{
+		{"timeout", false, "timeout"},
+		{"queue-full", true, "queue-full"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testStore(t)
+			timeout := 25 * time.Millisecond
+			if tc.full {
+				timeout = time.Second
+			}
+			var emitted []event.Event
+			a := newTestAPI(Deps{
+				SocketPath: "", Store: st, Killer: &fakeKiller{},
+				Status: func() Status { return Status{Running: true} },
+				Guard:  GuardDeps{Broker: guard.NewBroker(timeout)},
+				Telemetry: TelemetryDeps{PublishEvent: func(e event.Event) {
+					emitted = append(emitted, e)
+				}},
+			})
+			if tc.full {
+				for i := 0; i < guard.MaxWaiters; i++ {
+					p := guard.Pending{ID: fmt.Sprintf("fill-%d", i), Agent: "grok-build", RuleID: "rule", Path: fmt.Sprintf("/p-%d", i)}
+					go a.guardBroker.Request(context.Background(), p)
+				}
+				deadline := time.Now().Add(time.Second)
+				for len(a.guardBroker.Pending()) < guard.MaxWaiters && time.Now().Before(deadline) {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/guard/decision",
+				strings.NewReader(`{"agent":"grok-build","tool":"Read","path":"/x/.env","rule_id":"env-files"}`))
+			a.handleGuardDecision(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("HTTP %d: %s", rec.Code, rec.Body.String())
+			}
+			wantDetail := tc.reason + ":grok-build:Read:/x/.env"
+			found := false
+			for _, e := range emitted {
+				if e.Kind == event.KindGuardResolved && e.Detail == wantDetail {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("expected KindGuardResolved detail %q, got %+v", wantDetail, emitted)
+			}
+		})
 	}
 }

@@ -212,8 +212,8 @@ func TestParentPID(t *testing.T) {
 	}
 }
 
-// The Cursor IDE and local model servers are shared infrastructure, not
-// agents: still tagged (monitored, killable) but marked kind=infra so counts
+// The Grok Build / Cursor IDE and local model servers are shared infrastructure,
+// not agents: still tagged (monitored, killable) but marked kind=infra so counts
 // and the "reclaimable" headline exclude them.
 func TestTagMarksIDEAndModelServersAsInfra(t *testing.T) {
 	fake := fakeProcs{
@@ -226,17 +226,53 @@ func TestTagMarksIDEAndModelServersAsInfra(t *testing.T) {
 	tg.Refresh()
 
 	ide, ok := tg.Tag(100)
-	if !ok || ide.Name != "cursor-ide" || ide.Kind != config.AgentKindInfra {
-		t.Fatalf("Tag(100) = %+v, %v; want cursor-ide/infra", ide, ok)
+	if !ok || ide.Name != "grok-build-ide" || ide.Kind != config.AgentKindInfra {
+		t.Fatalf("Tag(100) = %+v, %v; want grok-build-ide/infra", ide, ok)
 	}
 	ollama, ok := tg.Tag(101)
 	if !ok || ollama.Name != "ollama" || ollama.Kind != config.AgentKindInfra {
 		t.Fatalf("Tag(101) = %+v, %v; want ollama/infra", ollama, ok)
 	}
-	// The cursor CLI harness stays an agent — only the IDE is infra.
+	// The CLI harness stays an agent — only the IDE is infra.
 	cli, ok := tg.Tag(102)
-	if !ok || cli.Name != "cursor" || cli.Kind != "agent" {
-		t.Fatalf("Tag(102) = %+v, %v; want cursor/agent", cli, ok)
+	if !ok || cli.Name != "grok-build" || cli.Kind != "agent" {
+		t.Fatalf("Tag(102) = %+v, %v; want grok-build/agent", cli, ok)
+	}
+}
+
+func TestTagGrokBuildNodeRuntimeAndIDE(t *testing.T) {
+	now := time.Now()
+	fake := fakeProcs{
+		100: {PID: 100, PPID: 1, Exe: "/Applications/Cursor.app/Contents/Resources/app/resources/helpers/node", Comm: "grok-agents", StartTime: now},
+		101: {PID: 101, PPID: 1, Exe: "/Applications/Grok Build.app/Contents/Resources/app/resources/helpers/node", Comm: "grok-agents", StartTime: now},
+		102: {PID: 102, PPID: 1, Exe: "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper", Comm: "Cursor Helper", StartTime: now},
+		103: {PID: 103, PPID: 100, Exe: "/bin/zsh", Comm: "zsh", StartTime: now},
+		104: {PID: 104, PPID: 1, Exe: "/Applications/Cursor.app/Contents/Resources/app/resources/helpers/node", Comm: "node", RuntimeProgram: "/path/to/grok-agents", StartTime: now},
+	}
+	c, _ := config.Load("/nonexistent")
+	tg := New(c, fake)
+	tg.Refresh()
+
+	for _, pid := range []int32{100, 101, 104} {
+		info, ok := tg.Tag(pid)
+		if !ok || info.Name != "grok-build" || info.Kind != "agent" {
+			t.Errorf("Tag(%d) = %+v, %v; want grok-build/agent", pid, info, ok)
+		}
+	}
+	helper, ok := tg.Tag(102)
+	if !ok || helper.Name != "grok-build-ide" || helper.Kind != config.AgentKindInfra {
+		t.Errorf("Tag(102) = %+v, %v; want grok-build-ide/infra", helper, ok)
+	}
+	child, ok := tg.Tag(103)
+	if !ok || child.Name != "grok-build" || child.Kind != "agent" || child.RootPID != 100 {
+		t.Errorf("Tag(103) = %+v, %v; want grok-build/agent rooted at 100", child, ok)
+	}
+
+	// Verify nodeProgram recognizes grok-agents, grok-build, and grok argv[0] titles.
+	for _, title := range []string{"grok-agents", "grok-build", "grok"} {
+		if got := nodeProgram([]string{title, "--flag"}, ""); got != title {
+			t.Errorf("nodeProgram([%q]) = %q, want %q", title, got, title)
+		}
 	}
 }
 

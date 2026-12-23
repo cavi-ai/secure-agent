@@ -115,12 +115,30 @@ func workspaceFromCursorSlug(slug string) string {
 // Session returns the identity learned from the filename.
 func (t *CursorTracer) Session() (id, workspace string) { return t.sessionID, t.workspace }
 
-// IsCursorTranscriptPath reports whether a tailed file is a Cursor agent
-// transcript (project agent-transcripts), not one of Cursor's other logs.
-func IsCursorTranscriptPath(path string) bool {
+func isGrokBuildProjectTranscriptPath(path string) bool {
+	return (strings.Contains(path, "/.grok/agent-host-daemon/projects/") ||
+		strings.Contains(path, "/.grok/projects/")) &&
+		strings.Contains(path, "/agent-transcripts/") &&
+		strings.HasSuffix(path, ".jsonl")
+}
+
+func isLegacyCursorProjectTranscriptPath(path string) bool {
 	return strings.Contains(path, "/.cursor/projects/") &&
 		strings.Contains(path, "/agent-transcripts/") &&
 		strings.HasSuffix(path, ".jsonl")
+}
+
+// IsGrokBuildTranscriptPath reports whether a tailed file is a Grok Build or
+// legacy Cursor agent transcript (project agent-transcripts).
+func IsGrokBuildTranscriptPath(path string) bool {
+	return IsCursorTranscriptPath(path)
+}
+
+// IsCursorTranscriptPath reports whether a tailed file is a Grok Build or
+// legacy Cursor agent transcript (project agent-transcripts), not one of the
+// other logs.
+func IsCursorTranscriptPath(path string) bool {
+	return isGrokBuildProjectTranscriptPath(path) || isLegacyCursorProjectTranscriptPath(path)
 }
 
 // ParseLine consumes one transcript line and returns zero or more trace

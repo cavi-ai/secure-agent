@@ -143,3 +143,44 @@ func TestCoverageProbeCannotAnswerRealAccess(t *testing.T) {
 		t.Fatalf("unsupported guard path got a probe: %d", got.Code)
 	}
 }
+
+func TestCoverageProbeSupportsGrokBuildCanonicalPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	hookDir := filepath.Join(home, ".config", "secure-agent", "hooks", "grok-build")
+	settingsDir := filepath.Join(home, ".grok", "hooks")
+	if err := os.MkdirAll(hookDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(settingsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"secret_guard.py", "activity_log.py", "injection_scan.py", "guard-rules.json"} {
+		if err := os.WriteFile(filepath.Join(hookDir, name), []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settingsPath := filepath.Join(settingsDir, "secure-agent.json")
+	if err := os.WriteFile(settingsPath, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	guardPath, fp1, err := coverageProbeFingerprint("grok-build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if guardPath != filepath.Join(hookDir, "secret_guard.py") {
+		t.Fatalf("guardPath = %q, want %q", guardPath, filepath.Join(hookDir, "secret_guard.py"))
+	}
+	if err := os.WriteFile(settingsPath, []byte(`{"hooks":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, fp2, err := coverageProbeFingerprint("grok-build")
+	if err != nil || fp2 == fp1 {
+		t.Fatalf("changing ~/.grok/hooks/secure-agent.json did not invalidate fingerprint: %v", err)
+	}
+	a := newTestAPI(Deps{SocketPath: "", Store: testStore(t), Status: func() Status { return Status{Running: true} }})
+	w := probePost(a, "/coverage/probe", `{"harness":"grok-build"}`)
+	if w.Code != 200 {
+		t.Fatalf("start grok-build probe: %d %s", w.Code, w.Body.String())
+	}
+}

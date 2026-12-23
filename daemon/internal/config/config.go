@@ -448,21 +448,48 @@ func normalizeAgentKinds(defs []AgentDef) []AgentDef {
 	return defs
 }
 
+// CanonicalAgentName maps legacy harness names to their current canonical
+// IDs (case-insensitively). Unknown names are returned unchanged.
+func CanonicalAgentName(name string) string {
+	switch strings.ToLower(name) {
+	case "cursor":
+		return "grok-build"
+	case "cursor-ide":
+		return "grok-build-ide"
+	default:
+		return name
+	}
+}
+
+// LegacyAgentName returns the previous name for a renamed agent, or "" if
+// none. Lookup paths check it so persisted rules, mutes, and allowlists
+// written before the rename keep matching.
+func LegacyAgentName(name string) string {
+	switch strings.ToLower(name) {
+	case "grok-build":
+		return "cursor"
+	case "grok-build-ide":
+		return "cursor-ide"
+	default:
+		return ""
+	}
+}
+
 // filterDisabledAgents drops agents the operator disabled via
-// disabled_agents (case-insensitive name match) — the Providers settings
-// writes this list. A name in disabled_agents that matches nothing is
-// ignored (stale entries must not error).
+// disabled_agents (case-insensitive canonical name match) — the Providers
+// settings writes this list. A name in disabled_agents that matches nothing
+// is ignored (stale entries must not error).
 func filterDisabledAgents(all []AgentDef, disabled []string) []AgentDef {
 	if len(disabled) == 0 {
 		return all
 	}
 	off := map[string]bool{}
 	for _, d := range disabled {
-		off[strings.ToLower(d)] = true
+		off[strings.ToLower(CanonicalAgentName(d))] = true
 	}
 	out := all[:0]
 	for _, a := range all {
-		if !off[strings.ToLower(a.Name)] {
+		if !off[strings.ToLower(CanonicalAgentName(a.Name))] {
 			out = append(out, a)
 		}
 	}
