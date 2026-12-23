@@ -127,7 +127,7 @@ func TestAllowlistSuggestApproveRoundTrip(t *testing.T) {
 	conn.TS = now.Add(minSuggestionCount * time.Second)
 	cr.Observe(conn)
 	got := get("/allowlist/suggestions")
-	if len(got) != 1 || got[0].Host != "downloads.example.com" || got[0].Agent != "cursor" || got[0].Count != minSuggestionCount {
+	if len(got) != 1 || got[0].Host != "downloads.example.com" || got[0].Agent != "grok-build" || got[0].Count != minSuggestionCount {
 		t.Fatalf("suggestion wrong: %+v", got)
 	}
 

@@ -44,7 +44,7 @@ final class SettingsNavigationTests: XCTestCase {
                 .split(separator: ",").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"")) }
             shipped.append((agent, list))
         }
-        let hosts: Set<String> = ["claude-desktop", "cursor-ide"]
+        let hosts: Set<String> = ["claude-desktop", "grok-build-ide"]
         let expected = shipped.filter { !hosts.contains($0.name) }
         XCTAssertGreaterThanOrEqual(expected.count, 11, "defaults.yaml agents list not found")
         XCTAssertEqual(SetupManager.knownAgents.map(\.name).sorted(), expected.map(\.name).sorted())

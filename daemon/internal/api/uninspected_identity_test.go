@@ -153,10 +153,10 @@ func TestInfraAppRowsCarryKindAndAreNotSuggested(t *testing.T) {
 	for _, r := range rows {
 		kinds[r.Agent] = r.AgentKind
 	}
-	if len(kinds) != 2 || kinds["cursor-ide"] != config.AgentKindInfra || kinds["cursor"] != "" {
-		t.Fatalf("agent kinds = %v, want cursor-ide infra and cursor empty", kinds)
+	if len(kinds) != 2 || kinds["grok-build-ide"] != config.AgentKindInfra || kinds["grok-build"] != "" {
+		t.Fatalf("agent kinds = %v, want grok-build-ide infra and grok-build empty", kinds)
 	}
-	if got := a.suggestionList(); len(got) != 1 || got[0].Agent != "cursor" {
-		t.Fatalf("suggestions = %+v, want only cursor's", got)
+	if got := a.suggestionList(); len(got) != 1 || got[0].Agent != "grok-build" {
+		t.Fatalf("suggestions = %+v, want only grok-build's", got)
 	}
 }

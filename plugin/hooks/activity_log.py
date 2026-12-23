@@ -197,30 +197,66 @@ def _ancestor_is_grok_agents() -> bool:
                     break
                 pid = int(fields[1])
         else:
-            import subprocess
-            import time
-            deadline = time.monotonic() + 1.0
-            for _ in range(6):
-                if pid <= 1 or pid in seen:
-                    break
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    break
-                seen.add(pid)
+            import ctypes
+            import struct
+            used_proc_pidinfo = False
+            try:
+                libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+                proc_pidinfo = libc.proc_pidinfo
+                proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+                proc_pidinfo.restype = ctypes.c_int
+                buf = ctypes.create_string_buffer(136)  # sizeof(struct proc_bsdinfo)
+                cur = pid
+                verified_any = False
+                for _ in range(6):
+                    if cur <= 1 or cur in seen:
+                        break
+                    seen.add(cur)
+                    n = proc_pidinfo(cur, 3, 0, buf, 136)  # PROC_PIDTBSDINFO = 3
+                    if n != 136:
+                        break
+                    raw = buf.raw
+                    pbi_pid, pbi_ppid = struct.unpack_from("<II", raw, 12)
+                    if pbi_pid != cur:
+                        break
+                    verified_any = True
+                    comm = raw[40:56].split(b"\x00", 1)[0].decode("utf-8", errors="replace").lower()
+                    if os.path.basename(comm).startswith("grok-agents"):
+                        result = True
+                        break
+                    cur = pbi_ppid
+                used_proc_pidinfo = verified_any
+            except Exception:
+                used_proc_pidinfo = False
+            if not used_proc_pidinfo:
+                import subprocess
                 out = subprocess.run(
-                    ["ps", "-o", "ppid=,comm=", "-p", str(pid)],
-                    capture_output=True, text=True, timeout=min(0.5, left),
+                    ["/bin/ps", "-axo", "pid=,ppid=,comm="],
+                    capture_output=True, text=True, timeout=1.0,
                 )
-                if out.returncode != 0 or not out.stdout.strip():
-                    break
-                parts = out.stdout.strip().split(None, 1)
-                if len(parts) < 2:
-                    break
-                comm = os.path.basename(parts[1].strip()).lower()
-                if comm.startswith("grok-agents"):
-                    result = True
-                    break
-                pid = int(parts[0])
+                if out.returncode == 0 and out.stdout:
+                    table: dict[int, tuple[int, str]] = {}
+                    for line in out.stdout.splitlines():
+                        parts = line.strip().split(None, 2)
+                        if len(parts) < 3:
+                            continue
+                        try:
+                            row_pid = int(parts[0])
+                            row_ppid = int(parts[1])
+                        except ValueError:
+                            continue
+                        table[row_pid] = (row_ppid, os.path.basename(parts[2].strip()).lower())
+                    cur = pid
+                    seen_ps: set[int] = set()
+                    for _ in range(6):
+                        if cur <= 1 or cur in seen_ps or cur not in table:
+                            break
+                        seen_ps.add(cur)
+                        row_ppid, comm = table[cur]
+                        if comm.startswith("grok-agents"):
+                            result = True
+                            break
+                        cur = row_ppid
     except Exception:
         result = False
     _ANCESTOR_GROK_CACHE = result

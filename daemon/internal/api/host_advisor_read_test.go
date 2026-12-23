@@ -46,12 +46,12 @@ func TestHostAdvisorReadBatchFailureAndRecovery(t *testing.T) {
 					for n := 0; n < 4-i; n++ {
 						cr.Observe(event.Event{Kind: event.KindConnOpen, PID: 42, TS: at, RemoteHost: host, RemotePort: 443})
 					}
-					if err := st.PutAdvisorVerdict("host:cursor|"+host, "host", model.AdvisorVerdict{Rationale: "stored", CreatedAt: at}); err != nil {
+					if err := st.PutAdvisorVerdict("host:grok-build|"+host, "host", model.AdvisorVerdict{Rationale: "stored", CreatedAt: at}); err != nil {
 						t.Fatal(err)
 					}
 				}
 				if damage == "corrupt" {
-					_, err = db.Exec(`UPDATE advisor_verdicts SET created_at='invalid' WHERE subject_id='host:cursor|203.0.113.5'`)
+					_, err = db.Exec(`UPDATE advisor_verdicts SET created_at='invalid' WHERE subject_id='host:grok-build|203.0.113.5'`)
 				} else {
 					_, err = db.Exec(`ALTER TABLE advisor_verdicts RENAME TO unavailable_advice`)
 				}
@@ -101,7 +101,7 @@ func TestHostAdvisorReadBatchFailureAndRecovery(t *testing.T) {
 					t.Errorf("host batch fault lost or counted per row: %+v", h)
 				}
 				if damage == "corrupt" {
-					_, err = db.Exec(`UPDATE advisor_verdicts SET created_at=? WHERE subject_id='host:cursor|203.0.113.5'`, at.Format(time.RFC3339Nano))
+					_, err = db.Exec(`UPDATE advisor_verdicts SET created_at=? WHERE subject_id='host:grok-build|203.0.113.5'`, at.Format(time.RFC3339Nano))
 				} else {
 					_, err = db.Exec(`ALTER TABLE unavailable_advice RENAME TO advisor_verdicts`)
 				}

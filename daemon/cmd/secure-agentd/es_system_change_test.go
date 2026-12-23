@@ -67,10 +67,10 @@ func TestSpoolSystemChangeEventsRaiseFlags(t *testing.T) {
 
 	got := spoolFlags(t, lines, 5)
 	wantFlags := []string{
-		"launch-item-change|pid=500|agent=cursor|/Applications/Secure Agent.app/Contents/Library/LaunchDaemons/com.cavi-ai.secure-agent-esd.plist",
-		"launch-item-change|pid=500|agent=cursor|/Users/x/Library/LaunchAgents/com.example.helper.plist",
-		"trust-change|pid=500|agent=cursor|/Users/x/Downloads/tool",
-		"trust-change|pid=500|agent=cursor|com.example.proxy",
+		"launch-item-change|pid=500|agent=grok-build|/Applications/Secure Agent.app/Contents/Library/LaunchDaemons/com.cavi-ai.secure-agent-esd.plist",
+		"launch-item-change|pid=500|agent=grok-build|/Users/x/Library/LaunchAgents/com.example.helper.plist",
+		"trust-change|pid=500|agent=grok-build|/Users/x/Downloads/tool",
+		"trust-change|pid=500|agent=grok-build|com.example.proxy",
 		"xprotect-detection|pid=0|agent=xprotect|/Users/x/Downloads/installer.app",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(wantFlags) {
@@ -116,9 +116,9 @@ func TestSpoolLaunchItemFileWriterRaisesFlag(t *testing.T) {
 
 	got := spoolFlags(t, kept, 3)
 	wantFlags := []string{
-		"launch-item-change|pid=500|agent=cursor|/Users/x/Library/LaunchAgents/com.example.moved.plist",
-		"launch-item-change|pid=500|agent=cursor|/Users/x/Library/LaunchAgents/com.example.probe.plist",
-		"launch-item-change|pid=500|agent=cursor|/Users/x/Library/LaunchAgents/com.example.probe.plist",
+		"launch-item-change|pid=500|agent=grok-build|/Users/x/Library/LaunchAgents/com.example.moved.plist",
+		"launch-item-change|pid=500|agent=grok-build|/Users/x/Library/LaunchAgents/com.example.probe.plist",
+		"launch-item-change|pid=500|agent=grok-build|/Users/x/Library/LaunchAgents/com.example.probe.plist",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(wantFlags) {
 		t.Fatalf("stored flags:\n got  %q\n want %q", got, wantFlags)
@@ -196,8 +196,8 @@ func TestSpoolTrustChangeFileWriterRaisesFlag(t *testing.T) {
 
 	got := spoolFlags(t, kept, 2)
 	wantFlags := []string{
-		"trust-change|pid=500|agent=cursor|/Users/x/Downloads/Probe.app",
-		"trust-change|pid=500|agent=cursor|com.example.probe",
+		"trust-change|pid=500|agent=grok-build|/Users/x/Downloads/Probe.app",
+		"trust-change|pid=500|agent=grok-build|com.example.probe",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(wantFlags) {
 		t.Fatalf("stored flags:\n got  %q\n want %q", got, wantFlags)
@@ -233,9 +233,9 @@ func TestTrustChangeProfileFileDeletedAfterInstallRead(t *testing.T) {
 	}
 	flags := observe(esSystemLineAt("2026-10-28T22:00:00.000000000Z", "profile_add", mdmclient,
 		`{"instigator":`+settings+`,"is_update":false,"profile":{"identifier":"com.example.staged","uuid":"5D4C1E2A-0000-4000-8000-000000000003","install_source":1,"organization":"","display_name":"Staged","scope":"User"},"instigator_token":{"pid":610}}`))
-	if len(flags) != 1 || flags[0].Rule != "trust-change" || flags[0].Agent != "cursor" || flags[0].PID != 500 ||
+	if len(flags) != 1 || flags[0].Rule != "trust-change" || flags[0].Agent != "grok-build" || flags[0].PID != 500 ||
 		flags[0].Evidence[0].Label != "com.example.staged" || !strings.Contains(flags[0].Evidence[0].Text, profile) {
-		t.Fatalf("flags = %+v, want one trust-change for cursor pid 500 naming com.example.staged from %s", flags, profile)
+		t.Fatalf("flags = %+v, want one trust-change for grok-build pid 500 naming com.example.staged from %s", flags, profile)
 	}
 }
 
@@ -280,9 +280,9 @@ func TestSpoolSystemChangeExitedWriterChild(t *testing.T) {
 
 	got := spoolFlags(t, kept, 3)
 	wantFlags := []string{
-		"launch-item-change|pid=503|agent=cursor|/Users/x/Library/LaunchAgents/com.example.child.plist",
-		"trust-change|pid=501|agent=cursor|/Users/x/Downloads/Child.app",
-		"trust-change|pid=502|agent=cursor|com.example.child",
+		"launch-item-change|pid=503|agent=grok-build|/Users/x/Library/LaunchAgents/com.example.child.plist",
+		"trust-change|pid=501|agent=grok-build|/Users/x/Downloads/Child.app",
+		"trust-change|pid=502|agent=grok-build|com.example.child",
 	}
 	if fmt.Sprint(got) != fmt.Sprint(wantFlags) {
 		t.Fatalf("stored flags:\n got  %q\n want %q", got, wantFlags)

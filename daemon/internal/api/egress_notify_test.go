@@ -97,7 +97,7 @@ func TestUninspectedEgressEndpoint(t *testing.T) {
 
 	// Default 24h window: only the fresh endpoint, with its count.
 	got := get("/egress/uninspected")
-	if len(got) != 1 || got[0].Host != "fresh.example.com" || got[0].Count != 2 || got[0].Agent != "cursor" {
+	if len(got) != 1 || got[0].Host != "fresh.example.com" || got[0].Count != 2 || got[0].Agent != "grok-build" {
 		t.Fatalf("default window wrong: %+v", got)
 	}
 	// Wider window reaches the stale endpoint too.
