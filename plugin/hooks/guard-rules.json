@@ -46,6 +46,11 @@
         "~/.claude/hooks/**",
         "~/.cursor/hooks/**",
         "~/.cursor/hooks.json",
+        "~/.grok/hooks/**",
+        "~/.grok/hooks.json",
+        "~/.grok/config.toml",
+        "~/.grok/trusted_folders.toml",
+        "~/.config/secure-agent/hooks/**",
         "~/.config/opencode/hooks/**"
       ],
       "mode": "monitor",

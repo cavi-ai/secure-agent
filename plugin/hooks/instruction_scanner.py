@@ -20,11 +20,12 @@ GIT_SAFE = ["git", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"
 GIT_ORIGIN_BUDGET_S = 2.0
 
 # Files harnesses load as standing instructions.
-INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", "SKILL.md", "copilot-instructions.md")
+INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", "GROK.md", ".cursorrules", "SKILL.md", "copilot-instructions.md")
 INSTRUCTION_ROOT_RELPATHS = (
     "AGENTS.md",
     "CLAUDE.md",
     "GEMINI.md",
+    "GROK.md",
     ".cursorrules",
     "SKILL.md",
     os.path.join(".github", "copilot-instructions.md"),
@@ -37,6 +38,7 @@ PROJECT_SKILLS = {
     "claude": (os.path.join(".claude", "skills"),),
     "codex": (SHARED_SKILLS,),
     "cursor": (os.path.join(".cursor", "skills"), SHARED_SKILLS),
+    "grok-build": (os.path.join(".grok", "skills"), os.path.join(".cursor", "skills"), SHARED_SKILLS),
     "gemini": (os.path.join(".gemini", "skills"), SHARED_SKILLS),
 }
 INSTRUCTION_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -145,9 +147,14 @@ def is_instruction_file(path: str) -> bool:
     if base in INSTRUCTION_FILES:
         return True
     parts = norm.replace("\\", "/").split("/")
-    if norm.lower().endswith(".mdc"):
+    lower = norm.lower()
+    if lower.endswith(".mdc"):
         for i in range(len(parts) - 2):
-            if parts[i] == ".cursor" and parts[i + 1] == "rules":
+            if parts[i] in (".cursor", ".grok") and parts[i + 1] == "rules":
+                return True
+    elif lower.endswith(".md"):
+        for i in range(len(parts) - 2):
+            if parts[i] == ".grok" and parts[i + 1] == "rules":
                 return True
     return norm.replace("\\", "/").endswith(".github/copilot-instructions.md")
 
@@ -166,7 +173,7 @@ def instruction_dir(root_fd: int, relative: str):
         os.close(fd)
 
 
-def instruction_entries(root_fd: int, relative: str, *, skills: bool) -> list[str]:
+def instruction_entries(root_fd: int, relative: str, *, skills: bool, exts: tuple[str, ...] = (".mdc",)) -> list[str]:
     names = []
     limit = MAX_SKILL_FILES if skills else MAX_CURSOR_RULE_FILES
     try:
@@ -175,7 +182,7 @@ def instruction_entries(root_fd: int, relative: str, *, skills: bool) -> list[st
                 if skills:
                     include = entry.is_dir(follow_symlinks=False)
                 else:
-                    include = entry.name.lower().endswith(".mdc") and entry.is_file(follow_symlinks=False)
+                    include = entry.name.lower().endswith(exts) and entry.is_file(follow_symlinks=False)
                 if include:
                     names.append(entry.name)
                     if len(names) == limit:
@@ -216,11 +223,14 @@ def scan_instruction_root(
     except OSError:
         return
     try:
-        rules_dir = os.path.join(".cursor", "rules")
+        cursor_rules_dir = os.path.join(".cursor", "rules")
+        grok_rules_dir = os.path.join(".grok", "rules")
         paths = list(INSTRUCTION_ROOT_RELPATHS) if standing else []
         if standing:
-            paths.extend(os.path.join(rules_dir, name)
-                         for name in instruction_entries(root_fd, rules_dir, skills=False))
+            paths.extend(os.path.join(cursor_rules_dir, name)
+                         for name in instruction_entries(root_fd, cursor_rules_dir, skills=False))
+            paths.extend(os.path.join(grok_rules_dir, name)
+                         for name in instruction_entries(root_fd, grok_rules_dir, skills=False, exts=(".md", ".mdc")))
         standing_count = len(paths)
         for skill_dir in skill_dirs:
             paths.extend(os.path.join(skill_dir, name, "SKILL.md")

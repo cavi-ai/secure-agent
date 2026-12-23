@@ -56,6 +56,7 @@ class Verdict(NamedTuple):
     touched: tuple = ()
     untrusted: dict | None = None
     subject: str = ""
+    reason: str = ""
 
 
 ALLOW_VERDICT = Verdict("allow")

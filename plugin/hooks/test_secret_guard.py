@@ -537,12 +537,11 @@ def test_deny_uses_current_pretooluse_shape():
     assert hso.get("hookEventName") == "PreToolUse", out
     assert hso.get("permissionDecision") == "deny", out
     assert hso.get("permissionDecisionReason"), out
-    # Cursor keys stay for the other runtime.
+    # Grok Build triple-protocol deny keys and Cursor keys stay together.
+    assert out.get("decision") == "deny", out
+    assert out.get("reason") == out.get("agent_message"), out
     assert out.get("user_message"), out
     assert out.get("agent_message"), out
-    # The deprecated top-level keys must be gone.
-    assert "decision" not in out, out
-    assert "reason" not in out, out
 
 
 EXTRA_TESTS += [

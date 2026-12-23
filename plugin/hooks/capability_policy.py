@@ -114,7 +114,7 @@ def evaluate_capability_profile(
         )
 
     if profile == "read-only":
-        if tool in {"Write", "Edit", "MultiEdit", "NotebookEdit"}:
+        if tool in {"Write", "Edit", "MultiEdit", "NotebookEdit", "StrReplace", "Delete"}:
             return verdict_cls(
                 "deny",
                 "capability-profile:read-only",

@@ -153,19 +153,106 @@ def session_id(payload: dict | None = None) -> str:
 
 _SESSION_ID = ""
 
-# Harness name by the payload's ``transcript_path`` or the agent's env. The
-# transcript path is the reliable signal: Claude Code writes
-# ~/.claude/projects/<slug>/<session>.jsonl, so its presence names the harness
-# even when no env var survives into the hook subprocess.
+_GROK_ENV_VARS = ("GROK_SESSION_ID", "GROK_BUILD", "GROK_HOOK_EVENT", "GROK_AGENT")
+_GROK_PAYLOAD_KEYS = ("toolName", "toolInput", "hookEventName", "workspaceRoot", "sessionId")
+_ANCESTOR_GROK_CACHE: bool | None = None
+
+
+def _script_is_grok_build() -> bool:
+    for candidate in (__file__, sys.argv[0] if sys.argv else ""):
+        if not candidate:
+            continue
+        norm = candidate.replace("\\", "/")
+        if "/grok-build/" in norm or "/.grok/" in norm:
+            return True
+    return False
+
+
+def _ancestor_is_grok_agents() -> bool:
+    """Bounded, cached ancestor-process check for grok-agents (runs at most once)."""
+    global _ANCESTOR_GROK_CACHE
+    if _ANCESTOR_GROK_CACHE is not None:
+        return _ANCESTOR_GROK_CACHE
+    result = False
+    try:
+        pid = os.getppid()
+        seen: set[int] = set()
+        if os.path.isdir("/proc"):
+            for _ in range(6):
+                if pid <= 1 or pid in seen:
+                    break
+                seen.add(pid)
+                with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as fh:
+                    comm = fh.read().strip()
+                if os.path.basename(comm).lower().startswith("grok-agents"):
+                    result = True
+                    break
+                with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+                    stat_line = fh.read()
+                rparen = stat_line.rfind(")")
+                if rparen < 0:
+                    break
+                fields = stat_line[rparen + 2:].split()
+                if len(fields) < 2:
+                    break
+                pid = int(fields[1])
+        else:
+            import subprocess
+            import time
+            deadline = time.monotonic() + 1.0
+            for _ in range(6):
+                if pid <= 1 or pid in seen:
+                    break
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                seen.add(pid)
+                out = subprocess.run(
+                    ["ps", "-o", "ppid=,comm=", "-p", str(pid)],
+                    capture_output=True, text=True, timeout=min(0.5, left),
+                )
+                if out.returncode != 0 or not out.stdout.strip():
+                    break
+                parts = out.stdout.strip().split(None, 1)
+                if len(parts) < 2:
+                    break
+                comm = os.path.basename(parts[1].strip()).lower()
+                if comm.startswith("grok-agents"):
+                    result = True
+                    break
+                pid = int(parts[0])
+    except Exception:
+        result = False
+    _ANCESTOR_GROK_CACHE = result
+    return result
+
+
+# Harness name by explicit env, Grok Build signals, payload shape, or
+# ``transcript_path``. Canonical ID for Grok Build / legacy Cursor payloads is
+# "grok-build"; the daemon aliases "cursor" -> "grok-build".
 def detect_harness(payload: dict | None = None) -> str:
     env_harness = os.environ.get("SECURE_AGENT_HARNESS", "")
     if env_harness:
         return env_harness
+    if any(os.environ.get(var) for var in _GROK_ENV_VARS):
+        return "grok-build"
+    if _script_is_grok_build():
+        return "grok-build"
     if payload:
+        if any(payload.get(key) for key in _GROK_PAYLOAD_KEYS):
+            return "grok-build"
         if payload.get("cursor_version") or payload.get("conversation_id"):
-            return "cursor"
-        tp = payload.get("transcript_path") or ""
-        if ".claude/projects" in tp or payload.get("session_id"):
+            return "grok-build"
+        tp = str(payload.get("transcript_path") or "")
+        if ".claude/projects" in tp:
+            return "claude"
+        if payload.get("session_id"):
+            has_claude_env = bool(os.environ.get("CLAUDE_SESSION_ID") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"))
+            has_codex_env = bool(os.environ.get("CODEX_SESSION_ID") or ".codex/" in tp)
+            has_cursor_env = bool(os.environ.get("CURSOR_TRACE_ID"))
+            if not has_claude_env and not has_codex_env and not has_cursor_env:
+                if _ancestor_is_grok_agents():
+                    return "grok-build"
             return "claude"
     return "claude" if os.environ.get("CLAUDE_SESSION_ID") else ""
 
