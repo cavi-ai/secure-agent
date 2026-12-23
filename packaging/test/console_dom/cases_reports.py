@@ -77,7 +77,7 @@ def run_live_only_hides_a_harness_with_nothing_running(page):
     rail = dom_query(dom).find(attrs={'id': 'session-rail'})
     check(
         'live only hides a harness with nothing running',
-        not rail.has(None, {'data-harness': 'cursor'}),
+        not rail.has(None, {'data-harness': 'grok-build'}),
     )
 
 def run_live_cards_carry_kill_ended_cards_do_not(page):

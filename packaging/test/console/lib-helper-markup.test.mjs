@@ -74,7 +74,7 @@ const vendor = metric => lines('<div class="fw-promote-vendor">', '    <div clas
   '  </div>');
 
 const unknownChip = `<span class="harness-chip" title="${E}"><span class="harness-glyph" data-harness-color="hsl(264 62% 62%)" aria-hidden="true">&lt;</span><span class="harness-label">${E}</span></span>`;
-const cursorChip = '<span class="harness-chip" title="Cursor"><span class="harness-tile hk-cursor light" aria-hidden="true"><svg class="harness-logo" aria-hidden="true"><use href="#logo-cursor"/></svg></span><span class="harness-label">Cursor</span></span>';
+const cursorChip = '<span class="harness-chip" title="Grok Build"><span class="harness-tile hk-grok-build light" aria-hidden="true"><svg class="harness-logo" aria-hidden="true"><use href="#logo-grok"/></svg></span><span class="harness-label">Grok Build</span></span>';
 const policyRow = (main, sub, meta) => `<div class="policy-row"><div class="policy-row-main">${main}</div><div class="policy-row-sub">${sub}</div>`
   + (meta === undefined ? '' : `<span class="policy-row-meta">${meta}</span>`) + '</div>';
 const group = (title, rows) => `<section class="policy-harness-group"><div class="policy-harness-title">${title}</div>${rows}</section>`;

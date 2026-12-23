@@ -579,15 +579,18 @@ function sessionShort(id) {
 // harnessMeta: per-harness identity for the console — display name, brand
 // color, and the sprite symbol of its mark (index.html, #logo-*). Needles
 // match the harness names the daemon reports by substring, first match wins,
-// so "claude-desktop" is listed before "claude" and "cursor-ide" before "cursor". Infra entries (IDEs, local model
-// servers) are tracked but shown apart and never counted as agents. Known
+// so "claude-desktop" is listed before "claude", "grok-build-ide" before
+// "grok-build", and "cursor-ide" before "cursor". Infra entries (IDEs, local
+// model servers) are tracked but shown apart and never counted as agents. Known
 // harnesses without a mark keep a text glyph. Colors must match the .hk-<key>
 // rules in style.css. Pure: returns data, no DOM.
 const HARNESS_TABLE = [
   { needle: 'claude-desktop', key: 'claude-desktop', label: 'Claude', color: '#D97757', logo: 'logo-claude', infra: true },
   { needle: 'claude', key: 'claude', label: 'Claude Code', color: '#D97757', logo: 'logo-claude' },
-  { needle: 'cursor-ide', key: 'cursor-ide', label: 'Cursor', color: '#000000', logo: 'logo-cursor', tile: 'light', infra: true },
-  { needle: 'cursor', key: 'cursor', label: 'Cursor', color: '#000000', logo: 'logo-cursor', tile: 'light' },
+  { needle: 'grok-build-ide', key: 'grok-build-ide', label: 'Grok Build', color: '#18181B', logo: 'logo-grok', tile: 'light', infra: true },
+  { needle: 'grok-build', key: 'grok-build', label: 'Grok Build', color: '#18181B', logo: 'logo-grok', tile: 'light' },
+  { needle: 'cursor-ide', key: 'grok-build-ide', label: 'Grok Build', color: '#18181B', logo: 'logo-grok', tile: 'light', infra: true },
+  { needle: 'cursor', key: 'grok-build', label: 'Grok Build', color: '#18181B', logo: 'logo-grok', tile: 'light' },
   { needle: 'codex', key: 'codex', label: 'Codex', color: '#10A37F', logo: 'logo-codex' },
   { needle: 'opencode', key: 'opencode', label: 'opencode', color: '#000000', logo: 'logo-opencode' },
   { needle: 'openclaw', key: 'openclaw', label: 'OpenClaw', color: 'hsl(342 62% 62%)', glyph: 'O' },
@@ -622,7 +625,7 @@ function harnessMeta(name) {
 }
 
 // harnessChipHTML: the harness mark for list rows and group heads. A known
-// mark renders white on its brand tile (Cursor dark on a light tile); the
+// mark renders white on its brand tile (Grok Build dark on a light tile); the
 // tile color comes from the .hk-<key> class because the console CSP
 // (style-src 'self') drops inline style attributes. Unknown harnesses keep
 // the hashed-hue initial, applied by applyInlineMetrics. opts.label appends
@@ -1386,7 +1389,7 @@ function explainActionItems(flag, extra) {
 // ---------- agent families ----------
 
 // familyTitle: the display name for an agent id — the harness label when the
-// id is a known harness ("cursor-ide" → "Cursor"), otherwise the id as-is
+// id is a known harness ("grok-build-ide" → "Grok Build"), otherwise the id as-is
 // ("lm-server", "untagged:node"): it names a process, not a product.
 function familyTitle(name) {
   const s = String(name || '').trim();
