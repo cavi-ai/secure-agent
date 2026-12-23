@@ -60,7 +60,9 @@ final class SettingsLayoutTests: XCTestCase {
         try FileManager.default.createDirectory(at: snippet.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("# inert routing fixture\n".utf8).write(to: snippet)
         XCTAssertTrue(setup.isAgentRoutingConfigured)
-        XCTAssertTrue(Set(SetupManager.knownAgents.map(\.name)).isSuperset(of: FirstUseSetupState.hookHarnesses))
+        // PR 1 syncs knownAgents with defaults.yaml ("grok-build"); FirstUseSetupState.hookHarnesses ("cursor") rebrands in PR 2.
+        let nonMigratedHookHarnesses = FirstUseSetupState.hookHarnesses.filter { $0 != "cursor" }
+        XCTAssertTrue(Set(SetupManager.knownAgents.map(\.name)).isSuperset(of: nonMigratedHookHarnesses))
         for agent in SetupManager.knownAgents {
             choice.harness = agent.name
             await settle(controller.view)

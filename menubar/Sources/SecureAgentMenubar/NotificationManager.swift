@@ -133,6 +133,114 @@ public final class NotificationManager: NSObject, @unchecked Sendable {
         }
     }
 
+    public struct GuardResolutionBanner: Equatable, Sendable {
+        public let identifier: String
+        public let title: String
+        public let subtitle: String?
+        public let body: String
+    }
+
+    /// Test hook: receives the formatted banner instead of posting to
+    /// UNUserNotificationCenter (which requires a bundled .app).
+    var guardResolutionDelivery: ((GuardResolutionBanner) -> Void)?
+
+    private let guardNoticeDedup = OSAllocatedUnfairLock(initialState: [String: Date]())
+    private static let guardNoticeBurstWindow: TimeInterval = 5
+    private static let guardNoticeIDWindow: TimeInterval = 300
+
+    static func shortenedTarget(_ path: String?) -> String? {
+        guard let trimmed = path?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        let candidate: String
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") {
+            let last = (trimmed as NSString).lastPathComponent
+            candidate = last.isEmpty ? trimmed : last
+        } else {
+            candidate = trimmed
+        }
+        if candidate.count <= 48 { return candidate }
+        return String(candidate.prefix(45)) + "…"
+    }
+
+    static func guardResolutionBanner(for notice: GuardResolutionNotice) -> GuardResolutionBanner {
+        let agentLabel = notice.agent.isEmpty ? "an agent" : AgentIdentity.displayName(notice.agent)
+        let toolLabel = notice.tool.isEmpty ? "tool access" : notice.tool
+        let target = shortenedTarget(notice.path)
+        let title: String
+        let body: String
+        switch notice.reason {
+        case .timeout:
+            title = "Approval timed out"
+            if let target {
+                body = "Blocked \(toolLabel) for \(agentLabel) (\(target)) — no response before deadline."
+            } else {
+                body = "Blocked \(toolLabel) for \(agentLabel) — no response before deadline."
+            }
+        case .queueFull:
+            title = "Approval queue full"
+            body = "Blocked \(toolLabel) for \(agentLabel) — clear pending prompts in Secure Agent."
+        }
+        let subtitle: String? = (notice.pid ?? 0) > 0 ? "\(agentLabel) · PID \(notice.pid!)" : nil
+        let suffix = notice.eventID ?? notice.ts ?? UUID().uuidString
+        let identifier = "secure-agent.guard-resolved.\(notice.reason.rawValue).\(suffix)"
+        return GuardResolutionBanner(identifier: identifier, title: title, subtitle: subtitle, body: body)
+    }
+
+    private func shouldDeliverGuardResolution(_ notice: GuardResolutionNotice, now: Date) -> Bool {
+        let key: String
+        let window: TimeInterval
+        if let eventID = notice.eventID, !eventID.isEmpty {
+            key = "id:\(notice.reason.rawValue):\(eventID)"
+            window = .infinity
+        } else if let ts = notice.ts, !ts.isEmpty {
+            key = "ts:\(notice.reason.rawValue):\(ts):\(notice.pid ?? 0):\(notice.sessionID ?? ""):\(notice.agent):\(notice.tool):\(notice.path ?? "")"
+            window = Self.guardNoticeIDWindow
+        } else {
+            key = "sig:\(notice.reason.rawValue):\(notice.pid ?? 0):\(notice.sessionID ?? ""):\(notice.agent):\(notice.tool):\(notice.path ?? "")"
+            window = Self.guardNoticeBurstWindow
+        }
+        return guardNoticeDedup.withLock { seen in
+            if let previous = seen[key] {
+                if window == .infinity || now.timeIntervalSince(previous) < window {
+                    return false
+                }
+            }
+            seen[key] = now
+            if seen.count > 500 {
+                let cutoff = now.addingTimeInterval(-Self.guardNoticeIDWindow)
+                seen = seen.filter { $0.value > cutoff }
+            }
+            return true
+        }
+    }
+
+    public func sendGuardResolutionNotification(_ notice: GuardResolutionNotice) {
+        guard shouldDeliverGuardResolution(notice, now: clock()) else { return }
+        let banner = Self.guardResolutionBanner(for: notice)
+        if let guardResolutionDelivery {
+            guardResolutionDelivery(banner)
+            return
+        }
+        guard isSupported else {
+            print("[secure-agent-menubar] Guard rejection [\(banner.title)]: \(banner.body)")
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = banner.title
+        if let subtitle = banner.subtitle {
+            content.subtitle = subtitle
+        }
+        content.body = banner.body
+        content.interruptionLevel = .timeSensitive
+        content.sound = .defaultCritical
+        let request = UNNotificationRequest(identifier: banner.identifier, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error {
+                NSLog("[secure-agent] Failed to deliver guard rejection notification: \(error.localizedDescription)")
+            }
+        }
+    }
+
     public func sendResourceNotification(_ notice: ResourceInterventionNotice) {
         let action = (notice.action ?? notice.state).replacingOccurrences(of: "_", with: " ")
         if !isSupported {

@@ -100,4 +100,38 @@ final class NotificationReconcileTests: XCTestCase {
         let target = NotificationManager.terminateTarget(from: ["pid": 99, "verified_started_at": "2026-12-21T10:00:00Z", "agent": "openclaw"])
         XCTAssertEqual(target?.title, "OpenClaw")
     }
+
+    func testGuardResolutionBurstDeduplicationAndFormatting() {
+        let manager = NotificationManager()
+        var now = Date(timeIntervalSince1970: 1_790_000_000)
+        manager.clock = { now }
+        var delivered: [NotificationManager.GuardResolutionBanner] = []
+        manager.guardResolutionDelivery = { delivered.append($0) }
+
+        let burstNotice = GuardResolutionNotice(reason: .timeout, agent: "claude", tool: "Read", path: nil)
+        manager.sendGuardResolutionNotification(burstNotice)
+        now += 1
+        manager.sendGuardResolutionNotification(burstNotice)
+        XCTAssertEqual(delivered.count, 1, "burst duplicates within 5s must be suppressed")
+        XCTAssertEqual(delivered[0].body, "Blocked Read for Claude Code — no response before deadline.")
+
+        now += 6
+        manager.sendGuardResolutionNotification(burstNotice)
+        XCTAssertEqual(delivered.count, 2, "a fresh timeout after the burst window must notify")
+
+        let keyedNotice = GuardResolutionNotice(eventID: "req-9", reason: .queueFull, agent: "codex", tool: "Bash", path: "api.example.com:8443")
+        manager.sendGuardResolutionNotification(keyedNotice)
+        now += 600
+        manager.sendGuardResolutionNotification(keyedNotice)
+        XCTAssertEqual(delivered.count, 3, "same event ID must remain deduplicated")
+        XCTAssertEqual(delivered[2].title, "Approval queue full")
+        XCTAssertEqual(delivered[2].body, "Blocked Bash for Codex — clear pending prompts in Secure Agent.")
+
+        // Colons in non-file targets (host:port) survive detail parsing intact
+        let parsed = GuardResolvedEvent.parse(from: #"{"detail":"timeout:claude:Bash:curl https://example.com:8443/hook"}"#)
+        XCTAssertEqual(parsed?.reason, "timeout")
+        XCTAssertEqual(parsed?.agent, "claude")
+        XCTAssertEqual(parsed?.tool, "Bash")
+        XCTAssertEqual(parsed?.path, "curl https://example.com:8443/hook")
+    }
 }

@@ -79,7 +79,7 @@ public final class SetupManager: ObservableObject {
     /// not toggles.
     public static let knownAgents: [(name: String, matches: [String])] = [
         ("codex", ["codex"]),
-        ("cursor", ["cursor"]),
+        ("grok-build", ["grok-agents", "grok-build", "grok-agent", "/bin/grok", "cursor-agent"]),
         ("openclaw", ["openclaw"]),
         ("hermes", ["hermes-agent", "/.hermes/"]),
         ("claude", ["claude"]),
