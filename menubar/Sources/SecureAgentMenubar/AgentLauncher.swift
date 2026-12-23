@@ -12,7 +12,8 @@ enum AgentLauncher {
 
     static func target(for harness: String, home: String,
                        environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Target {
-        let bundles = ["cursor": ["com.todesktop.230313mzl4w4u92"], "opencode": ["ai.opencode.desktop"],
+        let bundles = ["grok-build": ["ai.x.grok-build", "com.xai.grok-build", "com.todesktop.230313mzl4w4u92"],
+                       "opencode": ["ai.opencode.desktop"],
                        "antigravity": ["com.google.antigravity", "com.google.antigravity-ide"]]
         if let identifiers = bundles[harness] {
             let preferred = identifiers.sorted {
@@ -25,7 +26,12 @@ enum AgentLauncher {
         }
         if harness == "codex", let url = URL(string: "codex://"),
            let app = NSWorkspace.shared.urlForApplication(toOpen: url) { return .application(app) }
-        let names = harness == "antigravity" ? ["agy"] : [harness]
+        let names: [String]
+        switch harness {
+        case "antigravity": names = ["agy"]
+        case "grok-build": names = ["grok-build", "grok"]
+        default: names = [harness]
+        }
         let paths = [home + "/.local/bin", home + "/.openclaw/npm/bin", home + "/.npm-global/bin",
                      "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] +
             (environment["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }

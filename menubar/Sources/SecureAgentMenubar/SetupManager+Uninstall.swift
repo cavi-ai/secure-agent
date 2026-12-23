@@ -61,7 +61,21 @@ extension SetupManager {
             if step(harness, body) { cleared.insert(HookRegistry.hookDirectory(harness: harness, home: home)) }
         }
         unregister("claude") { try unregisterClaudeHooks() }
-        unregister("cursor") { try HookRegistry.Cursor.unregister(at: Self.cursorHooksPath, command: Self.cursorHookCommand) }
+        unregister("grok-build") {
+            let cmd = HookRegistry.selectedHookCommand(harness: "grok-build", home: home)
+            try HookRegistry.GrokBuild.unregister(at: HookRegistry.GrokBuild.hooksPath(home: home), command: cmd)
+            let altPath = home + "/.grok/hooks.json"
+            if fm.fileExists(atPath: altPath), HookRegistry.GrokBuild.containsCommand(at: altPath, command: cmd) {
+                try HookRegistry.GrokBuild.unregister(at: altPath, command: cmd)
+            }
+        }
+        unregister("cursor") {
+            let legacyPath = home + "/.cursor/hooks.json"
+            let legacyCmd = HookRegistry.selectedHookCommand(harness: "cursor", home: home)
+            if fm.fileExists(atPath: legacyPath) {
+                try HookRegistry.Cursor.unregister(at: legacyPath, command: legacyCmd)
+            }
+        }
         unregister("codex") { try HookRegistry.Codex.unregister(at: home + "/.codex/hooks.json", command: HookRegistry.selectedHookCommand(harness: "codex", home: home)) }
         unregister("antigravity") {
             try HookRegistry.Antigravity.unregister(at: home + "/.gemini/config/hooks.json",

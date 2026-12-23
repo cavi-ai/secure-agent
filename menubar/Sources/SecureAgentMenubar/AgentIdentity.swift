@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Per-harness-agent identity: a brand mark in the vendor's color so
-/// "claude", "cursor", and "codex" rows are visually distinct at a glance.
+/// "claude", "grok-build", and "codex" rows are visually distinct at a glance.
 ///
 /// Known harnesses get a drawn brand glyph (vector, no bundled assets —
 /// crisp at every size, works in SwiftPM without an xcassets catalog).
@@ -16,7 +16,8 @@ enum AgentIdentity {
 
     private static let brandColors: [String: (hex: UInt32, mono: String)] = [
         "claude": (0xD97757, "✳"), // Anthropic clay-orange, starburst
-        "cursor": (0x3D3D3D, "▰"), // Cursor near-black, split square
+        "grok-build": (0x18181B, "⊘"), // Grok Build neutral dark, slash-in-ring
+        "cursor": (0x18181B, "⊘"), // Legacy alias for Grok Build
         "codex": (0x10A37F, "⬡"),  // OpenAI teal-green, knot/hex
         "opencode": (0x7C5CFF, "〈"),
         "antigravity": (0x5B6CFF, "▲"),
@@ -31,7 +32,7 @@ enum AgentIdentity {
     nonisolated static func displayName(_ harness: String) -> String {
         switch harness.lowercased() {
         case "claude", "claude-code": return "Claude Code"
-        case "cursor": return "Cursor"
+        case "grok-build", "grok-build-ide", "cursor", "cursor-ide": return "Grok Build"
         case "codex": return "Codex"
         case "openclaw": return "OpenClaw"
         case "antigravity": return "Antigravity"
@@ -67,13 +68,13 @@ enum AgentIdentity {
     /// What a tile draws: a brand mark, or the monogram for every other
     /// harness.
     enum Glyph: Equatable {
-        case claude, cursor, codex, opencode, antigravity, ollama, lmStudio, monogram
+        case claude, grokBuild, codex, opencode, antigravity, ollama, lmStudio, monogram
     }
 
     static func glyph(for name: String) -> Glyph {
         let key = name.lowercased()
         if key.contains("claude") { return .claude }
-        if key.contains("cursor") { return .cursor }
+        if key.contains("grok-build") || key.contains("cursor") { return .grokBuild }
         if key.contains("codex") { return .codex }
         if key.contains("opencode") { return .opencode }
         if key.contains("antigravity") { return .antigravity }
@@ -93,7 +94,10 @@ enum AgentIdentity {
         return ZStack {
             switch glyph(for: name) {
             case .claude: ClaudeMarkGlyph(inset: size * 0.22, color: id.color)
-            case .cursor: CursorMark(inset: size * 0.2, color: id.color)
+            case .grokBuild:
+                GrokMark()
+                    .stroke(id.color, style: StrokeStyle(lineWidth: max(1.5, size * 0.095), lineCap: .round))
+                    .padding(size * 0.22)
             case .codex: CodexMark(inset: size * 0.2, color: id.color)
             case .opencode: OpenCodeGlyph(inset: size * 0.22, color: id.color)
             case .antigravity: TriangleMark(inset: size * 0.22, color: id.color)
@@ -106,7 +110,7 @@ enum AgentIdentity {
             }
         }
         .frame(width: size, height: size)
-        .background(key.contains("cursor") ? Color(white: 0.92) : id.color.opacity(0.16))
+        .background((key.contains("grok-build") || key.contains("cursor")) ? Color(white: 0.92) : id.color.opacity(0.16))
         .clipShape(RoundedRectangle(cornerRadius: size * 0.24))
         .help(id.known ? name : "\(name) (unknown harness)")
     }
@@ -143,29 +147,18 @@ struct ClaudeMarkGlyph: View {
 private func cos(_ a: Double) -> CGFloat { CGFloat(Foundation.cos(a)) }
 private func sin(_ a: Double) -> CGFloat { CGFloat(Foundation.sin(a)) }
 
-/// Cursor: a filled rounded square with a vertical split — the cursor logo
-/// reads as two interlocking halves.
-@MainActor
-struct CursorMark: View {
-    let inset: CGFloat
-    let color: Color
-
-    var body: some View {
-        Canvas { ctx, box in
-            let s = min(box.width, box.height) - inset
-            let x = (box.width - s) / 2, y = (box.height - s) / 2
-            let r = s * 0.22
-            var left = Path()
-            left.addRoundedRect(in: CGRect(x: x, y: y, width: s / 2, height: s),
-                                cornerSize: CGSize(width: r, height: r),
-                                style: .continuous)
-            ctx.fill(left, with: .color(color.opacity(0.9)))
-            var right = Path()
-            right.addRoundedRect(in: CGRect(x: x + s / 2, y: y + s * 0.12, width: s / 2, height: s * 0.88),
-                                 cornerSize: CGSize(width: r, height: r),
-                                 style: .continuous)
-            ctx.fill(right, with: .color(color.opacity(0.55)))
-        }
+/// Grok Build: geometric slash-in-ring mark.
+struct GrokMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height)
+        let cx = rect.midX, cy = rect.midY
+        let r = side * 0.36
+        var path = Path()
+        path.addEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+        let offset = side * 0.44
+        path.move(to: CGPoint(x: cx - offset, y: cy + offset))
+        path.addLine(to: CGPoint(x: cx + offset, y: cy - offset))
+        return path
     }
 }
 

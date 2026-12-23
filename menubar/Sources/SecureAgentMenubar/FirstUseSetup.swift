@@ -22,9 +22,9 @@ struct FirstUseSetupState {
         return .session(id)
     }
 
-    static let hookHarnesses = ["claude", "cursor", "codex", "openclaw", "antigravity", "hermes", "opencode"]
+    static let hookHarnesses = ["claude", "grok-build", "codex", "openclaw", "antigravity", "hermes", "opencode"]
     static func supportsHook(_ harness: String) -> Bool { hookHarnesses.contains(harness) }
-    static func supportsProbe(_ harness: String) -> Bool { harness == "claude" || harness == "cursor" }
+    static func supportsProbe(_ harness: String) -> Bool { harness == "claude" || harness == "grok-build" }
 
     static func activationGuidance(_ harness: String) -> String {
         switch harness {

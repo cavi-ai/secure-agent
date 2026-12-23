@@ -14,28 +14,28 @@ final class SessionFamilyTests: XCTestCase {
 
     func testFamiliesGroupByHarnessInSortOrder() {
         let s = AppState.previewAgents([
-            agent(1, "cursor", rss: 100, seen: "2026-09-15T10:00:00Z"),
+            agent(1, "grok-build", rss: 100, seen: "2026-09-15T10:00:00Z"),
             agent(2, "codex", rss: 900, seen: "2026-09-15T12:00:00Z"),
-            agent(3, "cursor", rss: 50, seen: "2026-09-15T11:00:00Z"),
+            agent(3, "grok-build", rss: 50, seen: "2026-09-15T11:00:00Z"),
             agent(4, "claude", rss: 10, seen: "2026-09-15T09:00:00Z"),
         ])
 
-        // lastActivity: codex (12:00) family first, then cursor (11:00 best), then claude.
+        // lastActivity: codex (12:00) family first, then grok-build (11:00 best), then claude.
         let fams = s.sessionBoardFamilies(sortedBy: .lastActivity)
-        XCTAssertEqual(fams.map(\.name), ["codex", "cursor", "claude"])
-        XCTAssertEqual(fams[1].rows.map(\.agent.pid), [3, 1]) // cursor sessions newest-first within family
+        XCTAssertEqual(fams.map(\.name), ["codex", "grok-build", "claude"])
+        XCTAssertEqual(fams[1].rows.map(\.agent.pid), [3, 1]) // grok-build sessions newest-first within family
         XCTAssertEqual(fams[1].rows.count, 2)
 
-        // memory: cursor family (150 total) still below codex (900) → codex first.
+        // memory: grok-build family (150 total) still below codex (900) → codex first.
         let byMem = s.sessionBoardFamilies(sortedBy: .memory)
-        XCTAssertEqual(byMem.map(\.name), ["codex", "cursor", "claude"])
+        XCTAssertEqual(byMem.map(\.name), ["codex", "grok-build", "claude"])
         XCTAssertEqual(byMem[1].totalRSSBytes, 150)
     }
 
     func testFamilyAggregates() {
         let s = AppState.previewAgents([
-            agent(1, "cursor", rss: 100, seen: "2026-09-15T10:00:00Z"),
-            agent(2, "cursor", rss: 40, seen: "2026-09-15T12:00:00Z"),
+            agent(1, "grok-build", rss: 100, seen: "2026-09-15T10:00:00Z"),
+            agent(2, "grok-build", rss: 40, seen: "2026-09-15T12:00:00Z"),
         ])
         let fam = s.sessionBoardFamilies(sortedBy: .lastActivity)[0]
         XCTAssertEqual(fam.totalRSSBytes, 140)

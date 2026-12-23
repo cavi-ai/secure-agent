@@ -181,7 +181,7 @@ final class HookRefreshTests: XCTestCase {
         XCTAssertTrue(lease.acquire(at: config + "/menubar.lock"))
         defer { lease.release() }
         var env = ProcessInfo.processInfo.environment.filter {
-            !$0.key.hasPrefix("SECURE_AGENT_") && !$0.key.hasPrefix("CLAUDE_") && !$0.key.hasPrefix("CURSOR_")
+            !$0.key.hasPrefix("SECURE_AGENT_") && !$0.key.hasPrefix("CLAUDE_") && !$0.key.hasPrefix("CURSOR_") && !$0.key.hasPrefix("GROK_")
         }
         env["HOME"] = root
         env["SECURE_AGENT_HARNESS"] = "claude"
@@ -216,6 +216,155 @@ final class ESRegrantTests: XCTestCase {
         XCTAssertTrue(SetupManager.regrantResolved(installSpoolMtime: installed, currentSpoolMtime: installed.addingTimeInterval(1)))
         XCTAssertFalse(SetupManager.regrantResolved(installSpoolMtime: installed, currentSpoolMtime: nil))
         XCTAssertTrue(SetupManager.regrantResolved(installSpoolMtime: nil, currentSpoolMtime: installed))
+    }
+}
+
+final class GrokBuildHookRegistrationTests: XCTestCase {
+    func testDisplayNameAndGlyphAliasLegacyCursorToGrokBuild() {
+        XCTAssertEqual(AgentIdentity.displayName("grok-build"), "Grok Build")
+        XCTAssertEqual(AgentIdentity.displayName("grok-build-ide"), "Grok Build")
+        XCTAssertEqual(AgentIdentity.displayName("cursor"), "Grok Build")
+        XCTAssertEqual(AgentIdentity.displayName("cursor-ide"), "Grok Build")
+    }
+
+    func testInstallSeparatesScriptsFromGrokHooksDirAndUnregistersLegacyCursor() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("grok-install-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("bundled")
+        let home = root.appendingPathComponent("home with spaces")
+        try fm.createDirectory(at: source, withIntermediateDirectories: true)
+        for name in ["secret_guard.py", "guard_rules.py", "daemon_client.py", "capability_policy.py",
+                     "instruction_scanner.py", "activity_log.py", "injection_scan.py", "guard-rules.json"] {
+            try "inert fixture".write(to: source.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+
+        // Seed legacy ~/.cursor/hooks.json with both a user hook and Secure Agent's legacy entry.
+        let legacyPath = home.appendingPathComponent(".cursor/hooks.json").path
+        let legacyCommand = HookRegistry.selectedHookCommand(harness: "cursor", home: home.path)
+        try fm.createDirectory(atPath: (legacyPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let legacyJSON: [String: Any] = [
+            "version": 1,
+            "hooks": [
+                "preToolUse": [
+                    ["command": "user-cursor-hook", "matcher": "Shell"],
+                    ["command": legacyCommand],
+                ],
+                "postToolUse": [
+                    ["command": legacyCommand],
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: legacyJSON, options: [.prettyPrinted, .sortedKeys])
+            .write(to: URL(fileURLWithPath: legacyPath))
+
+        try HookRegistry.installSelectedHooks(harness: "grok-build", bundledDir: source.path, home: home.path)
+
+        // Scripts must live in ~/.config/secure-agent/hooks/grok-build/, never in ~/.grok/hooks/.
+        let scriptDir = home.appendingPathComponent(".config/secure-agent/hooks/grok-build").path
+        XCTAssertTrue(fm.fileExists(atPath: scriptDir + "/secret_guard.py"))
+        XCTAssertTrue(fm.fileExists(atPath: scriptDir + "/guard-rules.json"))
+        let grokHooksDir = home.appendingPathComponent(".grok/hooks").path
+        XCTAssertFalse(fm.fileExists(atPath: grokHooksDir + "/guard-rules.json"))
+        XCTAssertFalse(fm.fileExists(atPath: grokHooksDir + "/secret_guard.py"))
+        let grokHooksEntries = try fm.contentsOfDirectory(atPath: grokHooksDir)
+        XCTAssertEqual(grokHooksEntries, ["secure-agent.json"])
+
+        // secure-agent.json must register PreToolUse (timeout 60, failClosed true) and PostToolUse (timeout 60).
+        let configPath = HookRegistry.GrokBuild.hooksPath(home: home.path)
+        let command = HookRegistry.selectedHookCommand(harness: "grok-build", home: home.path)
+        XCTAssertTrue(HookRegistry.GrokBuild.registered(at: configPath, command: command))
+        XCTAssertTrue(HookRegistry.selectedHooksInstalled(harness: "grok-build", home: home.path))
+        let rootObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: configPath))) as? [String: Any])
+        let hooks = try XCTUnwrap(rootObj["hooks"] as? [String: Any])
+        let preGroup = try XCTUnwrap((hooks["PreToolUse"] as? [[String: Any]])?.first)
+        let preEntry = try XCTUnwrap((preGroup["hooks"] as? [[String: Any]])?.first)
+        XCTAssertEqual(preEntry["type"] as? String, "command")
+        XCTAssertEqual(preEntry["command"] as? String, command)
+        XCTAssertEqual(preEntry["timeout"] as? Int, 60)
+        XCTAssertEqual(preEntry["failClosed"] as? Bool, true)
+        let postGroup = try XCTUnwrap((hooks["PostToolUse"] as? [[String: Any]])?.first)
+        let postEntry = try XCTUnwrap((postGroup["hooks"] as? [[String: Any]])?.first)
+        XCTAssertEqual(postEntry["type"] as? String, "command")
+        XCTAssertEqual(postEntry["command"] as? String, command)
+        XCTAssertEqual(postEntry["timeout"] as? Int, 60)
+        XCTAssertNil(postEntry["failClosed"])
+
+        // Legacy ~/.cursor/hooks.json must have Secure Agent removed while keeping the user hook.
+        XCTAssertFalse(HookRegistry.Cursor.registered(at: legacyPath, command: legacyCommand))
+        let legacyAfter = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: legacyPath))) as? [String: Any])
+        let legacyHooks = try XCTUnwrap(legacyAfter["hooks"] as? [String: Any])
+        let legacyPre = try XCTUnwrap(legacyHooks["preToolUse"] as? [[String: Any]])
+        XCTAssertEqual(legacyPre.count, 1)
+        XCTAssertEqual(legacyPre.first?["command"] as? String, "user-cursor-hook")
+        XCTAssertEqual((legacyHooks["postToolUse"] as? [[String: Any]])?.count, 0)
+    }
+
+    func testGrokBuildMergePreservesExistingHooksAndIsIdempotent() throws {
+        let dir = NSTemporaryDirectory() + "/grok-reg-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let path = dir + "/secure-agent.json"
+        let original = Data(#"{"extra":"keep","hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"user-hook","timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":"user-start"}]}]}}"#.utf8)
+        try original.write(to: URL(fileURLWithPath: path))
+        let command = "python3 '/tmp/home with spaces/.config/secure-agent/hooks/grok-build/secret_guard.py'"
+        try HookRegistry.GrokBuild.register(at: path, command: command)
+        let first = try Data(contentsOf: URL(fileURLWithPath: path))
+        try HookRegistry.GrokBuild.register(at: path, command: command)
+        XCTAssertEqual(first, try Data(contentsOf: URL(fileURLWithPath: path)))
+        XCTAssertEqual(original, try Data(contentsOf: URL(fileURLWithPath: path + ".bak-secure-agent")))
+        XCTAssertTrue(HookRegistry.GrokBuild.registered(at: path, command: command))
+        let root = try JSONSerialization.jsonObject(with: first) as! [String: Any]
+        XCTAssertEqual(root["extra"] as? String, "keep")
+        let hooks = root["hooks"] as! [String: Any]
+        XCTAssertEqual((hooks["PreToolUse"] as! [[String: Any]]).count, 2)
+        XCTAssertEqual((hooks["SessionStart"] as! [[String: Any]]).count, 1)
+        try HookRegistry.GrokBuild.unregister(at: path, command: command)
+        XCTAssertFalse(HookRegistry.GrokBuild.registered(at: path, command: command))
+        let after = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: Any]
+        let afterPre = (after["hooks"] as! [String: Any])["PreToolUse"] as! [[String: Any]]
+        XCTAssertEqual(afterPre.count, 1)
+    }
+
+    @MainActor
+    func testUninstallRemovesBothGrokBuildAndLegacyCursorRegistrations() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("grok-uninstall-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let home = root.appendingPathComponent("home").path
+        let grokConfig = HookRegistry.GrokBuild.hooksPath(home: home)
+        let grokCmd = HookRegistry.selectedHookCommand(harness: "grok-build", home: home)
+        let altGrokConfig = home + "/.grok/hooks.json"
+        let cursorConfig = home + "/.cursor/hooks.json"
+        let cursorCmd = HookRegistry.selectedHookCommand(harness: "cursor", home: home)
+        try HookRegistry.GrokBuild.register(at: grokConfig, command: grokCmd)
+        try HookRegistry.GrokBuild.register(at: altGrokConfig, command: grokCmd)
+        try HookRegistry.Cursor.register(at: cursorConfig, command: cursorCmd)
+
+        let grokDir = HookRegistry.hookDirectory(harness: "grok-build", home: home)
+        let cursorDir = HookRegistry.hookDirectory(harness: "cursor", home: home)
+        for dir in [grokDir, cursorDir] {
+            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try "inert".write(toFile: dir + "/secret_guard.py", atomically: true, encoding: .utf8)
+            try "inert".write(toFile: dir + "/guard-rules.json", atomically: true, encoding: .utf8)
+        }
+
+        let suite = "GrokBuildUninstallTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let setup = SetupManager(esService: FakeESService(), defaults: defaults, configurationHome: home,
+            plistPresent: { false }, openPane: { _ in },
+            appURL: root.appendingPathComponent("Secure Agent.app"),
+            deferAutomaticTelemetry: true, daemonClient: StubDaemonClient())
+        try setup.uninstallAll()
+
+        XCTAssertFalse(HookRegistry.GrokBuild.registered(at: grokConfig, command: grokCmd))
+        XCTAssertFalse(HookRegistry.GrokBuild.registered(at: altGrokConfig, command: grokCmd))
+        XCTAssertFalse(HookRegistry.Cursor.registered(at: cursorConfig, command: cursorCmd))
+        XCTAssertFalse(fm.fileExists(atPath: grokDir + "/secret_guard.py"))
+        XCTAssertFalse(fm.fileExists(atPath: grokDir + "/guard-rules.json"))
+        XCTAssertFalse(fm.fileExists(atPath: cursorDir + "/secret_guard.py"))
+        XCTAssertFalse(fm.fileExists(atPath: cursorDir + "/guard-rules.json"))
     }
 }
 

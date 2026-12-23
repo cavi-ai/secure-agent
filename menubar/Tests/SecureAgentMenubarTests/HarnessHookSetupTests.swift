@@ -16,7 +16,7 @@ final class HarnessHookSetupTests: XCTestCase {
         let prior = Set(NSApp.windows.map(ObjectIdentifier.init))
         defer { controller.close() }
         var openedWindow: NSWindow?
-        for harness in ["claude", "codex", "cursor", "openclaw", "hermes", "opencode", "antigravity"] {
+        for harness in ["claude", "codex", "grok-build", "openclaw", "hermes", "opencode", "antigravity"] {
             controller.show(harness: harness)
             let window = try XCTUnwrap(NSApp.windows.first { !prior.contains(ObjectIdentifier($0)) })
             await settle(try XCTUnwrap(window.contentView))
@@ -53,8 +53,8 @@ final class HarnessHookSetupTests: XCTestCase {
         let policy = activateApplication()
         defer { NSApp.setActivationPolicy(policy) }
         let cases = [
-            ("cursor", ".cursor/hooks.json", #"{"version":2,"hooks":{}}"#,
-             #"{"version":1,"extra":"keep-setting","hooks":{"preToolUse":[{"command":"user-hook"}],"sessionStart":[{"command":"user-start"}]}}"#),
+            ("grok-build", ".grok/hooks/secure-agent.json", #"{"hooks":"invalid"}"#,
+             #"{"extra":"keep-setting","hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"user-hook","timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":"user-start"}]}]}}"#),
             ("hermes", ".hermes/config.yaml", "plugins: {enabled: [user-plugin]}\n",
              "# keep-setting\nmodel: keep-model\nplugins:\n  enabled: [user-plugin]\n  disabled: [secure-agent, other-plugin]\n"),
             ("opencode", ".config/opencode/opencode.jsonc", #"{"plugins":"unsupported"}"#,

@@ -13,19 +13,19 @@ final class HeroModelTests: XCTestCase {
 
     private func flag(id: String, sev: Int, acked: Bool) -> FlagModel {
         FlagModel(id: id, rule: "keychain-access", severity: sev, ts: "",
-                  pid: 901, agent: "cursor", evidence: [], acknowledged: acked)
+                  pid: 901, agent: "grok-build", evidence: [], acknowledged: acked)
     }
 
     private func served(_ id: String, sev: Int = 3, disposition: String, text: String,
                         rec: String? = nil, acked: Bool = false) -> FlagModel {
         let actions = ["allow-host", "dismiss"].map {
-            FlagExplainAction(id: $0, label: $0 == "allow-host" ? "Allow api.example.com for cursor" : "Dismiss",
+            FlagExplainAction(id: $0, label: $0 == "allow-host" ? "Allow api.example.com for grok-build" : "Dismiss",
                               consequence: "c-\($0)", method: "POST", path: $0 == "allow-host" ? "/allowlist" : "/flags/acknowledge",
-                              body: ["agent": .string("cursor")], recommended: $0 == rec ? true : nil)
+                              body: ["agent": .string("grok-build")], recommended: $0 == rec ? true : nil)
         }
-        return FlagModel(id: id, rule: "sensitive-read-then-connect", severity: sev, ts: "", pid: 901, agent: "cursor",
+        return FlagModel(id: id, rule: "sensitive-read-then-connect", severity: sev, ts: "", pid: 901, agent: "grok-build",
                          evidence: [], acknowledged: acked, title: "Agent read a secret, then connected out",
-                         explain: FlagExplain(what: "Cursor read a sensitive file, then reached api.example.com.",
+                         explain: FlagExplain(what: "Grok Build read a sensitive file, then reached api.example.com.",
                                               disposition: FlagDisposition(state: disposition, text: text, why: ""),
                                               actions: actions))
     }
@@ -33,7 +33,7 @@ final class HeroModelTests: XCTestCase {
     /// A served flag whose daemon assessment carries `risk`, with a legacy
     /// disposition that may disagree with it.
     private func assessed(_ id: String, risk: String, disposition: String = "critical", acked: Bool = false) throws -> FlagModel {
-        let json = #"{"id":"\#(id)","rule":"sensitive-read-then-connect","severity":3,"ts":"","pid":901,"agent":"cursor","evidence":[],"acknowledged":\#(acked),"explain":{"what":"w","disposition":{"state":"\#(disposition)","text":"t","why":""},"actions":[],"assessment":{"evidence_basis":[],"risk":"\#(risk)","control":"unknown","residual_risk":"unknown","review_state":"unreviewed","reason":"r","limits":[]}}}"#
+        let json = #"{"id":"\#(id)","rule":"sensitive-read-then-connect","severity":3,"ts":"","pid":901,"agent":"grok-build","evidence":[],"acknowledged":\#(acked),"explain":{"what":"w","disposition":{"state":"\#(disposition)","text":"t","why":""},"actions":[],"assessment":{"evidence_basis":[],"risk":"\#(risk)","control":"unknown","residual_risk":"unknown","review_state":"unreviewed","reason":"r","limits":[]}}}"#
         return try JSONDecoder().decode(FlagModel.self, from: Data(json.utf8))
     }
 
@@ -61,7 +61,7 @@ final class HeroModelTests: XCTestCase {
     }
 
     func testAssessmentOverridesLegacyBenignAndReviewDoesNotEraseRisk() throws {
-        let data = Data(#"{"id":"assessed","rule":"sensitive-read-then-connect","severity":3,"ts":"","pid":901,"agent":"cursor","evidence":[],"acknowledged":true,"explain":{"what":"Sensitive tool read.","disposition":{"state":"benign-likely","text":"Likely benign","why":""},"actions":[{"id":"allow-host","label":"Allow","consequence":"","method":"POST","path":"/allowlist","recommended":true}],"assessment":{"evidence_basis":["model-visible-read"],"risk":"critical","control":"unknown","residual_risk":"model-exposure","review_state":"reviewed","reason":"Model-visible sensitive read.","limits":["Transmission not established."],"advice":{"assessment":"benign","confidence":0.99,"rationale":"Routine traffic."}}}}"#.utf8)
+        let data = Data(#"{"id":"assessed","rule":"sensitive-read-then-connect","severity":3,"ts":"","pid":901,"agent":"grok-build","evidence":[],"acknowledged":true,"explain":{"what":"Sensitive tool read.","disposition":{"state":"benign-likely","text":"Likely benign","why":""},"actions":[{"id":"allow-host","label":"Allow","consequence":"","method":"POST","path":"/allowlist","recommended":true}],"assessment":{"evidence_basis":["model-visible-read"],"risk":"critical","control":"unknown","residual_risk":"model-exposure","review_state":"reviewed","reason":"Model-visible sensitive read.","limits":["Transmission not established."],"advice":{"assessment":"benign","confidence":0.99,"rationale":"Routine traffic."}}}}"#.utf8)
         let flag = try JSONDecoder().decode(FlagModel.self, from: data)
         let lines = ConsoleView.HeroModel(icon: "", color: .bad, title: "", subtitle: "", flag: flag, action: nil).flagLines
         XCTAssertTrue(lines.contains { $0.contains("Critical risk") })
@@ -103,9 +103,9 @@ final class HeroModelTests: XCTestCase {
         let hero = ConsoleView(state: s, scrollable: false).heroModel
         XCTAssertEqual(hero.flag?.id, "c1")
         XCTAssertEqual(hero.flagLines, ["Agent read a secret, then connected out",
-                                        "Cursor read a sensitive file, then reached api.example.com.",
+                                        "Grok Build read a sensitive file, then reached api.example.com.",
                                         "Act now"])
-        XCTAssertEqual(hero.buttonLabel, "Allow api.example.com for cursor")
+        XCTAssertEqual(hero.buttonLabel, "Allow api.example.com for grok-build")
         guard case .perform(let a) = hero.action else {
             XCTFail("recommended allow-host must run in place")
             return
@@ -186,9 +186,9 @@ final class HeroModelTests: XCTestCase {
     }
 
     func testPickerKillOpensConsole() {
-        let kill = FlagExplainAction(id: "kill", label: "Stop cursor", consequence: "", method: "POST",
+        let kill = FlagExplainAction(id: "kill", label: "Stop grok-build", consequence: "", method: "POST",
                                      path: "/kill", body: ["pid": .int(901)], recommended: true)
-        let f = FlagModel(id: "k", rule: "proxy-secret-leak", severity: 3, ts: "", pid: 901, agent: "cursor", evidence: [],
+        let f = FlagModel(id: "k", rule: "proxy-secret-leak", severity: 3, ts: "", pid: 901, agent: "grok-build", evidence: [],
                           explain: FlagExplain(what: "w", disposition: FlagDisposition(state: "critical", text: "Act now", why: ""),
                                                actions: [kill]))
         XCTAssertEqual(AppState.heroAction(for: f), .openConsole(tab: "findings"))
@@ -217,7 +217,7 @@ final class HeroModelTests: XCTestCase {
     // MARK: status-icon sync
 
     private func incident(_ id: String, status: String) -> IncidentReportModel {
-        IncidentReportModel(id: id, flagId: "flag-\(id)", pid: 901, agent: "cursor",
+        IncidentReportModel(id: id, flagId: "flag-\(id)", pid: 901, agent: "grok-build",
                             timestamp: "", rule: "proxy-secret-leak", summary: "s",
                             risk: "CRITICAL", touchedFiles: [], connections: [],
                             rotateList: [], workflow: IncidentWorkflowModel(status: status))
