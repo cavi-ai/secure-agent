@@ -327,7 +327,7 @@ final class GrokBuildHookRegistrationTests: XCTestCase {
     }
 
     @MainActor
-    func testUninstallRemovesBothGrokBuildAndLegacyCursorRegistrations() throws {
+    func testGrokBuildUninstallKeepsScriptsUntilBothConfigsAreCleared() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("grok-uninstall-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: root) }
@@ -335,19 +335,17 @@ final class GrokBuildHookRegistrationTests: XCTestCase {
         let grokConfig = HookRegistry.GrokBuild.hooksPath(home: home)
         let grokCmd = HookRegistry.selectedHookCommand(harness: "grok-build", home: home)
         let altGrokConfig = home + "/.grok/hooks.json"
-        let cursorConfig = home + "/.cursor/hooks.json"
-        let cursorCmd = HookRegistry.selectedHookCommand(harness: "cursor", home: home)
         try HookRegistry.GrokBuild.register(at: grokConfig, command: grokCmd)
-        try HookRegistry.GrokBuild.register(at: altGrokConfig, command: grokCmd)
-        try HookRegistry.Cursor.register(at: cursorConfig, command: cursorCmd)
+        let invalid = Data("invalid JSON".utf8)
+        let altURL = URL(fileURLWithPath: altGrokConfig)
+        try invalid.write(to: altURL)
 
         let grokDir = HookRegistry.hookDirectory(harness: "grok-build", home: home)
-        let cursorDir = HookRegistry.hookDirectory(harness: "cursor", home: home)
-        for dir in [grokDir, cursorDir] {
-            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            try "inert".write(toFile: dir + "/secret_guard.py", atomically: true, encoding: .utf8)
-            try "inert".write(toFile: dir + "/guard-rules.json", atomically: true, encoding: .utf8)
-        }
+        try fm.createDirectory(atPath: grokDir, withIntermediateDirectories: true)
+        let script = grokDir + "/secret_guard.py"
+        let rules = grokDir + "/guard-rules.json"
+        try Data().write(to: URL(fileURLWithPath: script))
+        try Data().write(to: URL(fileURLWithPath: rules))
 
         let suite = "GrokBuildUninstallTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -356,15 +354,40 @@ final class GrokBuildHookRegistrationTests: XCTestCase {
             plistPresent: { false }, openPane: { _ in },
             appURL: root.appendingPathComponent("Secure Agent.app"),
             deferAutomaticTelemetry: true, daemonClient: StubDaemonClient())
-        try setup.uninstallAll()
-
+        XCTAssertThrowsError(try setup.uninstallGrokBuildHooks())
+        XCTAssertEqual(try Data(contentsOf: altURL), invalid)
+        XCTAssertTrue(fm.fileExists(atPath: script))
+        XCTAssertTrue(fm.fileExists(atPath: rules))
         XCTAssertFalse(HookRegistry.GrokBuild.registered(at: grokConfig, command: grokCmd))
-        XCTAssertFalse(HookRegistry.GrokBuild.registered(at: altGrokConfig, command: grokCmd))
-        XCTAssertFalse(HookRegistry.Cursor.registered(at: cursorConfig, command: cursorCmd))
-        XCTAssertFalse(fm.fileExists(atPath: grokDir + "/secret_guard.py"))
-        XCTAssertFalse(fm.fileExists(atPath: grokDir + "/guard-rules.json"))
-        XCTAssertFalse(fm.fileExists(atPath: cursorDir + "/secret_guard.py"))
-        XCTAssertFalse(fm.fileExists(atPath: cursorDir + "/guard-rules.json"))
+
+        try fm.removeItem(at: altURL)
+        try fm.createDirectory(at: altURL, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try setup.uninstallGrokBuildHooks())
+        XCTAssertTrue(fm.fileExists(atPath: script))
+        XCTAssertTrue(fm.fileExists(atPath: rules))
+        try fm.removeItem(at: altURL)
+
+        let userHook = ["command": "user-grok-hook"]
+        let managedHook = ["command": grokCmd]
+        let config: [String: Any] = ["hooks": [
+            "PreToolUse": [["matcher": "Shell", "hooks": [managedHook, userHook]]],
+            "preToolUse": [managedHook, userHook],
+        ]]
+        try JSONSerialization.data(withJSONObject: config).write(to: altURL)
+        try setup.uninstallGrokBuildHooks()
+
+        let rootAfter = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: altURL)) as? [String: Any])
+        let hooksAfter = try XCTUnwrap(rootAfter["hooks"] as? [String: [[String: Any]]])
+        XCTAssertEqual(hooksAfter["preToolUse"] as? [[String: String]], [userHook])
+        XCTAssertEqual(hooksAfter["PreToolUse"]?.count, 1)
+        let group = try XCTUnwrap(hooksAfter["PreToolUse"]?.first)
+        XCTAssertEqual(group["matcher"] as? String, "Shell")
+        XCTAssertEqual(group["hooks"] as? [[String: String]], [userHook])
+        XCTAssertFalse(fm.fileExists(atPath: script))
+        XCTAssertFalse(fm.fileExists(atPath: rules))
+        let cleaned = try Data(contentsOf: altURL)
+        try setup.uninstallGrokBuildHooks()
+        XCTAssertEqual(try Data(contentsOf: altURL), cleaned)
     }
 }
 

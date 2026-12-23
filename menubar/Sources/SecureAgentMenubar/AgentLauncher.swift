@@ -12,7 +12,7 @@ enum AgentLauncher {
 
     static func target(for harness: String, home: String,
                        environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Target {
-        let bundles = ["grok-build": ["ai.x.grok-build", "com.xai.grok-build", "com.todesktop.230313mzl4w4u92"],
+        let bundles = ["grok-build": ["ai.x.grok-build", "com.xai.grok-build"],
                        "opencode": ["ai.opencode.desktop"],
                        "antigravity": ["com.google.antigravity", "com.google.antigravity-ide"]]
         if let identifiers = bundles[harness] {

@@ -486,22 +486,22 @@ enum HookRegistry {
         static func hooksPath(home: String) -> String { "\(home)/.grok/hooks/secure-agent.json" }
 
         static func config(at path: String) throws -> ([String: Any], Data?) {
-            let fm = FileManager.default
-            guard fm.fileExists(atPath: path) else { return (["hooks": [:]], nil) }
-            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            let data: Data
+            do {
+                data = try Data(contentsOf: URL(fileURLWithPath: path))
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return (["hooks": [:]], nil)
+            }
             guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   root["hooks"] == nil || root["hooks"] is [String: Any] else {
                 throw invalidConfig()
             }
             let hooks = root["hooks"] as? [String: Any] ?? [:]
-            for event in ["PreToolUse", "PostToolUse"] {
-                if let groups = hooks[event] {
-                    guard let groups = groups as? [[String: Any]],
-                          groups.allSatisfy({ $0["hooks"] == nil || $0["hooks"] is [[String: Any]] }) else {
-                        throw invalidConfig()
-                    }
-                }
+            let valid = hooks.values.allSatisfy { value in
+                guard let entries = value as? [[String: Any]] else { return false }
+                return entries.allSatisfy { $0["hooks"] == nil || $0["hooks"] is [[String: Any]] }
             }
+            guard valid else { throw invalidConfig() }
             return (root, data)
         }
 
@@ -519,16 +519,6 @@ enum HookRegistry {
                           CFGetTypeID(timeout) != CFBooleanGetTypeID(),
                           timeout == 60 else { return false }
                     return !requireFailClosed || ($0["failClosed"] as? Bool == true)
-                }
-            }
-        }
-
-        static func containsCommand(at path: String, command: String) -> Bool {
-            guard let (root, _) = try? config(at: path),
-                  let hooks = root["hooks"] as? [String: Any] else { return false }
-            return ["PreToolUse", "PostToolUse"].contains { event in
-                (hooks[event] as? [[String: Any]] ?? []).contains { group in
-                    (group["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String) == command }
                 }
             }
         }
@@ -566,22 +556,29 @@ enum HookRegistry {
         }
 
         static func unregister(at path: String, command: String) throws {
-            guard FileManager.default.fileExists(atPath: path) else { return }
             var (root, _) = try config(at: path)
-            var hooks = root["hooks"] as? [String: Any] ?? [:]
-            for event in ["PreToolUse", "PostToolUse"] {
-                guard let groups = hooks[event] as? [[String: Any]] else { continue }
-                hooks[event] = groups.compactMap { group -> [String: Any]? in
-                    let kept = (group["hooks"] as? [[String: Any]] ?? []).filter { ($0["command"] as? String) != command }
+            guard var hooks = root["hooks"] as? [String: [[String: Any]]] else { return }
+            var changed = false
+            for (event, entries) in hooks {
+                hooks[event] = entries.compactMap { entry -> [String: Any]? in
+                    if (entry["command"] as? String) == command {
+                        changed = true
+                        return nil
+                    }
+                    guard let group = entry["hooks"] as? [[String: Any]] else { return entry }
+                    let kept = group.filter { ($0["command"] as? String) != command }
+                    guard kept.count != group.count else { return entry }
+                    changed = true
                     guard !kept.isEmpty else { return nil }
-                    var group = group
-                    group["hooks"] = kept
-                    return group
+                    var updated = entry
+                    updated["hooks"] = kept
+                    return updated
                 }
             }
+            guard changed else { return }
             root["hooks"] = hooks
             let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            try data.write(to: URL(fileURLWithPath: path).resolvingSymlinksInPath(), options: .atomic)
         }
     }
 

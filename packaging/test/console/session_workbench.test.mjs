@@ -243,6 +243,20 @@ test('empty Sessions recovery names only ended matches hidden by identical Live 
   assert.deepEqual(filter, {text: 'web-app', harnesses: {claude: false}, liveOnly: true});
 });
 
+test('Restoring harness filters carries Cursor visibility over to Grok Build', () => {
+  const app = readFileSync(path.join(web, 'app.js'), 'utf8');
+  const start = app.indexOf("  const HARNESS_FILTER_KEY = 'sa.harness-filter';");
+  const end = app.indexOf('  const harnessTextInputs', start);
+  assert.ok(start >= 0 && end > start);
+  for (const existing of [{}, {'grok-build': true}]) {
+    const saved = {harnesses: {cursor: false, codex: false, ...existing}, text: 'web-app', liveOnly: true};
+    const context = vm.createContext({sessionStorage: {getItem: () => JSON.stringify(saved)}});
+    vm.runInContext(app.slice(start, end), context);
+    const restored = JSON.parse(vm.runInContext('JSON.stringify(harnessFilter)', context));
+    assert.deepEqual(restored, {...saved, harnesses: {codex: false, 'grok-build': false, ...existing}});
+  }
+});
+
 test('Show ended sessions preserves filters, persists Live only, and restores visible list focus', () => {
   const app = readFileSync(path.join(web, 'app.js'), 'utf8');
   const start = app.indexOf("  const HARNESS_FILTER_KEY = 'sa.harness-filter';");

@@ -61,14 +61,7 @@ extension SetupManager {
             if step(harness, body) { cleared.insert(HookRegistry.hookDirectory(harness: harness, home: home)) }
         }
         unregister("claude") { try unregisterClaudeHooks() }
-        unregister("grok-build") {
-            let cmd = HookRegistry.selectedHookCommand(harness: "grok-build", home: home)
-            try HookRegistry.GrokBuild.unregister(at: HookRegistry.GrokBuild.hooksPath(home: home), command: cmd)
-            let altPath = home + "/.grok/hooks.json"
-            if fm.fileExists(atPath: altPath), HookRegistry.GrokBuild.containsCommand(at: altPath, command: cmd) {
-                try HookRegistry.GrokBuild.unregister(at: altPath, command: cmd)
-            }
-        }
+        _ = step("grok-build") { try uninstallGrokBuildHooks() }
         unregister("cursor") {
             let legacyPath = home + "/.cursor/hooks.json"
             let legacyCmd = HookRegistry.selectedHookCommand(harness: "cursor", home: home)
@@ -96,9 +89,7 @@ extension SetupManager {
             }
         }
         for target in hookDirectories() where cleared.contains(target) {
-            for hook in ["secret_guard.py", "guard_rules.py", "daemon_client.py", "capability_policy.py", "instruction_scanner.py", "injection_scan.py", "activity_log.py", "harness_guard.py", "guard-rules.json"] {
-                try? fm.removeItem(atPath: "\(target)/\(hook)")
-            }
+            removeUninstalledHookFiles(in: target)
         }
         _ = step("agent launchers") { try AgentLauncher.removeManagedFiles(home: home) }
         withdrawClaudeRouting()
@@ -122,6 +113,19 @@ extension SetupManager {
         if !failures.isEmpty {
             throw NSError(domain: "SetupManager", code: 6, userInfo: [NSLocalizedDescriptionKey:
                 "Uninstall finished, except: " + failures.joined(separator: "; ")])
+        }
+    }
+
+    func uninstallGrokBuildHooks() throws {
+        let command = HookRegistry.selectedHookCommand(harness: "grok-build", home: home)
+        try HookRegistry.GrokBuild.unregister(at: HookRegistry.GrokBuild.hooksPath(home: home), command: command)
+        try HookRegistry.GrokBuild.unregister(at: home + "/.grok/hooks.json", command: command)
+        removeUninstalledHookFiles(in: HookRegistry.hookDirectory(harness: "grok-build", home: home))
+    }
+
+    private func removeUninstalledHookFiles(in target: String) {
+        for hook in ["secret_guard.py", "guard_rules.py", "daemon_client.py", "capability_policy.py", "instruction_scanner.py", "injection_scan.py", "activity_log.py", "harness_guard.py", "guard-rules.json"] {
+            try? fm.removeItem(atPath: "\(target)/\(hook)")
         }
     }
 }

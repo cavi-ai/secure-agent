@@ -122,17 +122,17 @@ agents:
 - `name`: Identifier for the agent harness.
 - `match`: List of process name substrings or binary name patterns to match against system processes.
 
-Definitions are checked in order: first match wins. `kind: infra` keeps shared infrastructure visible without counting it as an agent session or reclaimable agent memory. Defaults classify the Claude desktop app and Grok Build IDE (plus legacy Cursor IDE) as infrastructure before matching their harness processes. Preserve that ordering when customizing matches. An `agents` overlay replaces the complete list; the example below demonstrates Grok Build classification only, so copy other desired agents from the defaults too. Legacy `cursor` and `cursor-ide` names remain accepted as backward-compatible aliases.
+Definitions are checked in order: first match wins. `kind: infra` keeps shared infrastructure visible without counting it as an agent session or reclaimable agent memory. Keep `claude-desktop` before `claude` and `grok-build` before `grok-build-ide` so the Grok Build runtime counts as an agent even when it runs from inside an IDE bundle. An `agents` overlay replaces the complete list. Copy the other agents you need from the defaults. Legacy `cursor` and `cursor-ide` names remain accepted as aliases.
 
 For OpenClaw running under Node, matches apply to the program entry point or process title rather than Node's installation directory. Unrelated helpers using OpenClaw's bundled Node inherit their parent harness. Custom OpenClaw match strings should identify its program; a shared Node executable path alone does not establish OpenClaw identity. Arguments and environment values are not retained as program identity.
 
 ```yaml
 agents:
+  - name: grok-build
+    match: ["grok-agents", "grok-build", "grok-agent", "/bin/grok", "cursor-agent"]
   - name: grok-build-ide
     match: ["/Grok Build.app/", "Grok Build Helper", "/Cursor.app/", "Cursor Helper"]
     kind: infra
-  - name: grok-build
-    match: ["grok-agents", "grok-build", "grok-agent", "/bin/grok", "cursor-agent"]
 ```
 
 `disabled_agents` (list of agent names, case-insensitive) removes definitions from the tagger; Settings → Providers writes it. Changes to `agents` and `disabled_agents` apply within seconds, without a restart: processes of a disabled agent lose their tag, and processes of a re-enabled agent are tagged again.
