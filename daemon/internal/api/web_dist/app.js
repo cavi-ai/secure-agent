@@ -1128,16 +1128,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const observed = fwKeys.reduce((n, k) => n + Number(fwStats[k]?.would_block || 0), 0);
     const firewallDetail = blocked || observed ? `${blocked} blocked · ${observed} monitor hits` : `${fwKeys.length} rules`;
     const expConn = (telemetryData.expectedEgress || []).filter(r => !r.revoked_at).length;
+    const uninspected = Number(telemetryData.status?.uninspected_egress || 0);
+    const allowlistCount = Array.isArray(telemetryData.allowlist) ? telemetryData.allowlist.length : '—';
     const scopes = Array.isArray(st.scopes) ? st.scopes.length : null;
+    const pathAllows = Array.isArray(st.pathAllows) ? st.pathAllows.length : null;
+    const guardRules = Array.isArray(st.guardRules) ? st.guardRules.length : null;
+    const mutes = Array.isArray(st.mutes) ? st.mutes.length : null;
+    const expectedReads = Array.isArray(st.expected) ? st.expected.length : null;
+    const exceptionsTotal = [guardRules, mutes, expectedReads].includes(null) ? '—' : guardRules + mutes + expectedReads;
     const kpi = (label, val, sub, state = '') => html`<div class="policy-kpi"${raw(state ? ` data-state="${state}"` : '')}><span>${label}</span><strong>${val}</strong><small>${sub}</small></div>`;
     el.innerHTML = [
-      kpi('Saved permissions', scopes === null ? '—' : scopes, 'project-scoped', scopes ? 'brand' : ''),
-      kpi('Egress firewall', fwBlock ? `${fwBlock} blocking` : 'Monitor', firewallDetail, fwBlock ? 'ok' : fwKeys.length ? 'warn' : ''),
-      kpi('Expected connections', expConn, 'host / scope rules', expConn ? 'ok' : ''),
-      kpi('Legacy guard rules', st.guardRules ? st.guardRules.length : '—', 'no expiry'),
-      kpi('File exceptions', st.pathAllows ? st.pathAllows.length : '—', 'path allow rules'),
-      kpi('Muted classes', st.mutes ? st.mutes.length : '—', 'suppressed flags'),
-      kpi('Expected reads', st.expected ? st.expected.length : '—', 'secret rules'),
+      kpi('Network', `${expConn} expected`, `${uninspected} uninspected · ${allowlistCount} allowed`, expConn ? 'ok' : ''),
+      kpi('Files & permissions', scopes === null ? '—' : scopes, `${pathAllows === null ? '—' : pathAllows} file exceptions`, scopes ? 'brand' : ''),
+      kpi('Secrets & firewall', fwBlock ? `${fwBlock} blocking` : 'Monitor', firewallDetail, fwBlock ? 'ok' : fwKeys.length ? 'warn' : ''),
+      kpi('Exceptions', exceptionsTotal, `${guardRules === null ? '—' : guardRules} guard · ${mutes === null ? '—' : mutes} muted · ${expectedReads === null ? '—' : expectedReads} reads`),
     ].join('');
   }
   if (window.SA) window.SA.renderPolicyOverview = renderPolicyOverview;

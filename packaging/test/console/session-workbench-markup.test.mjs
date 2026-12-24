@@ -103,7 +103,7 @@ const recentRow = (status, extra = '', kill = '') => `<div class="session-daily-
     <time datetime="" title="Activity time unavailable">—</time>
   </button><span class="session-daily-actions">${kill}<button type="button" class="btn btn-ghost btn-sm session-daily-results" data-action="recent-session-results" data-session="${E}" aria-label="Review results for ${E} · ${E}" title="Review results"><span class="sr-only">Results</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></span></div>`;
 
-const coverageHead = '<header class="sd-coverage-head"><h5>Observed paths</h5><button type="button" class="link-btn" data-action="session-overview-retry">Refresh observations</button></header>';
+const coverageHead = '<header class="sd-coverage-head"><h5>Observed paths</h5><button type="button" class="btn btn-ghost btn-sm" data-action="session-overview-retry">Refresh observations</button></header>';
 const guardIntro = '<p>Guard observations record invocations attributed to this session. No invocation observed does not by itself establish a broken installation.</p>';
 const guardTail = '<p>An installed-hook check establishes its manual monitor round trip. It does not prove that a running session invokes the guard or that traffic is inspected. Hook-completion reporting is a separate integration.</p>';
 
@@ -168,12 +168,12 @@ const findingsHead = (text, id) => `<div class="sd-findings-head" data-session-p
 const overviewData = { session_id: H, requests: [{ kind: 'guard', id: H, detail: H, scopeText: H }],
   resources: { key: H, process_count: 3, control: { state: H, last_error: H }, diagnoses: [{ summary: H }, {}] },
   findings: [{ id: H, title: H, assessment: { risk: H, reason: H, review_state: 'reviewed', residual_risk: H, control: 'blocked', evidence_basis: ['os-read', H], limits: [H], advice: { assessment: H, confidence: 0.5, rationale: H } } }] };
-const overviewFull = overviewHead(`Last known session status. Refresh failed; requests and measurements may have changed. <button type="button" class="link-btn" data-action="session-overview-retry" disabled>Retrying current status…</button>`)
+const overviewFull = overviewHead(`Last known session status. Refresh failed; requests and measurements may have changed. <button type="button" class="btn btn-ghost btn-sm" data-action="session-overview-retry" disabled>Retrying current status…</button>`)
   + `<fieldset class="sd-request" data-session-part="request:${E}" disabled>
       <legend>Access request</legend><p>${E}</p>
       <p class="sd-context-limit">${E}</p><button class="btn btn-danger-solid btn-sm" data-action="guard-resolve" data-id="${E}" data-verdict="deny" data-scope="once" aria-keyshortcuts="d Enter">Deny <kbd class="kbd-hint" aria-hidden="true">D</kbd></button><button class="btn btn-sm" data-action="guard-resolve" data-id="${E}" data-verdict="allow" data-scope="once" aria-keyshortcuts="a">Allow once <kbd class="kbd-hint" aria-hidden="true">A</kbd></button>
     </fieldset>` + healthUnavailable + ingestionUnavailable
-  + `<section class="sd-coverage" data-session-part="coverage" aria-label="Observed session coverage"><header class="sd-coverage-head"><h5>Observed paths</h5><button type="button" class="link-btn" data-action="session-overview-retry" disabled>Refreshing observations…</button></header>${noCoverage}</section>`
+  + `<section class="sd-coverage" data-session-part="coverage" aria-label="Observed session coverage"><header class="sd-coverage-head"><h5>Observed paths</h5><button type="button" class="btn btn-ghost btn-sm" data-action="session-overview-retry" disabled>Refreshing observations…</button></header>${noCoverage}</section>`
   + `<fieldset class="sd-impact" data-session-part="impact" disabled><legend>Machine impact</legend><p>— memory · — CPU · 3 processes</p>
     <p>Control: ${E} · ${E}</p>
     <p>${E}</p><p></p>
@@ -345,7 +345,7 @@ const cases = {
     + `<article data-coverage-path="guard" data-path-state="unsupported"><b>Guard: not supported</b><p>${E}</p><p class="sd-coverage-next">This path is not supported by this source. Other observation paths may still be available.</p><button data-coverage-origin="guard" type="button" class="link-btn" data-action="session-coverage-guide" data-id="${E}" data-path="guard">Review available paths</button></article>`
     + `<article data-coverage-path="trace" data-path-state="stale"><b>Recorded activity: last-known data; refresh failed</b><p>${E}</p><p class="sd-coverage-next">Refresh observations before relying on this result.</p></article>`
     + `<article data-coverage-path="payload" data-path-state="unknown"><b>Payload inspection: unknown</b><p>${E}</p><p class="sd-coverage-next">The current state is unknown. Refresh observations before choosing a setup change.</p></article>`],
-  'coverage missing': [() => ctx.sessionCoverageHTML({ session_id: H }, { loading: true }), '<header class="sd-coverage-head"><h5>Observed paths</h5><button type="button" class="link-btn" data-action="session-overview-retry" disabled>Refreshing observations…</button></header>'
+  'coverage missing': [() => ctx.sessionCoverageHTML({ session_id: H }, { loading: true }), '<header class="sd-coverage-head"><h5>Observed paths</h5><button type="button" class="btn btn-ghost btn-sm" data-action="session-overview-retry" disabled>Refreshing observations…</button></header>'
     + `<p>No current coverage is attributed to this session. Retained events do not establish live protection.</p><button type="button" class="link-btn" data-action="session-events" data-id="${E}">View recorded session events</button>`],
   'coverage guide unsupported': [() => ctx.sessionCoverageGuideHTML({ harness: H }, 'guard', { state: 'unsupported' }), `<p>This source does not support this observation path. An unsupported path is not a failed setup check.</p><p>Review the other observed paths for ${E}; each has its own limits.</p><p><a href="https://github.com/cavi-ai/secure-agent/blob/main/docs/ARCHITECTURE.md#collectors" target="_blank" rel="noopener noreferrer">Harness observation sources</a></p>`],
   'coverage guide guard steps': [() => ctx.sessionCoverageGuideHTML({ harness: 'claude' }, 'guard', { state: 'not-observed' }), guardIntro
@@ -382,7 +382,7 @@ const cases = {
     traceHealth('Trace unavailable. Showing the last successfully loaded history; it may be out of date. <button type="button" class="link-btn" data-action="trace-retry" disabled>Retry trace</button>') + waterfall],
   'trace loaded empty': [() => ctx.sessionTraceHTML([], { loaded: true }), traceEmpty],
   'overview unavailable': [() => ctx.sessionOverviewHTML(null, { error: true }, '<p>context</p>'),
-    overviewHead('Current session status unavailable. <button type="button" class="link-btn" data-action="session-overview-retry">Retry current status</button>') + '<p>context</p>'],
+    overviewHead('Current session status unavailable. <button type="button" class="btn btn-ghost btn-sm" data-action="session-overview-retry">Retry current status</button>') + '<p>context</p>'],
   'overview stale with request and resources': [() => ctx.sessionOverviewHTML(overviewData, { error: true, loading: true }), overviewFull],
   'overview without resources': [() => ctx.sessionOverviewHTML({ session_id: H, requests: [], findings: [], findings_truncated: true }, {}),
     overviewHead('') + healthUnavailable + ingestionUnavailable

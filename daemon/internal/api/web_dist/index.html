@@ -110,7 +110,7 @@
         <svg class="icon"><use href="#i-agent"/></svg><span>Sessions</span>
         <span class="tab-badge" id="tab-badge-sessions" hidden></span>
       </button>
-      <button class="tab-btn" data-tab="protection" role="tab" aria-selected="false" aria-controls="tab-egress tab-policy">
+      <button class="tab-btn" data-tab="protection" role="tab" aria-selected="false" aria-controls="tab-policy tab-egress">
         <svg class="icon"><use href="#i-shield"/></svg><span>Rules &amp; Secrets</span>
       </button>
       <button class="tab-btn" data-tab="models" role="tab" aria-selected="false" aria-controls="tab-models">
@@ -543,18 +543,20 @@
         <div class="system-subview" id="system-worktrees" data-system-view="worktrees" role="tabpanel" aria-labelledby="system-tab-worktrees">
         <section class="panel wt-workspace">
           <div class="panel-head">
-            <div class="wt-page-heading"><h2>Clean up worktrees</h2><p class="wt-summary" id="worktrees-summary"></p></div>
+            <div class="wt-page-heading"><h2>Worktrees</h2><p class="wt-summary" id="worktrees-summary"></p></div>
             <div class="wt-head-actions">
               <input type="search" id="worktree-search" class="input harness-filter-text wt-search" placeholder="Filter by branch, folder or repo…" aria-label="Filter worktrees by branch, folder or repository" autocomplete="off" spellcheck="false">
               <button type="button" class="btn btn-sm" data-action="worktrees-history"><svg class="icon"><use href="#i-history"/></svg>History</button>
-              <button type="button" class="btn btn-sm" data-action="worktrees-reload" aria-label="Reload the saved worktree report" title="Read the daemon's saved report again">Reload</button>
               <button type="button" class="btn btn-sm" data-action="worktrees-rescan"><svg class="icon"><use href="#i-refresh"/></svg>Rescan</button>
-            <details class="wt-tool"><summary>Add repository</summary>
-            <form class="wt-add" id="worktree-add-form">
-              <input type="text" id="worktree-add-input" class="input harness-filter-text" placeholder="Add a repository: /path/to/repo" aria-label="Repository path to add" autocomplete="off" spellcheck="false">
-              <button type="submit" class="btn btn-sm">Add</button>
-            </form>
-            </details>
+              <details class="wt-tool"><summary>More</summary>
+                <div class="wt-tool-body">
+                  <button type="button" class="btn btn-sm" data-action="worktrees-reload" aria-label="Reload the saved worktree report" title="Read the daemon's saved report again">Reload</button>
+                  <form class="wt-add" id="worktree-add-form">
+                    <input type="text" id="worktree-add-input" class="input harness-filter-text" placeholder="Add a repository: /path/to/repo" aria-label="Repository path to add" autocomplete="off" spellcheck="false">
+                    <button type="submit" class="btn btn-sm">Add</button>
+                  </form>
+                </div>
+              </details>
             </div>
           </div>
           <div class="harness-pills wt-lane-pills" id="worktree-pills" role="group" aria-label="Show worktrees by lane"></div>
@@ -592,7 +594,7 @@
           <div class="policy-overview" id="policy-summary" aria-label="Policy overview"></div>
           <section class="panel" id="workspace-permissions-panel" aria-labelledby="workspace-permissions-title">
             <div class="panel-head"><h2 id="workspace-permissions-title" tabindex="-1">Saved permissions</h2><span class="badge" id="badge-scopes">0</span><button type="button" class="btn btn-ghost btn-sm" data-action="policy-refresh-report" data-kind="scope"><svg class="icon"><use href="#i-refresh"/></svg><span>Refresh permissions</span></button></div>
-            <div class="permission-review-intro"><p>Review saved permissions by project. These records do not establish current access; live session and identity checks still apply. Expected read/connect activity does not grant network access.</p>
+            <div class="permission-review-intro"><details class="policy-help"><summary>About these records</summary><p>Review saved permissions by project. These records do not establish current access; live session and identity checks still apply. Expected read/connect activity does not grant network access.</p></details>
               <div class="permission-toolbar">
                 <div class="permission-filters"><label>Workspace<select class="select select-sm" id="permission-workspace"><option value="all">All workspaces</option><option value="unassigned">Workspace not recorded</option></select></label><label>Status<select class="select select-sm" id="permission-status"><option value="all">All statuses</option><option value="saved">Session &amp; timed</option><option value="unknown">Unknown</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label></div>
                 <button type="button" class="link-btn" data-action="permission-broader">Review broader policies and expectations</button>
@@ -602,7 +604,7 @@
           </section>
           <div class="permission-broader-head">
             <h2 id="broader-policies-title" tabindex="-1">Other policies &amp; expectations</h2>
-            <p>These controls are not filtered by workspace. Broader rules and exceptions may still affect matching activity after a scoped permission is revoked.</p>
+            <details class="policy-help"><summary>About broader policies</summary><p>These controls are not filtered by workspace. Broader rules and exceptions may still affect matching activity after a scoped permission is revoked.</p></details>
           </div>
           <div class="policy-cards-grid">
             <section class="panel" id="expected-egress-panel">

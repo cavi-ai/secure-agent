@@ -36,12 +36,19 @@ test('row selection is accessible, reflects marks, and explains blocked rows', (
   for (const extra of [{ locked: true }, { head: '' }, { reasons: [] }, { reasons: undefined }]) {
     const blocked = worktreeRowHTML({ ...row, ...extra }, repo);
     assert.ok(!blocked.includes('data-action="worktree-select"'));
+    assert.ok(!blocked.includes('class="wt-select"'));
+    assert.match(blocked, /<label class="wt-checkbox wt-checkbox-disabled" title="[^"]+"><input type="checkbox" class="wt-select-disabled" disabled aria-label="Not eligible: [^"]+"><\/label>/);
     assert.ok(!blocked.includes('data-action="worktree-review-trash"'));
     assert.match(blocked, /Open folder to resolve/);
   }
   for (const extra of [{ state: 'main' }, { state: 'prune' }, { orphan: true }]) {
-    assert.ok(!worktreeRowHTML({ ...row, ...extra }, repo).includes('worktree-select'));
+    const ineligible = worktreeRowHTML({ ...row, ...extra }, repo);
+    assert.ok(!ineligible.includes('worktree-select'));
+    assert.ok(!ineligible.includes('class="wt-select"'));
+    assert.match(ineligible, /<label class="wt-checkbox wt-checkbox-disabled" title="[^"]+"><input type="checkbox" class="wt-select-disabled" disabled aria-label="Not eligible: [^"]+"><\/label>/);
   }
+  assert.match(worktreeRowHTML({ ...row, orphan: true }, repo), /title="Orphan folder — manage in its row actions"/);
+  assert.match(worktreeRowHTML({ ...row, state: 'prune' }, repo), /title="Not eligible for batch removal"/);
 });
 
 test('selection summary preserves hidden marks and labels partial and unknown sizes', () => {
@@ -143,6 +150,7 @@ test('worktreeLanesHTML: lanes in order, empty lanes left out, rows grouped by r
   const lanes = [...html.matchAll(/<section class="wt-lane wt-lane-([a-z]+)"/g)].map(m => m[1]);
   assert.deepEqual(lanes, ['safe', 'check', 'open']);
   assert.match(html, /<h3 id="wt-lane-safe">Safe to remove <span class="wt-lane-count">3<\/span><\/h3>/);
+  assert.match(html, /<button type="button" class="btn btn-sm wt-prune-all" data-action="worktrees-prune-all">Prune 1 eligible<\/button>/);
   assert.match(html, /data-action="worktrees-remove-removable">Review 2 deletions · 2\.0 GB<\/button>/);
   const safe = html.slice(0, html.indexOf('wt-lane-check'));
   assert.equal((safe.match(/<section class="wt-repo">/g) || []).length, 2, 'one repository block per repository in the lane');
@@ -410,6 +418,15 @@ test('sizes: row label, lower bound, repo groups biggest first', () => {
   assert.deepEqual([...worktreeGroups(rep, {}).map(g => g.repo.path)], ['/Users/x/code/lib', REPO]);
   const row = worktreeRowHTML({ ...rep.repos[0].worktrees[1], size_bytes: 1610612736 }, rep.repos[0]);
   assert.ok(row.includes('<span class="wt-size">1.5 GB</span>'));
+  assert.ok(!row.includes('wt-measuring') && !row.includes('wt-spinner'));
+  const pending = { ...rep.repos[0].worktrees[1], size_bytes: undefined };
+  const prunable = { ...pending, path: pending.path + '-gone', state: 'prune' };
+  const repo = { ...rep.repos[0], worktrees: [pending, prunable] };
+  const lanes = [{ repo, rows: repo.worktrees }];
+  const measuring = worktreeLanesHTML(lanes, { repos: [repo], sizing: true });
+  assert.equal(measuring.match(/class="wt-spinner"/g)?.length, 1);
+  assert.match(measuring, /wt-row wt-prune[^]*?<span class="wt-size">Size unavailable<\/span>/);
+  assert.doesNotMatch(worktreeLanesHTML(lanes, { repos: [repo] }), /wt-spinner/);
 });
 
 const clutterReport = () => ({
@@ -817,4 +834,36 @@ test('worktreeErrorsHTML renders actionable orphan cleanup and hide controls for
   assert.match(html, /data-action="worktrees-trash-repo-orphans" data-repo="\/gone\/repo"/);
   assert.match(html, /data-action="worktree-hide" data-repo="\/gone\/repo"/);
   assert.match(html, /<li>unrelated scan note<\/li>/);
+});
+
+test('renderClutter: the visible category pills key the displayed segments', () => {
+  const el = () => ({ innerHTML: '', textContent: '', hidden: false, querySelectorAll: () => [] });
+  const els = { 'clutter-container': el(), 'clutter-pills': el(), 'clutter-summary': el(), 'clutter-breakdown': el() };
+  ctx.document = { getElementById: id => els[id] || null };
+
+  ctx.window.SA = {
+    clutter: {
+      filter: {},
+      expanded: new Set(),
+      report: {
+        items: [{ kind: 'tmp', name: '.tmp', path: REPO + '/.tmp', project: REPO, size_bytes: 1048576, action: 'trash' }],
+        kinds: [{ kind: 'tmp', bytes: 1048576, count: 1 }],
+      },
+    },
+  };
+  ctx.renderClutter();
+  assert.equal(els['clutter-breakdown'].hidden, true);
+  assert.equal(els['clutter-breakdown'].innerHTML, '');
+  assert.doesNotMatch(els['clutter-pills'].innerHTML, /cl-swatch/);
+  assert.match(els['clutter-container'].innerHTML, /class="cl-size-bar"/);
+
+  ctx.window.SA.clutter.report = clutterReport();
+  ctx.window.SA.clutter.report.kinds.unshift({ kind: 'quarantine', bytes: 0 });
+  ctx.renderClutter();
+  assert.equal(els['clutter-breakdown'].hidden, false);
+  assert.match(els['clutter-breakdown'].innerHTML, /class="cl-bar"/);
+  assert.match(els['clutter-breakdown'].innerHTML, /cl-seg-2[^>]+title="Tool caches:/);
+  assert.match(els['clutter-pills'].innerHTML, /data-kind="tool-cache"[^>]+><span class="cl-swatch cl-seg-2" aria-hidden="true"><\/span>Tool caches/);
+  assert.doesNotMatch(els['clutter-pills'].innerHTML, /data-kind="quarantine"[^>]+><span/);
+  assert.match(els['clutter-container'].innerHTML, /class="cl-size-bar"/);
 });

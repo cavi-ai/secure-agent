@@ -76,7 +76,7 @@ function statusFocusRender(options = {}) {
     getClientRects: () => options.hiddenBody ? [] : [{}], getBoundingClientRect: () => ({top: 0, bottom: 200}),
     querySelectorAll: () => [], querySelector: () => null, addEventListener() {}};
   let markup = 'initial';
-  const detail = {_sessionReadingKey: options.oldKey || 'a|memory', _sessionSelectedId: options.oldSession || 'a', _sessionMarkup: markup,
+  const detail = {scrollTop: options.detailScrollTop || 0, _sessionReadingKey: options.oldKey || 'a|memory', _sessionSelectedId: options.oldSession || 'a', _sessionMarkup: markup,
     contains: node => node !== outside,
     querySelectorAll: () => [],
     querySelector: selector => selector === '.session-detail-body' ? body
@@ -94,9 +94,19 @@ function statusFocusRender(options = {}) {
   vm.runInContext(source.slice(start, source.indexOf('function sessionWorkbenchRenderBoard(', start)), context);
   const snapshotStart = source.indexOf('function sessionWorkbenchSnapshot(');
   vm.runInContext(source.slice(snapshotStart, source.indexOf('\n}\n', snapshotStart) + 3), context);
-  return {context, calls, body, original, outside, get current() { return current; },
+  return {context, calls, body, detail, original, outside, get current() { return current; },
     render(nextMarkup) { markup = nextMarkup; context.sessionWorkbenchRenderDetail(context.s, detail, {id: 'a'}, [], ''); }};
 }
+
+test('switching sessions resets outer detail scrollTop while same-session renders preserve it', () => {
+  const switched = statusFocusRender({oldSession: 'b', oldKey: 'b|memory', detailScrollTop: 140});
+  switched.render('next');
+  assert.equal(switched.detail.scrollTop, 0);
+
+  const same = statusFocusRender({oldSession: 'a', oldKey: 'a|memory', detailScrollTop: 140});
+  same.render('next');
+  assert.equal(same.detail.scrollTop, 140);
+});
 
 test('Current status focus follows replacement on refresh failure and recovery within the same session and view', () => {
   for (const view of ['memory', 'trace']) {

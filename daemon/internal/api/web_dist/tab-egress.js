@@ -285,8 +285,8 @@ function egressEpisodeHTML(row, selected = false) {
   const badgeText = row.expected ? 'Expected' : row.candidate ? 'Needs review' : 'Observed';
   return html`<article class="egress-episode${selected ? ' is-context-target' : ''}" data-egress-episode-id="${id}" tabindex="-1">
     <div class="egress-episode-head">
-      <div class="egress-episode-title">${rawAgent ? raw(harnessChipHTML(rawAgent)) : ''}<strong>${agentLabel} → ${friendly.label}</strong></div>
-      <div class="egress-episode-meta"><span class="egress-freq">${freq}</span><span class="badge${badgeCls}">${badgeText}</span></div>
+      <div class="egress-episode-title">${rawAgent ? raw(harnessChipHTML(rawAgent, { label: true })) : ''}<strong>${friendly.label}</strong></div>
+      <div class="egress-episode-meta"><span class="egress-freq">${freq}</span>${wsShort ? raw(html`<span class="egress-ws" title="${s.workspace}">${wsShort}</span>`) : ''}<span class="badge${badgeCls}">${badgeText}</span></div>
     </div>
     ${raw(guidanceHTML)}
     <div class="egress-episode-actions">${raw(expectButtons)}${raw(inspect)}${raw(revoke)}${links}${!inference ? raw(html`<button type="button" class="btn btn-ghost btn-sm" data-action="assess-egress-episode" data-id="${id}">Ask advisor</button>`) : ''}</div>

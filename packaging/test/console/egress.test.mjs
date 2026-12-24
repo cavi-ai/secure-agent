@@ -25,7 +25,10 @@ test('recurring egress card puts readable summary first and hides raw paths in d
     session_ids: ['session-123456'], scope_complete: true,
     scope: { agent: 'claude', exe_path: '/Applications/Claude', harness: 'claude', workspace: '/work/repo' }
   }, advisor_inference: { possible_purpose: 'Periodic update check', confidence: 'medium' } });
-  assert.match(html, /Claude Code → api\.example\.com/);
+  assert.match(html, /<span class="harness-chip" title="Claude Code">/);
+  assert.match(html, /<strong>api\.example\.com<\/strong>/);
+  assert.match(html, /<span class="egress-ws" title="\/work\/repo">repo<\/span>/);
+  assert.doesNotMatch(html, /Claude Code → api\.example\.com/);
   assert.match(html, /about every 30–31 min/);
   assert.match(html, /Advisor inference/);
   assert.match(html, /Periodic update check/);
@@ -64,6 +67,7 @@ test('ambiguous scope has an exact choice only; expected activity has no approva
   const expected = ctx.egressEpisodeHTML({ id: 'e', expected: true, expected_rule_id: 'rule-1', candidate: false, observed });
   assert.doesNotMatch(expected, /data-action="expect-egress"/);
   assert.match(expected, /data-action="revoke-expected-egress" data-id="rule-1"/);
+  assert.match(expected, /class="harness-label">Codex<\/span>/);
 });
 
 test('episode host and advisor text are escaped in the card', () => {
