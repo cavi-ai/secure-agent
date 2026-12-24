@@ -25,7 +25,10 @@ test('recurring egress card puts readable summary first and hides raw paths in d
     session_ids: ['session-123456'], scope_complete: true,
     scope: { agent: 'claude', exe_path: '/Applications/Claude', harness: 'claude', workspace: '/work/repo' }
   }, advisor_inference: { possible_purpose: 'Periodic update check', confidence: 'medium' } });
-  assert.match(html, /Claude Code → api\.example\.com/);
+  assert.match(html, /<span class="harness-chip" title="Claude Code">/);
+  assert.match(html, /<strong>api\.example\.com<\/strong>/);
+  assert.match(html, /<span class="egress-ws" title="\/work\/repo">repo<\/span>/);
+  assert.doesNotMatch(html, /Claude Code → api\.example\.com/);
   assert.match(html, /about every 30–31 min/);
   assert.match(html, /Advisor inference/);
   assert.match(html, /Periodic update check/);
