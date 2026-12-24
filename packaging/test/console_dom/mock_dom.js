@@ -2056,9 +2056,12 @@
       document.getElementById('btn-refresh').click();
     }, 9000);
   }
-  // Auto-action: open the notification preferences popover.
+  // Auto-action: open the notification popover, then jump to preferences.
   if (scenarios.has('notifydemo')) {
-    setTimeout(() => document.getElementById('btn-notify').click(), 4000);
+    setTimeout(() => {
+      document.getElementById('btn-notify').click();
+      document.querySelector('[data-action="notify-open-prefs"]')?.click();
+    }, 4000);
   }
   // notifyfocusdemo: typing a workspace path in the add-scope form must
   // survive a telemetry reconcile that actually changes notifyCfg — the add

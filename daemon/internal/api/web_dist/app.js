@@ -31,6 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // A rejected credential pauses the existing view. A tab without a
   // credential at boot has no cached data to display.
   function showSessionEnded() {
+    window.cmdPalette?.close();
     const cached = booted;
     document.body.classList.add(cached ? 'is-paused' : 'is-ended');
     const ended = document.getElementById('session-ended');
@@ -807,6 +808,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const confirmLayer = document.getElementById('confirm-layer');
         if (confirmLayer && !confirmLayer.hidden) return;
         if (e.defaultPrevented || e.isComposing || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+        const paletteDialog = document.getElementById('cmd-palette');
+        if (paletteDialog && typeof paletteDialog.showModal === 'function' && window.cmdPalette && typeof window.cmdPalette.open === 'function') {
+          e.preventDefault();
+          if (window.cmdPalette.isOpen()) window.cmdPalette.close();
+          else window.cmdPalette.open(document.activeElement);
+          return;
+        }
         const active = document.activeElement;
         el.focus({ preventScroll: true });
         if (document.activeElement !== el) return;
@@ -857,7 +865,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ['agents', renderAgents],
     ['endpoints', renderEndpoints], ['recurring-egress', renderEgressEpisodes], ['firewall', renderFirewall], ['incidents', renderIncidents], ['fleet', renderFleet],
     ['audit', renderAudit], ['sources', renderSources], ['flags', renderFlags], ['attention', renderAttention], ['session-daily', renderSessionDaily],
-    ['events', renderEvents], ['activity', renderActivity], ['worktrees', renderWorktrees], ['clutter', renderClutter], ['tab-badges', renderTabBadges],
+    ['events', renderEvents], ['activity', renderActivity], ['worktrees', renderWorktrees], ['clutter', renderClutter], ['tab-badges', renderTabBadges], ['sidebar-agents', renderSidebarAgents],
     ['notify', () => notifyRulesPanel?.render()], ['policy', renderPolicyLists], ['expected-egress', renderExpectedEgressRules], ['agent', () => agentPanel?.render()]
   ];
   // Panel → where it lives: tab, tab/sub-view, or tab:group (a Home
@@ -913,6 +921,148 @@ document.addEventListener('DOMContentLoaded', () => {
       : sessionRows(agents, trees).length);
     paintTabsPosture();
     paintScopeBar();
+  }
+
+  function liveSidebarSessions(limit = 6) {
+    const sessions = Array.isArray(telemetryData.sessions) ? telemetryData.sessions : [];
+    return sessions
+      .filter(s => s && (s.status === 'active' || s.status === 'idle') && !harnessMeta(s.harness).infra)
+      .sort((a, b) => recentWorkStatusRank(a.status) - recentWorkStatusRank(b.status)
+        || recentWorkActivity(b).ms - recentWorkActivity(a).ms
+        || String(a.id || '').localeCompare(String(b.id || '')))
+      .slice(0, limit);
+  }
+
+  function renderSidebarAgents() {
+    const section = document.getElementById('sidebar-agents');
+    const list = document.getElementById('sidebar-agents-list');
+    if (!section || !list) return;
+    const live = liveSidebarSessions(6);
+    const focused = document.activeElement;
+    const focusedId = list.contains(focused) ? focused.dataset.sessionId : null;
+    section.hidden = live.length === 0;
+    patchList(list, live, {
+      key: s => s.id,
+      html: s => {
+        const name = sessionTitle(s);
+        const state = s.status === 'idle' ? 'idle' : 'active';
+        const meta = harnessMeta(s.harness).label;
+        return html`<li><button type="button" class="sidebar-agent-row" data-action="goto-session" data-session-id="${s.id}" title="${name} · ${meta} (${state})"><span class="sidebar-agent-dot" data-state="${state}" aria-hidden="true"></span><span class="sidebar-agent-name">${name}</span><span class="sidebar-agent-meta">${meta}</span></button></li>`;
+      },
+    });
+    if (focusedId && document.activeElement !== focused) {
+      [...list.querySelectorAll('.sidebar-agent-row')].find(row => row.dataset.sessionId === focusedId)
+        ?.focus({ preventScroll: true });
+    }
+  }
+
+  function currentThemeMode() {
+    for (const m of ['system', 'light', 'dark']) {
+      if (document.getElementById('theme-' + m)?.getAttribute('aria-pressed') === 'true') return m;
+    }
+    return 'system';
+  }
+
+  function cycleThemeMode() {
+    const order = ['system', 'light', 'dark'];
+    const cur = currentThemeMode();
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    document.getElementById('theme-' + next)?.click();
+  }
+
+  function openActiveConfig() {
+    (async () => {
+      try {
+        const res = await apiFetch('/ui/open-config', { method: 'POST' });
+        if (!res.ok) throw new Error((await res.text()).trim() || String(res.status));
+        showToast('Opening the active config file', 'info');
+      } catch (err) {
+        showToast(`Could not open config: ${err.message || err}`, 'danger');
+      }
+    })();
+  }
+
+  function buildPaletteCommands() {
+    const tabs = [
+      { id: 'tab:home', label: 'Live', group: 'Navigation', meta: 'Tab', keywords: 'overview home attention queue', run: () => activatePrimaryTab('home') },
+      { id: 'tab:sessions', label: 'Sessions', group: 'Navigation', meta: 'Tab', keywords: 'agents processes events', run: () => activatePrimaryTab('sessions') },
+      { id: 'tab:protection', label: 'Rules & Secrets', group: 'Navigation', meta: 'Tab', keywords: 'policy firewall sources traffic audit protection', run: () => activatePrimaryTab('protection') },
+      { id: 'tab:models', label: 'Local Models', group: 'Navigation', meta: 'Tab', keywords: 'ollama mlx llama inference', run: () => activatePrimaryTab('models') },
+      { id: 'tab:system', label: 'Clean', group: 'Navigation', meta: 'Tab', keywords: 'worktrees clutter disk system', run: () => activatePrimaryTab('system') },
+    ];
+    const agents = liveSidebarSessions(8).map(s => {
+      const label = sessionTitle(s);
+      const harness = harnessMeta(s.harness).label;
+      return {
+        id: 'session:' + s.id,
+        label,
+        group: 'Live agents',
+        meta: `${harness} · ${s.status}`,
+        keywords: [s.id, s.repo, s.branch, s.workspace, s.harness, s.status].filter(Boolean).join(' '),
+        run: () => {
+          window.filterTimelineToSession(s.id).then(() => {
+            if (sessionWorkbench.selectedSessionId === s.id) window.showCurrentSessionStatus();
+          });
+        },
+      };
+    });
+    const mode = currentThemeMode();
+    const themeLabel = mode.charAt(0).toUpperCase() + mode.slice(1);
+    const actions = [
+      {
+        id: 'action:refresh',
+        label: 'Refresh telemetry',
+        group: 'Actions',
+        meta: 'Reload',
+        keywords: 'sync poll fetch update',
+        run: () => { fetchTelemetry({ full: true }); showToast('Refreshing telemetry data...', 'info'); },
+      },
+      {
+        id: 'action:theme',
+        label: 'Toggle theme',
+        group: 'Actions',
+        meta: themeLabel,
+        keywords: 'theme dark light system appearance mode',
+        run: cycleThemeMode,
+      },
+      {
+        id: 'action:config',
+        label: 'Open config',
+        group: 'Actions',
+        meta: 'Editor',
+        keywords: 'settings yaml file',
+        run: openActiveConfig,
+      },
+      {
+        id: 'action:notify-prefs',
+        label: 'Notification preferences',
+        group: 'Actions',
+        meta: 'Rules',
+        keywords: 'alerts bell rules scopes',
+        run: () => switchTab('protection/rules'),
+      },
+      {
+        id: 'action:search',
+        label: 'Search telemetry',
+        group: 'Actions',
+        meta: 'Filter',
+        keywords: 'find filter global search',
+        run: () => {
+          const el = document.getElementById('global-search');
+          if (el) { el.focus({ preventScroll: true }); el.select?.(); }
+        },
+      },
+    ];
+    return [...tabs, ...agents, ...actions];
+  }
+
+  if (typeof createCommandPalette === 'function') {
+    const cmdPalette = createCommandPalette({ getCommands: buildPaletteCommands });
+    cmdPalette.bind();
+    window.cmdPalette = cmdPalette;
+    document.getElementById('btn-cmd-palette')?.addEventListener('click', (e) => {
+      cmdPalette.open(e.currentTarget);
+    });
   }
 
   let protectionContext = null;
@@ -1373,12 +1523,14 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Grouped primary tabs reopen their last sub-view.
+  function activatePrimaryTab(tab) {
+    if (tab === 'home' && window.SA?.recentWorkReturn) { window.returnToRecentWork(); return; }
+    window.SA?.clearRecentWorkReturn?.();
+    const sub = { sessions: activeSub, protection: activeProtection, system: activeSystemSub }[tab];
+    switchTab(sub ? `${tab}/${sub}` : tab);
+  }
   document.querySelectorAll('.tab-btn').forEach(b =>
-    b.addEventListener('click', () => {
-      if (b.dataset.tab === 'home' && window.SA?.recentWorkReturn) { window.returnToRecentWork(); return; }
-      window.SA?.clearRecentWorkReturn?.();
-      switchTab(b.dataset.tab === 'sessions' ? 'sessions/' + activeSub : b.dataset.tab === 'protection' ? 'protection/' + activeProtection : b.dataset.tab === 'system' ? 'system/' + activeSystemSub : b.dataset.tab);
-    }));
+    b.addEventListener('click', () => activatePrimaryTab(b.dataset.tab)));
   document.querySelectorAll('.tab-btn').forEach(button => button.addEventListener('keydown', e => {
     const tabs = [...document.querySelectorAll('.tab-btn')];
     const current = tabs.indexOf(document.activeElement);
@@ -3214,6 +3366,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sessionWorkbench.selectedSessionId === d.session) window.showCurrentSessionStatus();
       });
     },
+    'goto-session': ({ e, d }) => {
+      e.preventDefault();
+      if (!d.sessionId) return;
+      window.filterTimelineToSession(d.sessionId).then(() => {
+        if (sessionWorkbench.selectedSessionId === d.sessionId) window.showCurrentSessionStatus();
+      });
+    },
     'recent-session-results': ({ el, d }) => { window.openRecentSessionResults(d.session, el); },
     'recent-work-home': () => { window.returnToRecentWork(); },
     'recent-work-refresh': () => { document.getElementById('session-daily')._recentOrder = null; renderSessionDaily(); },
@@ -3395,6 +3554,14 @@ document.addEventListener('DOMContentLoaded', () => {
     'select-spend-day': ({ e, d }) => { e.preventDefault(); selectSpendDay(d.day); },
     'reset-spend-day': ({ e }) => { e.preventDefault(); resetSpendDay(true); },
     'goto-protection': ({ e, d }) => { e.preventDefault(); switchTab('protection/' + d.protectionView); },
+    'notify-open-prefs': ({ e }) => {
+      e.preventDefault();
+      const pop = document.getElementById('notify-popover');
+      if (pop && typeof pop.hidePopover === 'function') {
+        try { if (pop.matches(':popover-open')) pop.hidePopover(); } catch { /* ok */ }
+      }
+      switchTab('protection/rules');
+    },
     'select-attention': ({ e, d }) => { e.preventDefault(); selectAttention(d.needKind + ':' + d.needId); },
     'goto-tab': ({ e, d }) => { e.preventDefault(); window.SA.clearRecentWorkReturn?.(); switchTab(d.tab, { group: d.group }); },
     'policy-refresh': ({ e }) => { e.preventDefault(); loadPolicy(); },
@@ -3426,15 +3593,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'policy-refresh-report': ({ e, d }) => { e.preventDefault(); loadPolicy(d.kind); },
     'open-config': ({ e }) => {
       e.preventDefault();
-      (async () => {
-        try {
-          const res = await apiFetch('/ui/open-config', { method: 'POST' });
-          if (!res.ok) throw new Error((await res.text()).trim() || String(res.status));
-          showToast('Opening the active config file', 'info');
-        } catch (err) {
-          showToast(`Could not open config: ${err.message || err}`, 'danger');
-        }
-      })();
+      openActiveConfig();
     },
     'forget-expected': ({ e, d }) => { e.preventDefault(); window.forgetExpected(d.key); },
     'unmute': ({ d }) => { window.unmuteFlag(d.rule, d.host, d.agent); },
@@ -3524,7 +3683,64 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  const NOTIFY_MAX = 20;
+  const notifyLog = [];
+  let notifyUnread = 0;
+
+  function renderNotifyLog() {
+    const list = document.getElementById('notify-pop-list');
+    const dot = document.getElementById('notify-dot');
+    const hasUnread = notifyUnread > 0;
+    if (dot) dot.hidden = !hasUnread;
+    document.getElementById('btn-notify')?.setAttribute('aria-label', hasUnread ? 'Notifications (unread)' : 'Notifications');
+    if (!list) return;
+    if (!notifyLog.length) {
+      list.innerHTML = '<li class="notify-pop-empty">No recent notifications</li>';
+      return;
+    }
+    list.innerHTML = notifyLog.map(item =>
+      html`<li class="notify-pop-item notify-pop-${item.kind}"><span class="notify-pop-msg">${item.msg}</span><span class="notify-pop-time">${relativeActivityTime(new Date(item.ts).toISOString(), Date.now())}</span></li>`
+    ).join('');
+  }
+
+  function recordNotification(msg, type = 'info') {
+    const text = String(msg || '').trim();
+    if (!text) return;
+    const kind = type === 'danger' || type === 'error' ? 'danger'
+      : type === 'warn' || type === 'warning' ? 'warning'
+      : type === 'success' ? 'success'
+      : 'info';
+    notifyLog.unshift({ msg: text, kind, ts: Date.now() });
+    if (notifyLog.length > NOTIFY_MAX) notifyLog.length = NOTIFY_MAX;
+    const pop = document.getElementById('notify-popover');
+    let isOpen = false;
+    if (pop && typeof pop.matches === 'function') {
+      try { isOpen = pop.matches(':popover-open'); } catch { isOpen = false; }
+    }
+    if (!isOpen) notifyUnread++;
+    renderNotifyLog();
+  }
+
+  {
+    const notifyPop = document.getElementById('notify-popover');
+    if (notifyPop) {
+      renderNotifyLog();
+      notifyPop.addEventListener('toggle', (e) => {
+        if (e.newState === 'open') {
+          notifyUnread = 0;
+          renderNotifyLog();
+        }
+      });
+    }
+    document.getElementById('btn-notify-clear')?.addEventListener('click', () => {
+      notifyLog.length = 0;
+      notifyUnread = 0;
+      renderNotifyLog();
+    });
+  }
+
   function showToast(msg, type = 'info') {
+    recordNotification(msg, type);
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
     toast.textContent = msg;
@@ -3617,7 +3833,7 @@ document.addEventListener('DOMContentLoaded', () => {
       },
       session: (msg) => {
         try { telemetryData.sessions = upsertById(telemetryData.sessions, JSON.parse(msg.data)); } catch { /* next reconcile repairs */ }
-        markDirty('sessions', 'chart-memory', 'tab-badges');
+        markDirty('sessions', 'chart-memory', 'tab-badges', 'sidebar-agents');
       },
       posture: (msg) => {
         // posture.groups is the attention queue.
