@@ -399,7 +399,7 @@ func (c *Correlator) restoreOpenReadFlags(flags []model.Flag) {
 				if i := strings.LastIndex(host, ":"); i >= 0 {
 					host = strings.Trim(host[:i], "[]")
 				}
-				key := ReadConnectKey(f.Agent, ReaderLabel(r.Exe, r.Sub == "agent tool read"), r.Label, DestLabel(host))
+				key := ReadConnectKey(config.CanonicalAgentName(f.Agent), ReaderLabel(r.Exe, r.Sub == "agent tool read"), r.Label, DestLabel(host))
 				if f.SessionID != "" {
 					key = f.SessionID + "\x00" + key
 				}

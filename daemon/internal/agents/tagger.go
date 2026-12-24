@@ -657,9 +657,21 @@ func (t *Tagger) matchLocked(p ProcInfo) (config.AgentDef, bool) {
 		return config.AgentDef{}, false
 	}
 	matchTargetLower := strings.ToLower(matchTarget)
+	isNode := nodeExecutable(p.Exe)
 	for _, agentDef := range t.cfg.Agents {
+		if isNode && agentDef.Name == "grok-build" {
+			prog := strings.ToLower(p.RuntimeProgram)
+			comm := strings.ToLower(p.Comm)
+			for _, matchStr := range agentDef.Match {
+				m := strings.ToLower(matchStr)
+				if (prog != "" && strings.Contains(prog, m)) || (comm != "" && strings.Contains(comm, m)) {
+					return agentDef, true
+				}
+			}
+			continue
+		}
 		target := matchTargetLower
-		if agentDef.Name == "openclaw" && nodeExecutable(p.Exe) {
+		if isNode && agentDef.Name == "openclaw" {
 			target = strings.ToLower(p.RuntimeProgram)
 			if target == "" {
 				target = strings.ToLower(p.Comm)

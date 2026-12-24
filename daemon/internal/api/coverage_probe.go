@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/hookconfig"
 	"github.com/cavi-ai/secure-agent/daemon/internal/posture"
 	"golang.org/x/sys/unix"
@@ -48,20 +49,24 @@ type coverageProbeState struct {
 // Hashes include dependencies, registration and policy files. Contents never
 // leave this function; a missing optional config has its own stable marker.
 func coverageProbeFingerprint(harness string) (string, string, error) {
-	var hookDir, settings string
-	switch harness {
-	case "claude":
-		hookDir, settings = ".claude", "settings.json"
-	case "cursor":
-		hookDir, settings = ".cursor", "hooks.json"
-	default:
-		return "", "", fmt.Errorf("unsupported hook path")
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", "", err
 	}
-	dir := filepath.Join(home, hookDir, "hooks")
+	var dir, settingsPath string
+	switch harness {
+	case "claude":
+		dir = filepath.Join(home, ".claude", "hooks")
+		settingsPath = filepath.Join(home, ".claude", "settings.json")
+	case "grok-build":
+		dir = filepath.Join(home, ".config", "secure-agent", "hooks", "grok-build")
+		settingsPath = filepath.Join(home, ".grok", "hooks", "secure-agent.json")
+	case "cursor":
+		dir = filepath.Join(home, ".cursor", "hooks")
+		settingsPath = filepath.Join(home, ".cursor", "hooks.json")
+	default:
+		return "", "", fmt.Errorf("unsupported hook path")
+	}
 	guardPath := filepath.Join(dir, "secret_guard.py")
 	h := sha256.New()
 	readHookFile := func(path string, optional bool) ([]byte, error) {
@@ -104,7 +109,7 @@ func coverageProbeFingerprint(harness string) (string, string, error) {
 		}
 	}
 	for _, path := range []string{
-		filepath.Join(home, hookDir, settings),
+		settingsPath,
 		filepath.Join(home, ".config", "secure-agent", "guard-modes.json"),
 		filepath.Join(home, ".config", "secure-agent", "guard-cwd-overrides.json"),
 	} {
@@ -138,7 +143,7 @@ func (a *API) handleCoverageProbe(w http.ResponseWriter, r *http.Request) {
 		a.completeCoverageProbe(w, req.ID, *req.Passed)
 		return
 	}
-	if req.Passed != nil || (req.Harness != "claude" && req.Harness != "cursor") {
+	if req.Passed != nil || (req.Harness != "claude" && req.Harness != "grok-build" && req.Harness != "cursor") {
 		http.Error(w, "choose a supported installed hook", 400)
 		return
 	}
@@ -180,7 +185,7 @@ func (a *API) answerCoverageProbe(w http.ResponseWriter, req guardDecisionReques
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p, ok := c.pending[req.ProbeID]
-	if !ok || !p.ExpiresAt.After(time.Now()) || p.Harness != req.Agent || p.Path != req.Path || req.Tool != "Read" || req.RuleID != "coverage-probe" {
+	if !ok || !p.ExpiresAt.After(time.Now()) || config.CanonicalAgentName(p.Harness) != config.CanonicalAgentName(req.Agent) || p.Path != req.Path || req.Tool != "Read" || req.RuleID != "coverage-probe" {
 		http.Error(w, "probe does not match an active inert challenge", 409)
 		return
 	}

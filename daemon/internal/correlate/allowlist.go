@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/hostid"
 	"github.com/cavi-ai/secure-agent/daemon/internal/safefile"
 )
@@ -67,13 +68,28 @@ func (s *AllowlistStore) readLocked() (map[string][]string, error) {
 	return out, nil
 }
 
+// agentAliases returns agent plus its canonical/legacy alias when renamed.
+func agentAliases(agent string) []string {
+	aliases := []string{agent}
+	if canon := config.CanonicalAgentName(agent); canon != agent {
+		aliases = append(aliases, canon)
+	}
+	if legacy := config.LegacyAgentName(agent); legacy != "" && legacy != agent {
+		aliases = append(aliases, legacy)
+	}
+	return aliases
+}
+
 // Allows reports whether host is approved for agent, by the same match rule
 // the correlator applies to vendor hosts (exact or dot-boundary suffix,
 // case-insensitive).
 func (s *AllowlistStore) Allows(agent, host string) bool {
-	for _, allowed := range s.Load()[agent] {
-		if hostid.HostMatches(host, allowed) {
-			return true
+	m := s.Load()
+	for _, name := range agentAliases(agent) {
+		for _, allowed := range m[name] {
+			if hostid.HostMatches(host, allowed) {
+				return true
+			}
 		}
 	}
 	return false

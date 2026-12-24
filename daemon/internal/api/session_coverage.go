@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 	"github.com/cavi-ai/secure-agent/daemon/internal/posture"
 	"github.com/cavi-ai/secure-agent/daemon/internal/store"
 )
@@ -25,7 +26,7 @@ type sessionCoverageCache struct {
 
 func supportsTrace(name string) bool {
 	switch name {
-	case "claude", "cursor", "codex", "antigravity", "opencode", "openclaw", "hermes":
+	case "claude", "grok-build", "cursor", "codex", "antigravity", "opencode", "openclaw", "hermes":
 		return true
 	}
 	return false
@@ -33,7 +34,7 @@ func supportsTrace(name string) bool {
 
 func supportsGuard(name string) bool {
 	switch name {
-	case "claude", "cursor", "codex", "openclaw", "antigravity", "hermes", "opencode":
+	case "claude", "grok-build", "cursor", "codex", "openclaw", "antigravity", "hermes", "opencode":
 		return true
 	}
 	return false
@@ -102,7 +103,7 @@ func (a *API) stampSessionCoverage(st Status, cov *CoverageStatus) {
 		rootAt, rootErr := time.Parse(time.RFC3339Nano, root.StartedAt)
 		for _, candidate := range c.facts {
 			at, err := time.Parse(time.RFC3339Nano, candidate.RootStartedAt)
-			if rootErr == nil && err == nil && at.Equal(rootAt) && candidate.RootPID == root.PID && candidate.Harness == root.Name {
+			if rootErr == nil && err == nil && at.Equal(rootAt) && candidate.RootPID == root.PID && config.CanonicalAgentName(candidate.Harness) == config.CanonicalAgentName(root.Name) {
 				fact = candidate
 				matches++
 			}

@@ -110,6 +110,7 @@ test-hooks:
 	python3 plugin/hooks/test_injection_scan.py
 	python3 plugin/hooks/test_activity_log.py
 	python3 plugin/hooks/test_cursor_hooks.py
+	python3 -m unittest discover -s plugin/hooks -p 'test_grok_build_hooks.py'
 	python3 plugin/hooks/test_harness_guard.py
 	python3 plugin/hooks/test_hermes_plugin.py
 	python3 plugin/hooks/test_marketplace_packages.py

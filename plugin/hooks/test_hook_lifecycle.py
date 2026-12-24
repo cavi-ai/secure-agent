@@ -99,7 +99,7 @@ class HookLifecycleTests(unittest.TestCase):
             payload = {"cursor_version": "2", "conversation_id": "session", "hook_event_name": "preToolUse", "tool_name": "Read", "tool_input": {"file_path": "/tmp/file"}}
             result = subprocess.run([sys.executable, str(Path(__file__).with_name("secret_guard.py"))], input=json.dumps(payload), env=env, text=True, capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout), {"permission": "allow"})
+            self.assertEqual(json.loads(result.stdout), {"decision": "allow", "permission": "allow"})
             payload["hook_event_name"] = "postToolUse"
             result = subprocess.run([sys.executable, str(Path(__file__).with_name("secret_guard.py"))], input=json.dumps(payload), env=env, text=True, capture_output=True, timeout=5)
             self.assertEqual(json.loads(result.stdout), {})
@@ -181,7 +181,7 @@ class HookLifecycleTests(unittest.TestCase):
                     result = subprocess.run(command, input=raw, text=True, capture_output=True, env=env, timeout=4)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     return json.loads(result.stdout or "{}")
-                expected = {"decision": "allow"} if harness == "antigravity" else ({"permission": "allow"} if adapter or harness == "cursor" else {})
+                expected = {"decision": "allow"} if harness == "antigravity" else ({"decision": "allow", "permission": "allow"} if harness == "cursor" else ({"permission": "allow"} if adapter else {}))
                 for stale in (False, True):
                     if stale:
                         lock = Path(home, ".config/secure-agent/menubar.lock")
@@ -244,7 +244,7 @@ class HookLifecycleTests(unittest.TestCase):
                         output, error = process.communicate(timeout=3)
                         self.assertEqual(process.returncode, 0, error)
                         result = json.loads(output)
-                        expected = {"decision": "allow", "reason": ""} if harness == "antigravity" else ({"permission": "allow"} if adapter or harness == "cursor" else {})
+                        expected = {"decision": "allow", "reason": ""} if harness == "antigravity" else ({"decision": "allow", "permission": "allow"} if harness == "cursor" else ({"permission": "allow"} if adapter else {}))
                         self.assertEqual(result, expected)
                     after = Path(home, "activity.jsonl").read_bytes() if Path(home, "activity.jsonl").exists() else None
                     self.assertEqual(before, after)

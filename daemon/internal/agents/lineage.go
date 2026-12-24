@@ -135,7 +135,7 @@ func (t *Tagger) observedFamilyLocked(pid int32, start time.Time, exe string) (l
 		return lineageRecord{}, false
 	}
 	p := ProcInfo{Exe: exe}
-	if nodeExecutable(exe) && slices.ContainsFunc(t.cfg.Agents, func(d config.AgentDef) bool { return d.Name == "openclaw" }) {
+	if nodeExecutable(exe) && slices.ContainsFunc(t.cfg.Agents, func(d config.AgentDef) bool { return d.Name == "openclaw" || d.Name == "grok-build" }) {
 		if live, ok := t.ps.Info(pid); ok && sameStart(live.StartTime, start) && live.Exe == exe {
 			p.RuntimeProgram, p.Comm = live.RuntimeProgram, live.Comm
 		}

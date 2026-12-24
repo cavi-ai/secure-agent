@@ -143,6 +143,8 @@ func ownerLabel(path, workspace, repo, home string) string {
 		return "Claude skills (~/.claude/skills)"
 	case home != "" && under(home+"/.claude"):
 		return "Claude Code config (~/.claude)"
+	case home != "" && under(home+"/.grok"):
+		return "Grok Build config"
 	case home != "" && under(home+"/.cursor"):
 		return "Cursor config"
 	case home != "" && under(home+"/.config/opencode"):

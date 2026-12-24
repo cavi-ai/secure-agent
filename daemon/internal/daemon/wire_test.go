@@ -96,9 +96,9 @@ func TestTranscriptTailTargets(t *testing.T) {
 	base := transcriptTailTargets("/home/x", "")
 	// claude, cursor (legacy logs + project transcripts), codex, agy brain,
 	// and the hook activity log. opencode is polled (SQLite), not a tail target.
-	wantSubs := []string{".claude", ".cursor/logs", ".cursor/projects", ".codex", "antigravity-cli/brain", "activity.jsonl"}
-	if len(base) != 10 {
-		t.Fatalf("expected 10 base targets, got %d: %v", len(base), base)
+	wantSubs := []string{".claude", ".grok/agent-host-daemon/projects", ".grok/projects", ".cursor/logs", ".cursor/projects", ".codex", "antigravity-cli/brain", "activity.jsonl"}
+	if len(base) != 14 {
+		t.Fatalf("expected 14 base targets, got %d: %v", len(base), base)
 	}
 	// Transcripts are discovered by shape: every target but the activity log
 	// is a glob, so no default target is a directory walk.
@@ -120,7 +120,7 @@ func TestTranscriptTailTargets(t *testing.T) {
 		}
 	}
 	withJSONL := transcriptTailTargets("/home/x", "/var/log/events.jsonl")
-	if len(withJSONL) != 11 || withJSONL[10] != "/var/log/events.jsonl" {
+	if len(withJSONL) != 15 || withJSONL[14] != "/var/log/events.jsonl" {
 		t.Fatalf("jsonl path not appended: %v", withJSONL)
 	}
 }

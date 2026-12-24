@@ -37,6 +37,7 @@ This layer raises the bar; it is not a complete seal.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import fnmatch
 import hashlib
 import json
@@ -58,7 +59,7 @@ if _HOOK_DIR not in sys.path:
 import capability_policy  # noqa: E402
 import daemon_client  # noqa: E402
 import instruction_scanner  # noqa: E402
-from activity_log import app_running, log_payload, redact_str
+from activity_log import app_running, detect_harness, log_payload, normalize_payload, redact_str
 from guard_rules import (  # noqa: E402
     ALLOW_VERDICT,
     SHELLS,
@@ -247,7 +248,7 @@ def _secure_append(path: str, line: str) -> None:
 
 
 def audit(verdict: str, rule: str, command: str, event: str, broker: bool = False,
-          untrusted: dict | None = None) -> None:
+          untrusted: dict | None = None, reason: str = "") -> None:
     """Never allowed to fail the hook. Denied commands can carry the secret
     they were denied for; the audit trail stores them redacted. ``untrusted``
     (already redacted) rides on an untrusted-egress record to the daemon."""
@@ -262,6 +263,8 @@ def audit(verdict: str, rule: str, command: str, event: str, broker: bool = Fals
     }
     if untrusted:
         rec["untrusted"] = untrusted
+    if reason:
+        rec["reason"] = reason
     try:
         _secure_append(AUDIT_LOG, json.dumps(rec) + "\n")
     except Exception:
@@ -280,6 +283,8 @@ def audit(verdict: str, rule: str, command: str, event: str, broker: bool = Fals
         }
         if untrusted:
             mirror["untrusted"] = untrusted
+        if reason:
+            mirror["reason"] = reason
         _secure_append(ACTIVITY_LOG, json.dumps(mirror) + "\n")
     except Exception:
         pass
@@ -295,17 +300,19 @@ def allow(rule: str = "", command: str = "", event: str = "", broker: bool = Fal
     if rule:
         audit("allow", rule, command, event, broker, untrusted)
     observe_shell("allow", command, event)
-    emit({"permission": "allow"})
+    emit(_allow_payload(runtime()))
     sys.exit(0)
 
 
 def deny(rule: str, user_msg: str, agent_msg: str, command: str, event: str, broker: bool = False,
-         untrusted: dict | None = None) -> None:
+         untrusted: dict | None = None, reason: str = "") -> None:
     if hook_inactive():
         quiet_exit()
-    audit("deny", rule, command, event, broker, untrusted)
+    audit("deny", rule, command, event, broker, untrusted, reason=reason)
     observe_shell("deny", command, event)
     emit({
+        "decision": "deny",
+        "reason": agent_msg,
         "permission": "deny",
         "user_message": user_msg,
         "agent_message": agent_msg,
@@ -415,6 +422,7 @@ def command_state_path(command: str) -> str | None:
 HARNESS_CONFIG_PATHS = (
     "~/.claude/settings.json", "~/.claude/settings.local.json",
     "~/.claude/hooks", "~/.cursor/hooks", "~/.cursor/hooks.json",
+    "~/.grok/hooks", "~/.grok/hooks.json", "~/.grok/config.toml", "~/.grok/trusted_folders.toml",
     "~/.codex/hooks", "~/.codex/hooks.json", "~/.codex/config.toml",
     "~/.openclaw/extensions/secure-agent", "~/.openclaw/openclaw.json",
     "~/.gemini/config/hooks.json", "~/.gemini/secure-agent/hooks",
@@ -899,7 +907,6 @@ def _guard_query(agent, tool, path, rule_id, deadline_s, workspace="", probe_id=
 
 
 def runtime() -> str:
-    from activity_log import detect_harness
     harness = detect_harness(_PAYLOAD)
     if harness:
         return harness
@@ -918,11 +925,43 @@ def hook_inactive(socket_connected: bool = False) -> bool:
     return not app_running(socket_connected=socket_connected)
 
 
+def _allow_payload(harness: str) -> dict:
+    return {"decision": "allow", "permission": "allow"} if harness == "grok-build" else {"permission": "allow"}
+
+
 def quiet_exit() -> None:
-    event = str(_PAYLOAD.get("hook_event_name") or _PAYLOAD.get("event") or "")
+    event = str(_PAYLOAD.get("hook_event_name") or _PAYLOAD.get("hookEventName") or _PAYLOAD.get("event") or "")
     is_post = event in ("PostToolUse", "postToolUse")
-    emit({"permission": "allow"} if not is_post and runtime() in ("cursor", "codex", "openclaw", "hermes", "opencode", "antigravity") else {})
+    rt = runtime()
+    if not is_post and rt in ("grok-build", "cursor", "codex", "openclaw", "hermes", "opencode", "antigravity"):
+        emit(_allow_payload(rt))
+    else:
+        emit({})
     sys.exit(0)
+
+
+def _broker_deny_messages(reason: str, rule_id: str, base_user_msg: str,
+                          base_agent_msg: str, target: str) -> tuple[str, str]:
+    """Return explicit user/agent denial messages for non-human broker denials."""
+    if reason == "timeout":
+        user_msg = (f"Timed out waiting for Secure Agent approval "
+                    f"for {target} (no response in Secure Agent menu bar or console).")
+        agent_msg = (f"TIMED OUT by Secure Agent ({rule_id}): approval prompt for {target} timed out "
+                     "with no response. Tell the user to open Secure Agent "
+                     "and retry so they can approve or deny.")
+        return user_msg, agent_msg
+    if reason == "queue-full":
+        user_msg = f"Blocked: Secure Agent approval queue is full while requesting {target}."
+        agent_msg = (f"DENIED by Secure Agent ({rule_id}): approval queue is full. "
+                     "Ask the user to clear pending prompts in Secure Agent, then retry.")
+        return user_msg, agent_msg
+    if reason == "withdrawn":
+        user_msg = (f"Blocked: Secure Agent approval prompt for {target} was withdrawn before a "
+                    "decision was recorded.")
+        agent_msg = (f"DENIED by Secure Agent ({rule_id}): approval prompt for {target} was withdrawn "
+                     "before a decision was recorded. Retry when ready.")
+        return user_msg, agent_msg
+    return base_user_msg, base_agent_msg
 
 
 def resolve_prompt(agent, tool, path, rule_id, command, event, *, reply_target=None):
@@ -949,8 +988,11 @@ def resolve_prompt(agent, tool, path, rule_id, command, event, *, reply_target=N
              deny_msg, command, event)
     if isinstance(d, dict) and d.get("verdict") == "allow":
         return "guard-allow:" + rule_id, True
-    deny("guard-deny:" + rule_id, f"Blocked: access to {resolved_path} was denied.", deny_msg, command, event,
-         broker=True)
+    reason = str(d.get("reason") or "") if isinstance(d, dict) else ""
+    user_msg, agent_msg = _broker_deny_messages(
+        reason, rule_id, f"Blocked: access to {resolved_path} was denied.", deny_msg, _guard_target(target)
+    )
+    deny("guard-deny:" + rule_id, user_msg, agent_msg, command, event, broker=True, reason=reason)
 
 
 def emit_ask(reason, command, event, untrusted=None):
@@ -1853,8 +1895,12 @@ def gate_untrusted_egress(tool: str, tool_input: dict, command: str, event: str)
     if isinstance(d, dict) and d.get("verdict") == "allow":
         return Verdict("allow", "guard-allow:" + EGRESS_RULE, broker=True,
                        untrusted=record("allowed"), subject=subject)
-    return Verdict("deny", "guard-deny:" + EGRESS_RULE, user_msg, agent_msg, broker=True,
-                   untrusted=record("denied"), subject=subject)
+    reason = str(d.get("reason") or "") if isinstance(d, dict) else ""
+    egress_user_msg, egress_agent_msg = _broker_deny_messages(
+        reason, EGRESS_RULE, user_msg, agent_msg, _guard_target(target)
+    )
+    return Verdict("deny", "guard-deny:" + EGRESS_RULE, egress_user_msg, egress_agent_msg, broker=True,
+                   untrusted=record("denied"), subject=subject, reason=reason)
 
 
 SOURCE_LABELS = {"image": "image", "web": "web page", "search": "web search", "mcp": "MCP tool output",
@@ -2051,7 +2097,7 @@ def apply_verdict(verdict: Verdict, command: str, event: str) -> None:
         emit_ask(verdict.user_msg, subject, event, untrusted=verdict.untrusted)
     if verdict.kind == "deny":
         deny(verdict.rule, verdict.user_msg, verdict.agent_msg, subject, event,
-             verdict.broker, untrusted=verdict.untrusted)
+             verdict.broker, untrusted=verdict.untrusted, reason=verdict.reason)
     allow(verdict.rule or ",".join(verdict.touched), subject, event,
           broker=verdict.broker, untrusted=verdict.untrusted)
 
@@ -2496,7 +2542,8 @@ def rule_interpreter_write(seg: SegmentContext) -> Verdict | None:
                         ".docker", ".gnupg", ".npmrc", ".pypirc", ".config/gh/hosts",
                         ".config/secure-agent",
                         ".claude/settings", ".claude/hooks",
-                        ".cursor/hooks", ".codex/hooks", ".codex/config.toml",
+                        ".cursor/hooks", ".grok/hooks", ".grok/config.toml",
+                        ".grok/trusted_folders.toml", ".codex/hooks", ".codex/config.toml",
                         ".openclaw/extensions/secure-agent", ".openclaw/openclaw.json",
                         ".gemini/config/hooks.json", ".gemini/secure-agent/hooks",
                         ".hermes/config.yaml", ".hermes/plugins/secure-agent",
@@ -2656,7 +2703,7 @@ def evaluate_file_write(path: str) -> Verdict:
         return denied(
             "harness-config-write-tool",
             f"Blocked: an agent tried to write {norm(path)}.",
-            "DENIED: harness settings and hook scripts (~/.claude/, ~/.cursor/, "
+            "DENIED: harness settings and hook scripts (~/.claude/, ~/.cursor/, ~/.grok/, "
             "~/.config/opencode/) are the guard's enforcement plane — editing them is "
             "how an agent removes or neuters the guard watching it. Reads stay allowed; "
             "propose the change to the user instead.",
@@ -2670,9 +2717,169 @@ def evaluate_file_write(path: str) -> Verdict:
     return ALLOW_VERDICT
 
 
+DEDUP_WINDOW_S = 2.0
+DEDUP_PRUNE_AGE_S = 30.0
+DEDUP_LOCK_PRUNE_AGE_S = 120.0
+DEDUP_EVENTS = frozenset(("PreToolUse", "preToolUse", "PostToolUse", "postToolUse"))
+
+
+def _dedup_dir() -> str:
+    return os.environ.get("SECURE_AGENT_HOOK_DEDUP_DIR") or os.path.join(
+        os.path.expanduser("~"), ".local", "state", "secure-agent", "hook-dedup")
+
+
+def _dedup_state_sig(data: dict, sid: str, norm_event: str) -> object:
+    """Fingerprint response content (PostToolUse) or taint/policy state (PreToolUse)
+    so a distinct tool response, taint dir, new taint, or policy change never replays a stale verdict."""
+    cfg_dir = os.path.join(HOME, ".config", "secure-agent")
+    sock = os.environ.get("SECURE_AGENT_SOCK") or os.path.join(cfg_dir, "daemon.sock")
+    taint_dir = os.path.join(os.path.dirname(sock), "taint")
+    if norm_event == "PostToolUse":
+        from injection_scan import extract_tool_result
+        raw = json.dumps(extract_tool_result(data), sort_keys=True, separators=(",", ":"), default=str)
+        return [taint_dir, hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()]
+    paths = (
+        daemon_client.taint_path(taint_dir, sid),
+        os.environ.get("SECURE_AGENT_GUARD_MODES") or os.path.join(cfg_dir, "guard-modes.json"),
+        os.environ.get("SECURE_AGENT_GUARD_CATEGORIES") or os.path.join(cfg_dir, "guard-categories.json"),
+        os.environ.get("SECURE_AGENT_GUARD_CWD_OVERRIDES") or os.path.join(cfg_dir, "guard-cwd-overrides.json"),
+        os.environ.get("SECURE_AGENT_GUARD_RULES") or os.path.join(os.path.dirname(sock), "guard-rules.json"),
+    )
+    return [(p, _stat_sig(p)) for p in paths]
+
+
+def _dedup_key(data: dict) -> str:
+    if not isinstance(data, dict):
+        return ""
+    if os.environ.get("SECURE_AGENT_PROBE_ID") or "secure_agent_probe" in data:
+        return ""
+    event = str(data.get("hook_event_name") or data.get("hookEventName") or data.get("event") or "")
+    if event not in DEDUP_EVENTS:
+        return ""
+    sid = daemon_client.stable_session_id(data)
+    if not sid:
+        return ""
+    norm_event = "PostToolUse" if event in ("PostToolUse", "postToolUse") else "PreToolUse"
+    call_id = data.get("tool_use_id")
+    if not isinstance(call_id, str) or not call_id.strip():
+        return ""
+    harness = detect_harness(data)
+    if harness not in ("grok-build", "cursor"):
+        return ""
+    canonical = json.dumps(
+        [
+            sid,
+            norm_event,
+            call_id,
+            harness,
+            str(data.get("tool_name") or ""),
+            data.get("tool_input") or {},
+            str(data.get("command") or ""),
+            str(data.get("file_path") or ""),
+            str(data.get("path") or ""),
+            str(data.get("cwd") or ""),
+            os.getppid(),
+            _dedup_state_sig(data, sid, norm_event),
+        ],
+        sort_keys=True, separators=(",", ":"), default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8", "replace")).hexdigest()
+
+
+def _prune_dedup_dir(dedup_dir: str, keep_key: str) -> None:
+    now_ts = time.time()
+    pruned = 0
+    try:
+        with os.scandir(dedup_dir) as it:
+            for entry in it:
+                if pruned >= 64:
+                    break
+                if entry.name.startswith(keep_key):
+                    continue
+                if entry.name.endswith(".lock"):
+                    max_age = DEDUP_LOCK_PRUNE_AGE_S
+                elif entry.name.endswith((".json", ".tmp")):
+                    max_age = DEDUP_PRUNE_AGE_S
+                else:
+                    continue
+                try:
+                    if now_ts - entry.stat(follow_symlinks=False).st_mtime > max_age:
+                        os.unlink(entry.path)
+                        pruned += 1
+                except OSError:
+                    continue
+    except OSError:
+        pass
+
+
+def _run_with_dedup(data: dict) -> dict:
+    """Serialize duplicate per-tool-call invocations so concurrent siblings share
+    one broker query, one activity log row, and the exact same fail-closed verdict."""
+    if hook_inactive():
+        return evaluate_payload(data)
+    key = _dedup_key(data)
+    if not key:
+        return evaluate_payload(data)
+    dedup_dir = _dedup_dir()
+    lock_path = os.path.join(dedup_dir, key + ".lock")
+    res_path = os.path.join(dedup_dir, key + ".json")
+    lock_fd = -1
+    try:
+        os.makedirs(dedup_dir, mode=0o700, exist_ok=True)
+        try:
+            os.chmod(dedup_dir, 0o700)
+        except OSError:
+            pass
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        try:
+            st = os.stat(res_path)
+            if time.time() - st.st_mtime <= DEDUP_WINDOW_S:
+                with open(res_path, encoding="utf-8") as fh:
+                    cached = json.load(fh)
+                if isinstance(cached, dict):
+                    return cached
+        except (OSError, ValueError):
+            pass
+        _prune_dedup_dir(dedup_dir, key)
+    except OSError:
+        if lock_fd >= 0:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
+        return evaluate_payload(data)
+    try:
+        result = evaluate_payload(data)
+        if isinstance(result, dict) and not hook_inactive():
+            try:
+                tmp_path = f"{res_path}.{os.getpid()}.tmp"
+                fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(result, fh)
+                os.replace(tmp_path, res_path)
+            except OSError:
+                pass
+        return result
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(lock_fd)
+        except OSError:
+            pass
+
+
 def evaluate_payload(payload: dict) -> dict:
     """Evaluate a decoded hook payload dict without mutating stdin or stdout."""
     global _PAYLOAD, _EMIT_SINK
+    payload = normalize_payload(payload)
     prev_payload = _PAYLOAD
     prev_sink = _EMIT_SINK
     captured: list[dict] = []
@@ -2724,7 +2931,8 @@ def main() -> int:
         allow()
         return 0
 
-    emit(evaluate_payload(data))
+    data = normalize_payload(data)
+    emit(_run_with_dedup(data))
     return 0
 
 
@@ -2800,7 +3008,7 @@ def _check(data: dict) -> int:
         )
         post_cmd = str(data.get("command") or post_tool_input.get("command") or "")
         is_instr = _instruction_file(post_file_path) or any(
-            name in post_cmd for name in (*INSTRUCTION_FILES, ".cursor/rules/", "copilot-instructions.md")
+            name in post_cmd for name in (*INSTRUCTION_FILES, ".cursor/rules/", ".grok/rules/", "copilot-instructions.md")
         )
         match = first_match(result)
         backdoors = scan_backdoors_in_obj(result, instruction_context=is_instr) if not match else []
@@ -2846,7 +3054,7 @@ def _check(data: dict) -> int:
 
     approved_rule = ""
     approved_broker = False
-    if file_path and tool in {"Read", "Grep", "Glob", "Write", "Edit", "MultiEdit", "NotebookEdit"}:
+    if file_path and tool in {"Read", "Grep", "Glob", "Write", "Edit", "MultiEdit", "NotebookEdit", "StrReplace", "Delete"}:
         rule_id, mode = match_rule(file_path)
         if mode == "deny":
             deny_msg = guard_deny_reply(rule_id, file_path, "Propose the change to the user, "
@@ -2894,7 +3102,7 @@ def _check(data: dict) -> int:
 
     verdict = evaluate_command(command) if command else ALLOW_VERDICT
     if (verdict.kind == "allow" and file_path
-            and tool in {"Write", "Edit", "MultiEdit", "NotebookEdit"}):
+            and tool in {"Write", "Edit", "MultiEdit", "NotebookEdit", "StrReplace", "Delete"}):
         write_verdict = evaluate_file_write(file_path)
         if write_verdict.kind == "deny":
             verdict = write_verdict

@@ -87,6 +87,7 @@ public final class AppState: ObservableObject {
         NotificationManager.shared.sendNotification(for: flag, trees: self.status?.trees ?? [])
     }
     var notifyResource: (ResourceInterventionNotice) -> Void = { NotificationManager.shared.sendResourceNotification($0) }
+    var notifyGuardResolution: (GuardResolutionNotice) -> Void = { NotificationManager.shared.sendGuardResolutionNotification($0) }
     private var notifiedFlagIDs: Set<String> = []
     /// False until the first successful fetch seeds the notification baseline —
     /// without it, launch fires up to 20 banners for days-old flags.
@@ -237,6 +238,11 @@ public final class AppState: ObservableObject {
                 connected = true
                 fetch()
             }
+        }
+        if frame.event == "guard-resolved",
+           let resolved = GuardResolvedEvent.parse(from: frame.data),
+           let notice = resolved.rejectionNotice {
+            notifyGuardResolution(notice)
         }
         let need = Self.streamRefresh(for: frame.event)
         guard !need.isEmpty else { return }

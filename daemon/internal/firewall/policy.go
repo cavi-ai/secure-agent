@@ -96,6 +96,16 @@ func (p *Policy) isKnownVendorHost(host string) bool {
 func (p *Policy) isVendorHost(agent, host string) bool {
 	v, ok := p.cfg.Vendors[agent]
 	if !ok {
+		if canon := config.CanonicalAgentName(agent); canon != agent {
+			v, ok = p.cfg.Vendors[canon]
+		}
+	}
+	if !ok {
+		if legacy := config.LegacyAgentName(agent); legacy != "" {
+			v, ok = p.cfg.Vendors[legacy]
+		}
+	}
+	if !ok {
 		return false
 	}
 	for _, h := range v.Hosts {

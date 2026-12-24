@@ -112,7 +112,7 @@ func TestInfraAppEgressLeavesTheHeadline(t *testing.T) {
 	for _, s := range c.UninspectedEgressSummary() {
 		kinds[s.Agent+"|"+s.Host] = s.AgentKind
 	}
-	if want := map[string]string{"cursor-ide|203.0.113.9": config.AgentKindInfra, "cursor|203.0.113.5": ""}; !maps.Equal(kinds, want) {
+	if want := map[string]string{"grok-build-ide|203.0.113.9": config.AgentKindInfra, "grok-build|203.0.113.5": ""}; !maps.Equal(kinds, want) {
 		t.Errorf("agent kinds = %v, want %v", kinds, want)
 	}
 }

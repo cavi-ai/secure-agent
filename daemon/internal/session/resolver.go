@@ -1145,7 +1145,7 @@ func (r *Resolver) PermissionIdentity(pid int32, claimed string) (model.Decision
 		return model.DecisionScope{}, false
 	}
 	sess, ok, err := r.st.GetSession(id)
-	if err != nil || !ok || (sess.Status != model.SessionActive && sess.Status != model.SessionIdle) || sess.RootPID != info.PID || !rootStarted(sess).Equal(info.StartedAt) || sess.Harness != info.Name ||
+	if err != nil || !ok || (sess.Status != model.SessionActive && sess.Status != model.SessionIdle) || sess.RootPID != info.PID || !rootStarted(sess).Equal(info.StartedAt) || config.CanonicalAgentName(sess.Harness) != config.CanonicalAgentName(info.Name) ||
 		!model.ExactPath(sess.Workspace) || (claimed == "" && sess.Workspace != info.CWD) {
 		return model.DecisionScope{}, false
 	}
@@ -1166,7 +1166,7 @@ func (r *Resolver) RootSessions(pid int32) []model.DecisionScope {
 		sess, ok, err := r.st.GetSession(stub.ID)
 		recorded := rootStarted(sess)
 		if err != nil || !ok || (sess.Status != model.SessionActive && sess.Status != model.SessionIdle) || sess.RootPID != info.PID ||
-			(!recorded.IsZero() && !recorded.Equal(info.StartedAt)) || sess.Harness != info.Name {
+			(!recorded.IsZero() && !recorded.Equal(info.StartedAt)) || config.CanonicalAgentName(sess.Harness) != config.CanonicalAgentName(info.Name) {
 			continue
 		}
 		out = append(out, model.DecisionScope{Agent: info.Name, SessionID: sess.ID, Workspace: sess.Workspace, ReaderExe: info.ExePath, IdentityBasis: "peer-process-tree"})

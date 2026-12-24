@@ -44,7 +44,7 @@ final class SettingsNavigationTests: XCTestCase {
                 .split(separator: ",").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"")) }
             shipped.append((agent, list))
         }
-        let hosts: Set<String> = ["claude-desktop", "cursor-ide"]
+        let hosts: Set<String> = ["claude-desktop", "grok-build-ide"]
         let expected = shipped.filter { !hosts.contains($0.name) }
         XCTAssertGreaterThanOrEqual(expected.count, 11, "defaults.yaml agents list not found")
         XCTAssertEqual(SetupManager.knownAgents.map(\.name).sorted(), expected.map(\.name).sorted())
@@ -52,6 +52,25 @@ final class SettingsNavigationTests: XCTestCase {
             let daemon = try XCTUnwrap(expected.first { $0.name == known.name })
             XCTAssertEqual(known.matches, daemon.matches, known.name)
         }
+    }
+
+    @MainActor
+    func testProviderCanReenableLegacyDisabledGrokBuild() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "ProviderSettings.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = ConfigStore(home: root.path)
+        try config.update { _ in "disabled_agents: [CURSOR, cursor-ide, codex]\n" }
+        let setup = SetupManager(esService: FakeESService(), defaults: defaults, configurationHome: root.path,
+            plistPresent: { false }, deferAutomaticTelemetry: true, daemonClient: StubDaemonClient())
+        await setup.refreshState()
+        XCTAssertTrue(setup.isAgentDisabled("grok-build"))
+
+        setup.setAgentDisabled("grok-build", disabled: false)
+        XCTAssertFalse(setup.isAgentDisabled("grok-build"))
+        XCTAssertEqual(try config.document().list("disabled_agents"), ["cursor-ide", "codex"])
     }
 
     /// Harnesses without a drawn mark show their monogram, never an empty tile.

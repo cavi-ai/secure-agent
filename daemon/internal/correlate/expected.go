@@ -266,6 +266,7 @@ func (s *ExpectStore) Match(keys []string, at time.Time) bool {
 
 // A file exception is exact-path and agent-scoped. Delimit from the ends so
 // a pipe in a file name cannot broaden the exception to a neighboring path.
+// Legacy and canonical aliases for renamed agents match each other.
 func (s *ExpectStore) matchLocked(key string) *ExpectedPattern {
 	if e := s.entries[key]; e != nil {
 		return e
@@ -274,17 +275,25 @@ func (s *ExpectStore) matchLocked(key string) *ExpectedPattern {
 	if !ok {
 		return nil
 	}
-	_, rest, ok = strings.Cut(rest, "|")
+	aliases := agentAliases(agent)
+	for _, alias := range aliases[1:] {
+		if e := s.entries[alias+"|"+rest]; e != nil {
+			return e
+		}
+	}
+	_, tail, ok := strings.Cut(rest, "|")
 	if !ok {
 		return nil
 	}
-	i := strings.LastIndex(rest, "|")
+	i := strings.LastIndex(tail, "|")
 	if i < 0 {
 		return nil
 	}
-	e := s.entries[ReadConnectKey(agent, "*", rest[:i], "*")]
-	if e != nil && e.Scope == "file" {
-		return e
+	for _, alias := range aliases {
+		e := s.entries[ReadConnectKey(alias, "*", tail[:i], "*")]
+		if e != nil && e.Scope == "file" {
+			return e
+		}
 	}
 	return nil
 }

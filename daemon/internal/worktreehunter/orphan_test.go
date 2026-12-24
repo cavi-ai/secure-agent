@@ -267,3 +267,34 @@ func TestTrashOrphanRefusesAnAgentWorkingThere(t *testing.T) {
 	}
 	h.Wait()
 }
+
+func TestDiscoverFindsGrokBuildWorktrees(t *testing.T) {
+	home := isolateGit(t)
+	f := newFixture(t)
+	wtDesktop := filepath.Join(home, ".grok", "build-desktop", "worktrees", "repo", "wt1")
+	wtHome := filepath.Join(home, ".grok", "worktrees", "repo", "wt2")
+	wtLocal := filepath.Join(f.main, ".grok", "worktrees", "wt3")
+	run(t, f.main, "worktree", "add", "-q", "-b", "feat/desktop", wtDesktop, "main")
+	run(t, f.main, "worktree", "add", "-q", "-b", "feat/home", wtHome, "main")
+	run(t, f.main, "worktree", "add", "-q", "-b", "feat/local", wtLocal, "main")
+
+	// Global roots find the repo even with no saved/session seed.
+	d := discover(context.Background(), discoverInput{Home: home})
+	if len(d.Repos) == 0 {
+		t.Fatal("global .grok worktree roots did not discover repository")
+	}
+	if !slices.Contains(globalDirs, ".grok/build-desktop/worktrees/*/*") || !slices.Contains(globalDirs, ".grok/worktrees/*/*") {
+		t.Fatalf("globalDirs missing grok roots: %v", globalDirs)
+	}
+	if !slices.Contains(repoContainers, ".grok/worktrees") {
+		t.Fatalf("repoContainers missing .grok/worktrees: %v", repoContainers)
+	}
+	// Verify repo-local container scan finds a second repo nested under .grok/worktrees.
+	other := newFixture(t)
+	wtOther := filepath.Join(f.main, ".grok", "worktrees", "other-wt")
+	run(t, other.main, "worktree", "add", "-q", "-b", "feat/other", wtOther, "main")
+	d2 := discover(context.Background(), discoverInput{Saved: []model.WorktreeRepo{{Path: f.main, Source: model.RepoSourceSession}}})
+	if len(d2.Repos) != 2 {
+		t.Fatalf("expected repo-local .grok/worktrees container to discover second repo, got %d repos: %+v", len(d2.Repos), d2.Repos)
+	}
+}

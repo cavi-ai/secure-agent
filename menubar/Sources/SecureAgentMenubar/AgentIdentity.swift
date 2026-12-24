@@ -32,6 +32,7 @@ enum AgentIdentity {
         switch harness.lowercased() {
         case "claude", "claude-code": return "Claude Code"
         case "cursor": return "Cursor"
+        case "grok-build", "grok-build-ide": return "Grok Build"
         case "codex": return "Codex"
         case "openclaw": return "OpenClaw"
         case "antigravity": return "Antigravity"

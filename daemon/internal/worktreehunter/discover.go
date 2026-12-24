@@ -19,10 +19,12 @@ import (
 // the repository. Each match is a worktree whose .git file names its repo.
 // A missing directory costs one failed stat.
 var globalDirs = []string{
-	".codex/worktrees/*/*",     // Codex app: <hash>/<repo>
-	".cursor/worktrees/*/*",    // Cursor: <repo>/<id>
-	".claude/worktrees/*",      // Claude Code (home-level)
-	"conductor/workspaces/*/*", // Conductor: <repo>/<name>
+	".codex/worktrees/*/*",              // Codex app: <hash>/<repo>
+	".grok/build-desktop/worktrees/*/*", // Grok Build desktop: <repo>/<id>
+	".grok/worktrees/*/*",               // Grok Build: <repo>/<id>
+	".cursor/worktrees/*/*",             // Cursor (legacy): <repo>/<id>
+	".claude/worktrees/*",               // Claude Code (home-level)
+	"conductor/workspaces/*/*",          // Conductor: <repo>/<name>
 }
 
 // repoContainers are repo-relative directories agents create worktrees in.
@@ -32,6 +34,7 @@ var repoContainers = []string{
 	".claude/worktrees",
 	".claude/.worktrees",
 	".codex/worktrees",
+	".grok/worktrees",
 	".cursor/worktrees",
 }
 

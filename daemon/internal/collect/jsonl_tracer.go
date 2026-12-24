@@ -71,18 +71,8 @@ var jsonlAdapters = []jsonlAdapter{
 			return r
 		}}
 	}},
-	{"cursor", IsCursorTranscriptPath, func(path string, offset int64, source io.ReaderAt) *jsonlFile {
-		t := NewCursorTracer(path, io.NewSectionReader(source, 0, offset))
-		return &jsonlFile{session: func() string { id, _ := t.Session(); return id }, parse: func(line string) traceLineResult {
-			evs, ok := t.ParseLine(line)
-			r := traceLineResult{Events: evs, Parsed: ok}
-			if ok && len(evs) > 0 {
-				id, cwd := t.Session()
-				r.Session = TraceSession{ID: id, Harness: "cursor", Workspace: cwd, At: evs[0].TS}
-			}
-			return r
-		}}
-	}},
+	{"grok-build", isGrokBuildProjectTranscriptPath, openCursorFamilyTracer("grok-build")},
+	{"cursor", isLegacyCursorProjectTranscriptPath, openCursorFamilyTracer("cursor")},
 	{"antigravity", IsAGYTranscriptPath, func(path string, offset int64, source io.ReaderAt) *jsonlFile {
 		t := NewAGYTracer(path, io.NewSectionReader(source, 0, offset))
 		return &jsonlFile{session: func() string { id, _ := t.Session(); return id }, parse: func(line string) traceLineResult {
@@ -95,6 +85,21 @@ var jsonlAdapters = []jsonlAdapter{
 			return r
 		}}
 	}},
+}
+
+func openCursorFamilyTracer(harness string) func(string, int64, io.ReaderAt) *jsonlFile {
+	return func(path string, offset int64, source io.ReaderAt) *jsonlFile {
+		t := NewCursorTracer(path, io.NewSectionReader(source, 0, offset))
+		return &jsonlFile{session: func() string { id, _ := t.Session(); return id }, parse: func(line string) traceLineResult {
+			evs, ok := t.ParseLine(line)
+			r := traceLineResult{Events: evs, Parsed: ok}
+			if ok && len(evs) > 0 {
+				id, cwd := t.Session()
+				r.Session = TraceSession{ID: id, Harness: harness, Workspace: cwd, At: evs[0].TS}
+			}
+			return r
+		}}
+	}
 }
 
 func adapterForPath(path string) *jsonlAdapter {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/cavi-ai/secure-agent/daemon/internal/config"
 )
 
 // GuardRule is one durable allow/deny decision for an agent's access to a
@@ -53,13 +55,25 @@ func (s *Store) PutGuardPathAllow(g GuardPathAllow) error {
 	return err
 }
 
+// guardAgentAlias returns the alternate name for a renamed agent (e.g.
+// "cursor" for "grok-build", or vice versa), or agent itself if none.
+func guardAgentAlias(agent string) string {
+	if canon := config.CanonicalAgentName(agent); canon != agent {
+		return canon
+	}
+	if legacy := config.LegacyAgentName(agent); legacy != "" {
+		return legacy
+	}
+	return agent
+}
+
 // guardPathAllowed answers whether path is allowed for agent/ruleID:
 // exact match, or any ancestor-prefix match (an allow on ~/.ssh/config
 // covers ~/.ssh/config/sub too — descendants inherit, siblings don't).
 func (s *Store) guardPathAllowed(agent, ruleID, path string) bool {
 	rows, err := s.db.Query(
-		`SELECT path FROM guard_path_allows WHERE agent = ? AND rule_id = ?`,
-		agent, ruleID,
+		`SELECT path FROM guard_path_allows WHERE (agent = ? OR agent = ?) AND rule_id = ?`,
+		agent, guardAgentAlias(agent), ruleID,
 	)
 	if err != nil {
 		log.Printf("store: query guard_path_allows error: %v", err)
@@ -184,10 +198,20 @@ func (s *Store) LookupGuardRule(agent, ruleID string) (GuardRule, bool) {
 		`SELECT agent, rule_id, decision, source, created_at FROM guard_rules WHERE agent = ? AND rule_id = ?`,
 		agent, ruleID,
 	).Scan(&g.Agent, &g.RuleID, &g.Decision, &g.Source, &g.CreatedAt)
-	if err != nil {
-		return GuardRule{}, false
+	if err == nil {
+		return g, true
 	}
-	return g, true
+	alias := guardAgentAlias(agent)
+	if alias != agent {
+		err = s.db.QueryRow(
+			`SELECT agent, rule_id, decision, source, created_at FROM guard_rules WHERE agent = ? AND rule_id = ?`,
+			alias, ruleID,
+		).Scan(&g.Agent, &g.RuleID, &g.Decision, &g.Source, &g.CreatedAt)
+		if err == nil {
+			return g, true
+		}
+	}
+	return GuardRule{}, false
 }
 
 // ListGuardRules returns recent decisions, newest first, or an error without

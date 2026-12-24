@@ -8,6 +8,131 @@ public struct SSEFrame: Equatable, Sendable {
     public let data: String
 }
 
+/// Reasons a guard approval was rejected without an explicit operator decision.
+public enum GuardRejectionReason: String, Equatable, Sendable {
+    case timeout = "timeout"
+    case queueFull = "queue-full"
+
+    public init?(rawReason: String) {
+        switch rawReason.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "timeout": self = .timeout
+        case "queue-full", "queue_full": self = .queueFull
+        default: return nil
+        }
+    }
+}
+
+/// User-visible notification payload emitted when a guard request is blocked
+/// because the operator deadline expired or the pending queue overflowed.
+public struct GuardResolutionNotice: Equatable, Sendable {
+    public let eventID: String?
+    public let reason: GuardRejectionReason
+    public let agent: String
+    public let tool: String
+    public let path: String?
+    public let ts: String?
+    public let sessionID: String?
+    public let pid: Int32?
+
+    public init(eventID: String? = nil, reason: GuardRejectionReason, agent: String,
+                tool: String, path: String? = nil, ts: String? = nil,
+                sessionID: String? = nil, pid: Int32? = nil) {
+        self.eventID = eventID
+        self.reason = reason
+        self.agent = agent
+        self.tool = tool
+        self.path = path
+        self.ts = ts
+        self.sessionID = sessionID
+        self.pid = pid
+    }
+}
+
+/// Parsed JSON body of a `guard-resolved` SSE frame. Accepts either structured
+/// fields (`reason`, `agent`, `tool`, `path`) or the daemon's compact `detail`
+/// encoding (`"<reason>:<agent>:<tool>:<path>"`).
+public struct GuardResolvedEvent: Equatable, Sendable {
+    public let id: String?
+    public let reason: String?
+    public let agent: String?
+    public let tool: String?
+    public let path: String?
+    public let detail: String?
+    public let ts: String?
+    public let sessionID: String?
+    public let pid: Int32?
+
+    private struct Payload: Decodable {
+        let id: String?
+        let reason: String?
+        let agent: String?
+        let tool: String?
+        let path: String?
+        let detail: String?
+        let ts: String?
+        let sessionID: String?
+        let pid: Int32?
+
+        enum CodingKeys: String, CodingKey {
+            case id, reason, agent, tool, path, detail, ts, pid
+            case sessionID = "session_id"
+        }
+    }
+
+    public static func parse(from data: String) -> GuardResolvedEvent? {
+        guard let jsonData = data.data(using: .utf8),
+              let raw = try? JSONDecoder().decode(Payload.self, from: jsonData) else {
+            return nil
+        }
+        var parsedReason = nonEmpty(raw.reason)
+        var parsedAgent = nonEmpty(raw.agent)
+        var parsedTool = nonEmpty(raw.tool)
+        var parsedPath = nonEmpty(raw.path)
+
+        if let detail = nonEmpty(raw.detail) {
+            let parts = detail.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+            if let head = parts.first, GuardRejectionReason(rawReason: head) != nil {
+                if parsedReason == nil { parsedReason = head }
+                if parts.count >= 2, parsedAgent == nil { parsedAgent = nonEmpty(parts[1]) }
+                if parts.count >= 3, parsedTool == nil { parsedTool = nonEmpty(parts[2]) }
+                if parts.count >= 4, parsedPath == nil { parsedPath = nonEmpty(parts[3]) }
+            }
+        }
+
+        return GuardResolvedEvent(
+            id: nonEmpty(raw.id),
+            reason: parsedReason,
+            agent: parsedAgent,
+            tool: parsedTool,
+            path: parsedPath,
+            detail: nonEmpty(raw.detail),
+            ts: nonEmpty(raw.ts),
+            sessionID: nonEmpty(raw.sessionID),
+            pid: raw.pid
+        )
+    }
+
+    public var rejectionNotice: GuardResolutionNotice? {
+        guard let reason, let kind = GuardRejectionReason(rawReason: reason) else { return nil }
+        return GuardResolutionNotice(
+            eventID: id,
+            reason: kind,
+            agent: agent ?? "",
+            tool: tool ?? "",
+            path: path,
+            ts: ts,
+            sessionID: sessionID,
+            pid: pid
+        )
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}
+
 /// Incremental SSE frame parser. Feed it arbitrary read() chunks; it returns
 /// every frame completed by those bytes. A frame boundary is a blank line;
 /// multi-line `data:` fields are joined with "\n" per RFC 9112 §9.2.6.

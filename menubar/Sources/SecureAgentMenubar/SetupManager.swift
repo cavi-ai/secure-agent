@@ -75,11 +75,11 @@ public final class SetupManager: ObservableObject {
     /// All agent definitions shipped in the daemon's defaults (name → match
     /// strings), for the Providers tab. A test pins this list to
     /// daemon/internal/config/defaults.yaml; the app hosts classified as
-    /// infra so their CLI stays the agent (claude-desktop, cursor-ide) are
+    /// infra so their CLI stays the agent (claude-desktop, grok-build-ide) are
     /// not toggles.
     public static let knownAgents: [(name: String, matches: [String])] = [
         ("codex", ["codex"]),
-        ("cursor", ["cursor"]),
+        ("grok-build", ["grok-agents", "grok-build", "grok-agent", "/bin/grok", "cursor-agent"]),
         ("openclaw", ["openclaw"]),
         ("hermes", ["hermes-agent", "/.hermes/"]),
         ("claude", ["claude"]),
@@ -95,16 +95,36 @@ public final class SetupManager: ObservableObject {
     /// watcher applies it within a few seconds.
     public func setAgentDisabled(_ name: String, disabled: Bool) {
         do {
-            var off = disabledAgents
-            if disabled { if !off.contains(name) { off.append(name) } }
-            else { off.removeAll { $0 == name } }
+            var off: [String] = []
             try configStore.update { text in
                 let document = ConfigDocument(text)
+                off = try document.list("disabled_agents") ?? []
+                if disabled {
+                    if !Self.isDisabled(name, in: off) { off.append(name) }
+                } else {
+                    off.removeAll { Self.monitoringID($0) == Self.monitoringID(name) }
+                }
                 return try (off.isEmpty ? document.removing("disabled_agents") : document.settingList("disabled_agents", to: off)).text
             }
             disabledAgents = off
         } catch {
             report(error)
+        }
+    }
+
+    func isAgentDisabled(_ name: String) -> Bool {
+        Self.isDisabled(name, in: disabledAgents)
+    }
+
+    private static func isDisabled(_ name: String, in agents: [String]) -> Bool {
+        agents.contains { monitoringID($0) == monitoringID(name) }
+    }
+
+    private static func monitoringID(_ name: String) -> String {
+        switch name.lowercased() {
+        case "cursor": return "grok-build"
+        case "cursor-ide": return "grok-build-ide"
+        default: return name.lowercased()
         }
     }
     /// Neutral guidance after an advisor toggle (the daemon reads config at

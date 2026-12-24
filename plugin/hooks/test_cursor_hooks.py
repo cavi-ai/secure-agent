@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as home, running_app(home):
     assert "injection" in post.get("additional_context", "").lower(), post
     rows = [json.loads(line) for line in Path(home + "/activity.jsonl").read_text().splitlines()]
     handshakes = [row for row in rows if row.get("type") == "session_start"]
-    assert len(handshakes) == 1 and handshakes[0]["harness"] == "cursor", handshakes
+    assert len(handshakes) == 1 and handshakes[0]["harness"] == "grok-build", handshakes
     shell = [row for row in rows if row.get("tool") == "Shell"]
     assert shell and shell[-1]["session_id"] == "cursor-conversation", rows[-3:]
     # The detected injection marks the same session.

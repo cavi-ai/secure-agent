@@ -702,6 +702,69 @@ func testWorkspaceScopeBeatsRuleOverrideAndDefault() async {
         XCTAssertEqual(stub.guardResolveCalls.count, 0, "a withdrawn alert must not submit an answer")
     }
 
+    func testGuardResolvedTimeoutAndQueueFullNotifyViaNotificationManager() async {
+        let stub = StubDaemonClient()
+        let state = AppState(client: stub)
+        state.seedForTesting(status: stub.status)
+        let manager = NotificationManager()
+        var delivered: [NotificationManager.GuardResolutionBanner] = []
+        manager.guardResolutionDelivery = { delivered.append($0) }
+        state.notifyGuardResolution = { manager.sendGuardResolutionNotification($0) }
+
+        // Structured JSON with reason == "timeout"
+        state.handleStreamEvent(SSEFrame(
+            event: "guard-resolved",
+            data: #"{"id":"g-timeout-1","reason":"timeout","agent":"claude","tool":"Read","path":"/Users/dev/workspace/.env","pid":412,"ts":"2026-12-23T20:00:00Z"}"#
+        ))
+        // Duplicate delivery of the same ID must be deduplicated
+        state.handleStreamEvent(SSEFrame(
+            event: "guard-resolved",
+            data: #"{"id":"g-timeout-1","reason":"timeout","agent":"claude","tool":"Read","path":"/Users/dev/workspace/.env","pid":412,"ts":"2026-12-23T20:00:01Z"}"#
+        ))
+
+        // Structured JSON with reason == "queue-full"
+        state.handleStreamEvent(SSEFrame(
+            event: "guard-resolved",
+            data: #"{"id":"g-qfull-1","reason":"queue-full","agent":"codex","tool":"Bash","path":"/tmp/deploy.sh"}"#
+        ))
+
+        // Daemon Event.Detail encoding ("reason:agent:tool:path")
+        state.handleStreamEvent(SSEFrame(
+            event: "guard-resolved",
+            data: #"{"detail":"timeout:grok-build:Write:/Users/dev/project/secret.txt","ts":"2026-12-23T20:01:00Z"}"#
+        ))
+        state.handleStreamEvent(SSEFrame(
+            event: "guard-resolved",
+            data: #"{"detail":"queue-full:openclaw:Bash:/tmp/run.sh","ts":"2026-12-23T20:01:05Z"}"#
+        ))
+
+        // Ordinary explicit resolves must NOT trigger timeout/queue-full notifications
+        for frameData in [
+            #"{"detail":"allow/once"}"#,
+            #"{"detail":"deny/once"}"#,
+            #"{"detail":"path-allow"}"#,
+            #"{"reason":"allow","agent":"claude","tool":"Read"}"#,
+            #"{}"#,
+        ] {
+            state.handleStreamEvent(SSEFrame(event: "guard-resolved", data: frameData))
+        }
+
+        XCTAssertEqual(delivered.count, 4)
+        XCTAssertEqual(delivered[0].title, "Approval timed out")
+        XCTAssertEqual(delivered[0].subtitle, "Claude Code · PID 412")
+        XCTAssertEqual(delivered[0].body, "Blocked Read for Claude Code — no response before deadline.")
+
+        XCTAssertEqual(delivered[1].title, "Approval queue full")
+        XCTAssertNil(delivered[1].subtitle)
+        XCTAssertEqual(delivered[1].body, "Blocked Bash for Codex — clear pending prompts in Secure Agent.")
+
+        XCTAssertEqual(delivered[2].title, "Approval timed out")
+        XCTAssertEqual(delivered[2].body, "Blocked Write for Grok Build — no response before deadline.")
+
+        XCTAssertEqual(delivered[3].title, "Approval queue full")
+        XCTAssertEqual(delivered[3].body, "Blocked Bash for OpenClaw — clear pending prompts in Secure Agent.")
+    }
+
     // MARK: - Agent tree grouping
 
     private func agent(_ pid: Int32, root: Int32? = nil, ppid: Int32? = nil,
