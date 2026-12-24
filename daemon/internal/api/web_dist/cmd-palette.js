@@ -2,15 +2,6 @@
 // console actions. Supports closedby="any" light dismiss with a backdrop click
 // fallback for browsers without closedBy on HTMLDialogElement.
 function createCommandPalette({ getCommands = () => [], onClose } = {}) {
-  const esc = (v) => (typeof escapeHTML === 'function'
-    ? escapeHTML(v)
-    : String(v ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;'));
-
   let dialog = null;
   let input = null;
   let list = null;
@@ -101,13 +92,13 @@ function createCommandPalette({ getCommands = () => [], onClose } = {}) {
     const parts = [];
     let optIdx = 0;
     for (const [groupName, items] of groups) {
-      parts.push(`<li class="cmd-palette-group" role="presentation">${esc(groupName)}</li>`);
+      parts.push(`<li class="cmd-palette-group" role="presentation">${escapeHTML(groupName)}</li>`);
       for (const cmd of items) {
         const selected = optIdx === activeIndex;
         parts.push(
-          `<li class="cmd-palette-item" role="option" id="cmd-opt-${optIdx}" aria-selected="${selected ? 'true' : 'false'}" data-cmd-id="${esc(cmd.id)}">` +
-          `<span class="cmd-palette-label">${esc(cmd.label)}</span>` +
-          `<span class="cmd-palette-meta">${esc(cmd.meta || '')}</span>` +
+          `<li class="cmd-palette-item" role="option" id="cmd-opt-${optIdx}" aria-selected="${selected ? 'true' : 'false'}" data-cmd-id="${escapeHTML(cmd.id)}">` +
+          `<span class="cmd-palette-label">${escapeHTML(cmd.label)}</span>` +
+          `<span class="cmd-palette-meta">${escapeHTML(cmd.meta || '')}</span>` +
           `</li>`
         );
         ordered.push(cmd);
