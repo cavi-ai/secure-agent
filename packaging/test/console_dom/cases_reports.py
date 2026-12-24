@@ -576,9 +576,10 @@ def run_demote_flips_the_rule_back_to_promote(page):
 def run_remove_drops_the_allowlist_row(page):
     check = page.check
     dom_allowrm = page.fixture('dom_allowrm')
+    firewall = dom_query(dom_allowrm).find(attrs={'id': 'firewall-container'})
     check(
         'remove drops the allowlist row',
-        not dom_query(dom_allowrm).has_endpoint('artifacts.example.com'),
+        firewall is not None and not firewall.has_endpoint('artifacts.example.com'),
     )
 
 def run_drill_down_keeps_unknown_endpoints_actionable(page):

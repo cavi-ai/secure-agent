@@ -3677,7 +3677,7 @@ button.rc-col:hover .rc-seg-freed { background: var(--brand-2); }
 
 /* ---------- sidebar live agents quick-list ---------- */
 .sidebar-agents {
-  display: grid; gap: var(--sp-1);
+  display: grid; gap: var(--sp-1); min-width: 0;
   padding: var(--sp-3) 0; border-top: 1px solid var(--line);
 }
 .sidebar-agents[hidden] { display: none; }
@@ -3686,9 +3686,11 @@ button.rc-col:hover .rc-seg-freed { background: var(--brand-2); }
   letter-spacing: 0.04em; text-transform: uppercase;
   color: var(--tx-3); padding: 0 var(--sp-2);
 }
-.sidebar-agents-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.sidebar-agents-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; min-width: 0; }
+.sidebar-agents-list > li { min-width: 0; }
 .sidebar-agent-row {
-  width: 100%; display: flex; align-items: center; gap: var(--sp-2);
+  width: 100%; min-width: 0; max-width: 100%; overflow: hidden;
+  display: flex; align-items: center; gap: var(--sp-2);
   padding: 6px var(--sp-2); border: 0; border-radius: var(--r-sm);
   background: transparent; color: var(--tx-2);
   font-family: var(--font); font-size: var(--fs-caption);
