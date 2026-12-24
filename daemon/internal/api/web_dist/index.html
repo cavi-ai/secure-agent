@@ -78,16 +78,25 @@
         <span class="sr-only"><span id="uptime-val">--</span><span id="proxy-status">disabled</span></span>
         <div class="search-wrap">
           <input type="search" id="global-search" class="input input-sm" placeholder="Search…" autocomplete="off" spellcheck="false" aria-label="Search telemetry" aria-keyshortcuts="Control+K Meta+K" title="Search telemetry (Ctrl+K or ⌘K)">
+          <button type="button" class="search-kbd" id="btn-cmd-palette" aria-label="Open command palette" aria-keyshortcuts="Control+K Meta+K" title="Command palette (⌘K)">⌘K</button>
         </div>
         <div class="notify-wrap">
-          <button class="btn btn-ghost btn-icon" id="btn-notify" data-action="goto-protection" data-protection-view="rules" title="Notification preferences (Protection)">
-            <svg class="icon"><use href="#i-bell"/></svg>
-          </button>
+          <button type="button" class="btn btn-ghost btn-icon notify-btn" id="btn-notify" popovertarget="notify-popover" aria-label="Notifications" title="Notifications"><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span class="notify-dot" id="notify-dot" hidden aria-hidden="true"></span></button>
+          <div id="notify-popover" class="notify-popover" popover="auto" aria-labelledby="notify-pop-title">
+            <div class="notify-pop-head">
+              <h2 id="notify-pop-title" class="notify-pop-title">Notifications</h2>
+              <div class="notify-pop-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-notify-clear">Clear</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-action="notify-open-prefs">Preferences</button>
+              </div>
+            </div>
+            <ul id="notify-pop-list" class="notify-pop-list"></ul>
+          </div>
         </div>
 
 
-        <button class="btn btn-ghost btn-icon" id="btn-refresh" title="Refresh telemetry">
-          <svg class="icon"><use href="#i-refresh"/></svg>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-refresh" aria-label="Refresh telemetry" title="Refresh telemetry">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
         </button>
       </div>
     </header>
@@ -124,6 +133,10 @@
       <button type="button" class="tabs-posture" id="tabs-posture" data-action="goto-top" title="Back to top" data-state="unknown" hidden><span class="dot" aria-hidden="true"></span><span id="tabs-posture-text">Waiting for telemetry</span></button>
     </div>
     </div>
+      <section class="sidebar-agents" id="sidebar-agents" aria-labelledby="sidebar-agents-title" hidden>
+        <div class="sidebar-agents-title" id="sidebar-agents-title">Live agents</div>
+        <ul class="sidebar-agents-list" id="sidebar-agents-list"></ul>
+      </section>
       <details class="sidebar-footer" id="console-options" open>
         <summary>Console options</summary>
         <div class="status-chip active" id="system-status">
@@ -887,6 +900,16 @@
     </div>
   </div>
 
+  <dialog id="cmd-palette" class="cmd-palette" closedby="any" aria-labelledby="cmd-palette-title">
+    <div class="cmd-palette-head">
+      <h2 id="cmd-palette-title" class="sr-only">Command palette</h2>
+      <input type="search" id="cmd-palette-input" class="cmd-palette-input" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-palette-list" placeholder="Jump to tab, agent, or action…" autocomplete="off" spellcheck="false">
+      <button type="button" class="btn btn-ghost btn-icon cmd-palette-close" id="cmd-palette-close" aria-label="Close command palette"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <ul id="cmd-palette-list" class="cmd-palette-list" role="listbox" aria-label="Commands"></ul>
+    <div class="cmd-palette-foot"><span><kbd>↑↓</kbd> navigate</span><span><kbd>↵</kbd> run</span><span><kbd>Esc</kbd> close</span></div>
+  </dialog>
+
   <!-- Toasts stay a popover so they share the top layer with the drawer
        scrim; on unsupported browsers the container is a plain fixed stack. -->
   <div id="toast-container" class="toasts" popover="manual"></div>
@@ -934,6 +957,7 @@
   <script src="panel-notify-rules.js"></script>
   <script src="render-scheduler.js"></script>
   <script src="sparkline-controller.js"></script>
+  <script src="cmd-palette.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
