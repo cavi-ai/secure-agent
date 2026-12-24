@@ -543,10 +543,15 @@ function worktreeDeletesPermanently(w) {
 }
 
 function worktreeSelectHTML(w, repo, removal, ask, state = {}) {
-  if (w.orphan || !['remove', 'review', 'keep'].includes(w.state)) return '';
+  const ineligible = w.orphan || !['remove', 'review', 'keep'].includes(w.state);
+  const block = ineligible ? '' : worktreeSelectionBlock(w, repo, removal, ask);
+  if (ineligible || block) {
+    const reason = w.orphan ? 'Orphan folder — manage in its row actions'
+      : !['remove', 'review', 'keep'].includes(w.state) ? 'Not eligible for batch removal'
+      : block;
+    return html`<label class="wt-checkbox wt-checkbox-disabled" title="${reason}"><input type="checkbox" class="wt-select-disabled" disabled aria-label="Not eligible: ${reason}"></label>`;
+  }
   const marked = !!(state.selected && state.selected.has(w.path));
-  const block = worktreeSelectionBlock(w, repo, removal, ask);
-  if (block) return '';
   return html`<label class="wt-checkbox"><input type="checkbox" class="wt-select" data-action="worktree-select" data-path="${w.path}" aria-label="Select ${w.branch || w.path.split('/').pop()} for removal"${marked ? ' checked' : ''}${state.selectionBusy ? ' disabled' : ''}></label>`;
 }
 
@@ -713,6 +718,10 @@ function worktreeRowHTML(w, repo, note, ask, removal, askable, selectionState) {
   const submodules = Number(w.submodules) || 0;
   const conflict = worktreeAdviceConflict(w, repo, note);
   const idle = w.last_activity ? html`<span class="wt-idle">${worktreeIdleLabel(w)}</span>` : '';
+  const sizeLabel = worktreeSizeLabel(w);
+  const sizeHTML = sizeLabel
+    ? html`<span class="wt-size">${sizeLabel}</span>`
+    : '<span class="wt-size wt-measuring"><span class="wt-spinner" aria-hidden="true"></span>Measuring…</span>';
   return html`<details class="wt-row wt-${w.state} wt-in-${worktreeLane(w)}" data-path="${w.path}"${expanded ? ' open' : ''}>
     <summary class="wt-main">
       <span class="wt-select-slot">${raw(selection)}</span>
@@ -722,7 +731,7 @@ function worktreeRowHTML(w, repo, note, ask, removal, askable, selectionState) {
         ${conflict ? raw('<span class="wt-advice-conflict">Saved advice differs</span>') : ''}
       </div>
       <div class="wt-facts">
-        <span class="wt-size">${worktreeSizeLabel(w) || 'Measuring…'}</span>${raw(idle)}
+        ${raw(sizeHTML)}${raw(idle)}
         ${raw(quickAction)}<span class="wt-inspect-label">Inspect <svg class="icon wt-disclosure" aria-hidden="true"><use href="#i-arrow"/></svg></span>
       </div>
     </summary>
@@ -832,7 +841,7 @@ function worktreeLanesHTML(groups, rep, selectionState = {}) {
         0,
       );
       if (pruneCount >= 1) {
-        pruneAll = html`<button type="button" class="btn btn-sm wt-prune-all" data-action="worktrees-prune-all">Prune all ${pruneCount}</button>`;
+        pruneAll = html`<button type="button" class="btn btn-sm wt-prune-all" data-action="worktrees-prune-all">Prune ${pruneCount} eligible</button>`;
       }
     }
     const headingActions = (pruneAll || removeAll)
@@ -1131,11 +1140,12 @@ function renderClutter() {
   if (breakdown) {
     const kinds = (rep.kinds || []).filter(k => Number(k.bytes) > 0);
     const totalBytes = kinds.reduce((n, k) => n + Number(k.bytes), 0);
-    breakdown.hidden = totalBytes <= 0;
-    if (totalBytes > 0) {
-      breakdown.innerHTML = html`<div class="cl-bar" role="img" aria-label="Storage by category">${raw(kinds.map((k, i) => html`<span class="cl-seg cl-seg-${i % 5}" data-w="${((Number(k.bytes) / totalBytes) * 100).toFixed(1)}" title="${clutterKindLabel(k.kind)}: ${fmtDisk(k.bytes)}"></span>`).join(''))}</div>
-        <div class="cl-legend">${raw(kinds.map((k, i) => html`<span><i class="cl-seg-${i % 5}"></i>${clutterKindLabel(k.kind)} <b>${fmtDisk(k.bytes)}</b></span>`).join(''))}</div>`;
+    breakdown.hidden = kinds.length < 2;
+    if (kinds.length >= 2 && totalBytes > 0) {
+      breakdown.innerHTML = html`<div class="cl-bar" role="img" aria-label="Storage by category">${raw(kinds.map((k, i) => html`<span class="cl-seg cl-seg-${i % 5}" data-w="${((Number(k.bytes) / totalBytes) * 100).toFixed(1)}" title="${clutterKindLabel(k.kind)}: ${fmtDisk(k.bytes)}"></span>`).join(''))}</div>`;
       applyInlineMetrics(breakdown);
+    } else {
+      breakdown.innerHTML = '';
     }
   }
   const term = SA.globalSearchTerm ? SA.globalSearchTerm() : '';
