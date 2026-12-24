@@ -67,6 +67,7 @@ test('ambiguous scope has an exact choice only; expected activity has no approva
   const expected = ctx.egressEpisodeHTML({ id: 'e', expected: true, expected_rule_id: 'rule-1', candidate: false, observed });
   assert.doesNotMatch(expected, /data-action="expect-egress"/);
   assert.match(expected, /data-action="revoke-expected-egress" data-id="rule-1"/);
+  assert.match(expected, /class="harness-label">Codex<\/span>/);
 });
 
 test('episode host and advisor text are escaped in the card', () => {

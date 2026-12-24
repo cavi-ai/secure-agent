@@ -1279,20 +1279,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const firewallDetail = blocked || observed ? `${blocked} blocked · ${observed} monitor hits` : `${fwKeys.length} rules`;
     const expConn = (telemetryData.expectedEgress || []).filter(r => !r.revoked_at).length;
     const uninspected = Number(telemetryData.status?.uninspected_egress || 0);
-    const allowlistCount = (telemetryData.allowlist || []).length;
+    const allowlistCount = Array.isArray(telemetryData.allowlist) ? telemetryData.allowlist.length : '—';
     const scopes = Array.isArray(st.scopes) ? st.scopes.length : null;
     const pathAllows = Array.isArray(st.pathAllows) ? st.pathAllows.length : null;
     const guardRules = Array.isArray(st.guardRules) ? st.guardRules.length : null;
     const mutes = Array.isArray(st.mutes) ? st.mutes.length : null;
     const expectedReads = Array.isArray(st.expected) ? st.expected.length : null;
-    const loadedExceptions = [guardRules, mutes, expectedReads].filter(n => n !== null);
-    const exceptionsTotal = loadedExceptions.length ? loadedExceptions.reduce((sum, n) => sum + n, 0) : null;
+    const exceptionsTotal = [guardRules, mutes, expectedReads].includes(null) ? '—' : guardRules + mutes + expectedReads;
     const kpi = (label, val, sub, state = '') => html`<div class="policy-kpi"${raw(state ? ` data-state="${state}"` : '')}><span>${label}</span><strong>${val}</strong><small>${sub}</small></div>`;
     el.innerHTML = [
       kpi('Network', `${expConn} expected`, `${uninspected} uninspected · ${allowlistCount} allowed`, expConn ? 'ok' : ''),
       kpi('Files & permissions', scopes === null ? '—' : scopes, `${pathAllows === null ? '—' : pathAllows} file exceptions`, scopes ? 'brand' : ''),
       kpi('Secrets & firewall', fwBlock ? `${fwBlock} blocking` : 'Monitor', firewallDetail, fwBlock ? 'ok' : fwKeys.length ? 'warn' : ''),
-      kpi('Exceptions', exceptionsTotal === null ? '—' : exceptionsTotal, `${guardRules === null ? '—' : guardRules} guard · ${mutes === null ? '—' : mutes} muted · ${expectedReads === null ? '—' : expectedReads} reads`),
+      kpi('Exceptions', exceptionsTotal, `${guardRules === null ? '—' : guardRules} guard · ${mutes === null ? '—' : mutes} muted · ${expectedReads === null ? '—' : expectedReads} reads`),
     ].join('');
   }
   if (window.SA) window.SA.renderPolicyOverview = renderPolicyOverview;

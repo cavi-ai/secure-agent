@@ -673,7 +673,7 @@ function worktreeRemovalHTML(rm) {
 
 // One queue row: selection and a concise fact in its summary; inspection,
 // resolution and supporting actions inside the disclosure.
-function worktreeRowHTML(w, repo, note, ask, removal, askable, selectionState) {
+function worktreeRowHTML(w, repo, note, ask, removal, askable, selectionState, sizing) {
   const branch = w.branch || '';
   const label = branch || w.path.split('/').filter(Boolean).pop() || '(detached)';
   const block = worktreeSelectionBlock(w, repo, removal, ask);
@@ -719,9 +719,14 @@ function worktreeRowHTML(w, repo, note, ask, removal, askable, selectionState) {
   const conflict = worktreeAdviceConflict(w, repo, note);
   const idle = w.last_activity ? html`<span class="wt-idle">${worktreeIdleLabel(w)}</span>` : '';
   const sizeLabel = worktreeSizeLabel(w);
-  const sizeHTML = sizeLabel
-    ? html`<span class="wt-size">${sizeLabel}</span>`
-    : '<span class="wt-size wt-measuring"><span class="wt-spinner" aria-hidden="true"></span>Measuring…</span>';
+  let sizeHTML = '';
+  if (sizeLabel) {
+    sizeHTML = html`<span class="wt-size">${sizeLabel}</span>`;
+  } else if (w.state !== 'main') {
+    sizeHTML = sizing && w.state !== 'prune'
+      ? '<span class="wt-size wt-measuring"><span class="wt-spinner" aria-hidden="true"></span>Measuring…</span>'
+      : '<span class="wt-size">Size unavailable</span>';
+  }
   return html`<details class="wt-row wt-${w.state} wt-in-${worktreeLane(w)}" data-path="${w.path}"${expanded ? ' open' : ''}>
     <summary class="wt-main">
       <span class="wt-select-slot">${raw(selection)}</span>
@@ -796,7 +801,7 @@ function worktreeGroupAskText(res) {
 // Hide button (withOptions false leaves them to the repository's first block
 // on the page). advice, asks and removals map a worktree path to its advisor
 // note, latest ask and latest removal.
-function worktreeGroupHTML(g, advice, asks, removals, askable, selectionState, withOptions = true) {
+function worktreeGroupHTML(g, advice, asks, removals, askable, selectionState, { withOptions = true, sizing = false } = {}) {
   const meta = [g.repo.default_branch, g.repo.source].filter(Boolean).join(' · ');
   const name = String(g.repo.path || '').replace(/\/$/, '').split('/').pop() || g.repo.path;
   return html`<section class="wt-repo">
@@ -813,7 +818,7 @@ function worktreeGroupHTML(g, advice, asks, removals, askable, selectionState, w
         ? raw(html`<span class="wt-repo-error">${g.repo.error} — the folders below still point to it</span>`)
         : withOptions ? raw(html`<details class="wt-repo-options"><summary>Repository options</summary><div class="wt-repo-actions">${raw(worktreeGroupAsksHTML(g))}<button type="button" class="link-btn wt-hide" data-action="worktree-hide" data-repo="${g.repo.path}">Hide repo</button></div></details>`) : ''}
     </div>
-    ${g.rows.map(w => raw(worktreeRowHTML(w, g.repo, (advice || {})[w.path], (asks || {})[w.path], (removals || {})[w.path], (askable || {})[w.path], selectionState)))}
+    ${g.rows.map(w => raw(worktreeRowHTML(w, g.repo, (advice || {})[w.path], (asks || {})[w.path], (removals || {})[w.path], (askable || {})[w.path], selectionState, sizing)))}
   </section>`;
 }
 
@@ -853,7 +858,7 @@ function worktreeLanesHTML(groups, rep, selectionState = {}) {
       ${laneGroups.map(g => {
         const first = !shown.has(g.repo.path);
         shown.add(g.repo.path);
-        return raw(worktreeGroupHTML(g, rep.advice, rep.asks, rep.removals, rep.askable, selectionState, first));
+        return raw(worktreeGroupHTML(g, rep.advice, rep.asks, rep.removals, rep.askable, selectionState, { withOptions: first, sizing: rep.sizing }));
       })}
     </section>`;
   }).join('');
@@ -1098,11 +1103,15 @@ function clutterGroupHTML(g, expanded, advice) {
   </section>`;
 }
 
-function clutterPillsHTML(rep, filter) {
+function clutterPillsHTML(rep, filter, chartKinds = []) {
   const f = filter || {};
-  const total = ((rep && rep.kinds) || []).reduce((n, k) => n + (Number(k.bytes) || 0), 0);
-  const pill = (kind, label, bytes) => html`<button type="button" class="wt-pill${(f.kind || '') === kind ? ' on' : ''}" data-action="clutter-filter" data-kind="${kind}" aria-pressed="${(f.kind || '') === kind}">${label} <b>${fmtDisk(bytes)}</b></button>`;
-  return pill('', 'All', total) + ((rep && rep.kinds) || []).map(k => pill(k.kind, clutterKindLabel(k.kind), k.bytes)).join('');
+  const kinds = rep?.kinds || [];
+  const total = kinds.reduce((n, k) => n + (Number(k.bytes) || 0), 0);
+  const pill = (kind, label, bytes, index = -1) => {
+    const swatch = index < 0 ? '' : html`<span class="cl-swatch cl-seg-${index % 5}" aria-hidden="true"></span>`;
+    return html`<button type="button" class="wt-pill${(f.kind || '') === kind ? ' on' : ''}" data-action="clutter-filter" data-kind="${kind}" aria-pressed="${(f.kind || '') === kind}">${raw(swatch)}${label} <b>${fmtDisk(bytes)}</b></button>`;
+  };
+  return pill('', 'All', total) + kinds.map(k => pill(k.kind, clutterKindLabel(k.kind), k.bytes, chartKinds.indexOf(k))).join('');
 }
 
 function clutterSummaryText(rep) {
@@ -1135,13 +1144,14 @@ function renderClutter() {
     if (breakdown) breakdown.hidden = true;
     return;
   }
-  if (pills) pills.innerHTML = clutterPillsHTML(rep, state.filter);
+  const kinds = (rep.kinds || []).filter(k => Number(k.bytes) > 0);
+  const showBreakdown = !!breakdown && kinds.length >= 2;
+  if (pills) pills.innerHTML = clutterPillsHTML(rep, state.filter, showBreakdown ? kinds : []);
   if (summary) summary.textContent = clutterSummaryText(rep) + (state.loading ? ' · rescanning…' : '');
   if (breakdown) {
-    const kinds = (rep.kinds || []).filter(k => Number(k.bytes) > 0);
-    const totalBytes = kinds.reduce((n, k) => n + Number(k.bytes), 0);
-    breakdown.hidden = kinds.length < 2;
-    if (kinds.length >= 2 && totalBytes > 0) {
+    breakdown.hidden = !showBreakdown;
+    if (showBreakdown) {
+      const totalBytes = kinds.reduce((n, k) => n + Number(k.bytes), 0);
       breakdown.innerHTML = html`<div class="cl-bar" role="img" aria-label="Storage by category">${raw(kinds.map((k, i) => html`<span class="cl-seg cl-seg-${i % 5}" data-w="${((Number(k.bytes) / totalBytes) * 100).toFixed(1)}" title="${clutterKindLabel(k.kind)}: ${fmtDisk(k.bytes)}"></span>`).join(''))}</div>`;
       applyInlineMetrics(breakdown);
     } else {
