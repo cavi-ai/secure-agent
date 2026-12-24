@@ -878,7 +878,7 @@ function validSessionOverview(data, id) {
 // Coverage states describe observations, not a diagnosis that setup is broken.
 function sessionCoverageHTML(data, state = {}) {
   const id = data.session_id;
-  const refresh = html`<button type="button" class="link-btn" data-action="session-overview-retry"${raw(state.loading ? ' disabled' : '')}>${state.loading ? 'Refreshing observations…' : 'Refresh observations'}</button>`;
+  const refresh = html`<button type="button" class="btn btn-ghost btn-sm" data-action="session-overview-retry"${raw(state.loading ? ' disabled' : '')}>${state.loading ? 'Refreshing observations…' : 'Refresh observations'}</button>`;
   const head = html`<header class="sd-coverage-head"><h5>Observed paths</h5>${raw(refresh)}</header>`;
   const events = html`<button type="button" class="link-btn" data-action="session-events" data-id="${id}">View recorded session events</button>`;
   if (!data.coverage) return head + '<p>No current coverage is attributed to this session. Retained events do not establish live protection.</p>' + (state.error ? '' : events);
@@ -912,7 +912,7 @@ function sessionCoverageGuideHTML(session, key, path) {
 
 function sessionOverviewHTML(data, state, contextHTML = '') {
   state = state || {};
-  const retry = html`<button type="button" class="link-btn" data-action="session-overview-retry"${raw(state.loading ? ' disabled' : '')}>${state.loading ? 'Retrying current status…' : 'Retry current status'}</button>`;
+  const retry = html`<button type="button" class="btn btn-ghost btn-sm" data-action="session-overview-retry"${raw(state.loading ? ' disabled' : '')}>${state.loading ? 'Retrying current status…' : 'Retry current status'}</button>`;
   const status = !data ? state.loading && !state.error ? 'Loading current session status…' : html`Current session status unavailable. ${raw(retry)}`
     : state.error ? html`Last known session status. Refresh failed; requests and measurements may have changed. ${raw(retry)}` : '';
   const head = html`<div class="sd-current-head" data-session-part="current-head"><h4 tabindex="-1">Current session status</h4>${status ? raw(html`<p class="sd-current-status" role="status">${raw(status)}</p>`) : ''}</div>` + contextHTML;
@@ -1726,6 +1726,7 @@ function sessionWorkbenchRenderDetail(s, detail, selected, trees, emptyHTML) {
   }
   detail._sessionReadingKey = key;
   detail._sessionSelectedId = s.selectedSessionId;
+  if (oldSession !== s.selectedSessionId) detail.scrollTop = 0;
   const body = detail.querySelector('.session-detail-body');
   detail._sessionReadingVisible = !!body?.getClientRects().length;
   if (!body) return;
