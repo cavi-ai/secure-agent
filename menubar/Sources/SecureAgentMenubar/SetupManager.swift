@@ -300,7 +300,7 @@ public final class SetupManager: ObservableObject {
         areHooksInstalled = Self.hookTargets.allSatisfy { target in
             (target == NSHomeDirectory() + "/.claude/hooks" && marketplaceInstalled) || fm.fileExists(atPath: "\(target)/secret_guard.py")
         } && (claudeHooksRegistered() || marketplaceInstalled)
-          && HookRegistry.Cursor.registered(at: Self.cursorHooksPath, command: Self.cursorHookCommand)
+          && HookRegistry.GrokBuild.registered(at: Self.grokBuildHooksPath, command: Self.grokBuildHookCommand)
           && HookRegistry.selectedHooksInstalled(harness: "codex", home: home)
         let config = configDocument
         advisorEnabled = config.flag("enabled", in: "advisor")
@@ -541,7 +541,7 @@ public final class SetupManager: ObservableObject {
 
     public static let hookTargets: [String] = [
         NSHomeDirectory() + "/.claude/hooks",
-        NSHomeDirectory() + "/.cursor/hooks",
+        NSHomeDirectory() + "/.config/secure-agent/hooks/grok-build",
         NSHomeDirectory() + "/.codex/hooks",
         NSHomeDirectory() + "/.openclaw/extensions/secure-agent",
         NSHomeDirectory() + "/.config/secure-agent/hooks/antigravity",
@@ -674,6 +674,7 @@ public final class SetupManager: ObservableObject {
     func hookDirectories() -> [String] {
         [
             home + "/.claude/hooks",
+            home + "/.config/secure-agent/hooks/grok-build",
             home + "/.cursor/hooks",
             home + "/.codex/hooks",
             home + "/.openclaw/extensions/secure-agent",
@@ -737,7 +738,14 @@ public final class SetupManager: ObservableObject {
         try HookRegistry.Claude.unregister(at: Self.claudeSettingsPath)
     }
 
-    // MARK: - Cursor native tool hooks
+    // MARK: - Grok Build native tool hooks
+
+    public static var grokBuildHooksPath: String { HookRegistry.GrokBuild.hooksPath(home: NSHomeDirectory()) }
+    public static var grokBuildHookCommand: String {
+        HookRegistry.selectedHookCommand(harness: "grok-build", home: NSHomeDirectory())
+    }
+
+    // MARK: - Legacy Cursor native tool hooks
 
     public static var cursorHooksPath: String { NSHomeDirectory() + "/.cursor/hooks.json" }
     public static var cursorHookCommand: String {
@@ -775,10 +783,11 @@ public final class SetupManager: ObservableObject {
                 failures.append("claude: Start a new Claude session and check its recorded session coverage.")
             }
         }
-        let harnesses = ["claude", "cursor"].filter {
-            (harness == nil || $0 == harness) && !($0 == "claude" && marketplaceEnabled) && fm.fileExists(atPath: "\(home)/.\($0)/hooks/secret_guard.py")
+        let harnesses = ["claude", "grok-build"].filter {
+            (harness == nil || $0 == harness) && !($0 == "claude" && marketplaceEnabled)
+                && fm.fileExists(atPath: HookRegistry.hookDirectory(harness: $0, home: home) + "/secret_guard.py")
         }
-        if harnesses.isEmpty && failures.isEmpty { return "Install Claude or Cursor hooks to check the guard path. Other agents retain their supported observational coverage." }
+        if harnesses.isEmpty && failures.isEmpty { return "Install Claude or Grok Build hooks to check the guard path. Other agents retain their supported observational coverage." }
         for harness in harnesses {
             do {
                 let challenge = try await client.startCoverageProbe(harness: harness)

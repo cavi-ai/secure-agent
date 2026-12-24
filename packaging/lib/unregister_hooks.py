@@ -14,6 +14,7 @@ SCRIPTS = ("secret_guard.py", "harness_guard.py")
 def hook_dirs(home):
     return [
         f"{home}/.claude/hooks",
+        f"{home}/.config/secure-agent/hooks/grok-build",
         f"{home}/.cursor/hooks",
         f"{home}/.codex/hooks",
         f"{home}/.config/secure-agent/hooks/antigravity",
@@ -49,7 +50,7 @@ def strip_groups(events, dirs):
 
 
 def strip_flat(events, dirs):
-    """Cursor: {event: [{"command"}]}."""
+    """Legacy Cursor: {event: [{"command"}]}."""
     changed = False
     for event, entries in list(events.items()):
         if not isinstance(entries, list):
@@ -57,6 +58,13 @@ def strip_flat(events, dirs):
         left = [h for h in entries if not (isinstance(h, dict) and ours(h.get("command"), dirs))]
         changed |= len(left) != len(entries)
         events[event] = left
+    return changed
+
+
+def strip_groups_or_flat(events, dirs):
+    """Grok Build hooks.json: handle both matcher-group and flat formats."""
+    changed = strip_groups(events, dirs)
+    changed |= strip_flat(events, dirs)
     return changed
 
 
@@ -118,6 +126,8 @@ def main(home):
     configs = [
         (f"{home}/.claude/settings.json", hooks_key(strip_groups)),
         (f"{home}/.codex/hooks.json", hooks_key(strip_groups)),
+        (f"{home}/.grok/hooks/secure-agent.json", hooks_key(strip_groups)),
+        (f"{home}/.grok/hooks.json", hooks_key(strip_groups_or_flat)),
         (f"{home}/.cursor/hooks.json", hooks_key(strip_flat)),
         (f"{home}/.gemini/config/hooks.json", antigravity),
         (f"{home}/.config/opencode/opencode.json", opencode),

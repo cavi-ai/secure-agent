@@ -1688,7 +1688,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const harnessFilter = { harnesses: {}, text: '', liveOnly: false };
   try {
     const saved = JSON.parse(sessionStorage.getItem(HARNESS_FILTER_KEY) || '{}') || {};
-    if (saved.harnesses && typeof saved.harnesses === 'object') harnessFilter.harnesses = saved.harnesses;
+    if (saved.harnesses && typeof saved.harnesses === 'object' && !Array.isArray(saved.harnesses)) {
+      const { cursor, ...harnesses } = saved.harnesses;
+      if (!Object.hasOwn(harnesses, 'grok-build') && typeof cursor === 'boolean') harnesses['grok-build'] = cursor;
+      harnessFilter.harnesses = harnesses;
+    }
     if (typeof saved.text === 'string') harnessFilter.text = saved.text;
     if (typeof saved.liveOnly === 'boolean') harnessFilter.liveOnly = saved.liveOnly;
   } catch { /* private mode or unreadable: defaults */ }

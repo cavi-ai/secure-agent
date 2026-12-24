@@ -438,7 +438,7 @@ test('groupAgentsByHarness: harness groups by recency, instances with helpers, i
     { pid: 7, name: 'modelsrv', kind: 'infra', root_pid: 7, last_seen_at: at(0), rss_bytes: 30 },
   ]);
   // Newest activity first; infra flagged, whatever its position.
-  assert.equal(groups.map(g => g.key).join(','), 'modelsrv,ollama,claude,codex,cursor');
+  assert.equal(groups.map(g => g.key).join(','), 'modelsrv,ollama,claude,codex,grok-build');
   assert.equal(groups.filter(g => g.infra).map(g => g.key).join(','), 'modelsrv,ollama');
   const claude = groups.find(g => g.key === 'claude');
   assert.equal(claude.label, 'Claude Code');
@@ -451,11 +451,11 @@ test('groupAgentsByHarness: harness groups by recency, instances with helpers, i
   assert.equal(t.rss, 157);
   assert.equal(t.cpu, 15);
   assert.equal(t.lastSeen, at(1));
-  const cursor = agentGroupTotals(groups.find(g => g.key === 'cursor'));
-  assert.equal(cursor.orphans, 1);
+  const grokBuild = agentGroupTotals(groups.find(g => g.key === 'grok-build'));
+  assert.equal(grokBuild.orphans, 1);
   // No process reported CPU: no figure, rather than a misleading 0%.
-  assert.equal(cursor.cpu, null);
-  assert.equal(fmtCPU(cursor.cpu), '');
+  assert.equal(grokBuild.cpu, null);
+  assert.equal(fmtCPU(grokBuild.cpu), '');
 });
 
 test('applyAgentFilters: shared pills and text; infra untouched', () => {
@@ -706,7 +706,7 @@ function contrast(a, b) {
 }
 
 const LIVE_HARNESSES = {
-  claude: 'Claude Code', 'claude-desktop': 'Claude', codex: 'Codex', cursor: 'Cursor', 'cursor-ide': 'Cursor',
+  claude: 'Claude Code', 'claude-desktop': 'Claude', codex: 'Codex', 'grok-build': 'Grok Build', 'grok-build-ide': 'Grok Build',
   opencode: 'opencode', agy: 'Antigravity', openclaw: 'OpenClaw', buzz: 'Buzz', ollama: 'Ollama', 'lm-studio': 'LM Studio',
 };
 const KNOWN_HARNESSES = Object.keys(LIVE_HARNESSES);
@@ -737,10 +737,23 @@ test('harnessMeta maps variants onto one harness and flags infra', () => {
   for (const k of ['windsurf', 'codeium', 'aider', 'copilot', 'qwen-code', 'gemini']) assert.equal(harnessMeta(k).known, false, k);
   assert.equal(harnessMeta('Claude-Code').key, 'claude');
   assert.equal(harnessMeta('lmstudio').key, 'lm-studio');
-  // cursor-ide is Cursor's IDE: same mark and name, but infra.
-  assert.equal(harnessMeta('cursor-ide').logo, harnessMeta('cursor').logo);
-  assert.equal(harnessMeta('cursor-ide').infra, true);
+  // grok-build-ide (and legacy cursor / cursor-ide) map onto Grok Build with #logo-grok, -ide as infra.
+  assert.equal(harnessMeta('grok-build').key, 'grok-build');
+  assert.equal(harnessMeta('grok-build').label, 'Grok Build');
+  assert.equal(harnessMeta('grok-build').logo, 'logo-grok');
+  assert.equal(harnessMeta('grok-build').infra, false);
+  assert.equal(harnessMeta('grok-build-ide').key, 'grok-build-ide');
+  assert.equal(harnessMeta('grok-build-ide').label, 'Grok Build');
+  assert.equal(harnessMeta('grok-build-ide').logo, 'logo-grok');
+  assert.equal(harnessMeta('grok-build-ide').infra, true);
+  assert.equal(harnessMeta('cursor').key, 'grok-build');
+  assert.equal(harnessMeta('cursor').label, 'Grok Build');
+  assert.equal(harnessMeta('cursor').logo, 'logo-grok');
   assert.equal(harnessMeta('cursor').infra, false);
+  assert.equal(harnessMeta('cursor-ide').key, 'grok-build-ide');
+  assert.equal(harnessMeta('cursor-ide').label, 'Grok Build');
+  assert.equal(harnessMeta('cursor-ide').logo, 'logo-grok');
+  assert.equal(harnessMeta('cursor-ide').infra, true);
   // claude-desktop is the Claude app hosting Code conversations: Claude's mark, infra.
   assert.equal(harnessMeta('claude-desktop').logo, harnessMeta('claude').logo);
   assert.equal(harnessMeta('claude-desktop').infra, true);
@@ -798,7 +811,10 @@ test('harnessChipHTML renders the sprite mark by class and escapes the name', ()
   assert.match(claude, /class="harness-tile hk-claude"/);
   assert.ok(!claude.includes('style='), 'known marks must not rely on inline styles');
   assert.ok(!claude.includes('harness-label'), 'label only when asked');
-  assert.match(harnessChipHTML('cursor'), /class="harness-tile hk-cursor light"/);
+  assert.match(harnessChipHTML('grok-build'), /class="harness-tile hk-grok-build light"/);
+  assert.match(harnessChipHTML('grok-build'), /<use href="#logo-grok"\/>/);
+  assert.match(harnessChipHTML('cursor'), /class="harness-tile hk-grok-build light"/);
+  assert.match(harnessChipHTML('cursor'), /<use href="#logo-grok"\/>/);
   assert.match(harnessChipHTML('claude', { label: true }), /<span class="harness-label">Claude Code<\/span>/);
   assert.match(harnessChipHTML('openclaw'), /class="harness-glyph hk-openclaw"[^>]*>O</);
   const unknown = harnessChipHTML('mystery-agent');
@@ -848,7 +864,7 @@ test('groupSessionsByHarness orders groups by live recency and sinks ended-only 
   const groups = groupSessionsByHarness(railSessions(), [], []);
   // codex (live 2m) before claude (live 5m; its idle 1m does not outrank an
   // active session inside the group but does count for group recency).
-  same(groups.map(g => g.key), ['claude', 'codex', 'cursor', 'opencode']);
+  same(groups.map(g => g.key), ['claude', 'codex', 'grok-build', 'opencode']);
   const claude = groups[0];
   assert.equal(claude.label, 'Claude Code');
   // Active before idle, then the ended tail newest first.
@@ -900,12 +916,12 @@ test('groupSessionsByHarness folds infra into one trailing group of RSS totals',
   ];
   const flat = groupSessionsByHarness(sessions, [], agents);
   const keys = flat.map(g => g.key);
-  for (const k of ['ollama', 'cursor-ide', 'modelsrv']) assert.ok(!keys.includes(k), `${k} leaked into the rail`);
+  for (const k of ['ollama', 'grok-build-ide', 'cursor-ide', 'modelsrv']) assert.ok(!keys.includes(k), `${k} leaked into the rail`);
   const infra = flat[flat.length - 1];
   assert.equal(infra.key, 'infra');
   assert.equal(infra.infra, true);
   assert.equal(infra.label, 'Infrastructure');
-  same(infra.items.map(i => [i.key, i.rss]), [['ollama', 3000], ['cursor-ide', 1000], ['modelsrv', 500]]);
+  same(infra.items.map(i => [i.key, i.rss]), [['ollama', 3000], ['grok-build-ide', 1000], ['modelsrv', 500]]);
   assert.equal(infra.rss, 4500);
   // Live trees, when present, are the RSS source (helpers included).
   const trees = [
@@ -923,9 +939,9 @@ test('applySessionFilters: pills, text over repo/branch/workspace, live only', (
   const groups = groupSessionsByHarness(railSessions(), [], agents);
   const keys = (gs) => gs.map(g => g.key);
   // No options: everything, infra last.
-  same(keys(applySessionFilters(groups, {})), ['claude', 'codex', 'cursor', 'opencode', 'infra']);
+  same(keys(applySessionFilters(groups, {})), ['claude', 'codex', 'grok-build', 'opencode', 'infra']);
   // A pill switched off hides only its group.
-  same(keys(applySessionFilters(groups, { harnesses: { claude: false } })), ['codex', 'cursor', 'opencode', 'infra']);
+  same(keys(applySessionFilters(groups, { harnesses: { claude: false } })), ['codex', 'grok-build', 'opencode', 'infra']);
   // Live only drops ended-only groups but keeps a live group's ended tail.
   const live = applySessionFilters(groups, { liveOnly: true });
   same(keys(live), ['claude', 'codex', 'infra']);
@@ -1635,7 +1651,8 @@ test('collapseFamilyRows folds identical labels with summed memory, CPU and proc
 
 test('familyTitle: a known harness id shows its label; any other id keeps its case', () => {
   assert.equal(familyTitle('claude'), 'Claude Code');
-  assert.equal(familyTitle('cursor-ide'), 'Cursor');
+  assert.equal(familyTitle('grok-build-ide'), 'Grok Build');
+  assert.equal(familyTitle('cursor-ide'), 'Grok Build');
   assert.equal(familyTitle('lm-studio'), 'LM Studio');
   assert.equal(familyTitle('untagged:node'), 'untagged:node');
   assert.equal(familyTitle('lm-server'), 'lm-server');

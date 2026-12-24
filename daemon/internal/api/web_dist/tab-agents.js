@@ -21,7 +21,7 @@ function renderAgents() {
   }
 
   if (agents.length === 0) {
-    container.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>No agents running yet — start Claude Code, Cursor, or Codex and they'll appear here</span></div>`;
+    container.innerHTML = html`<div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>No agents running yet — start Claude Code, Grok Build, or Codex and they'll appear here</span></div>`;
     return;
   }
 

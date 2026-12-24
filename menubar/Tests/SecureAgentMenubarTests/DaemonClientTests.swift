@@ -121,8 +121,8 @@ final class DaemonClientTests: XCTestCase {
                 "severity": 3,
                 "ts": "2026-08-12T18:00:00Z",
                 "pid": 500,
-                "agent": "cursor",
-                "evidence": ["cursor (pid 500) read .env"]
+                "agent": "grok-build",
+                "evidence": ["grok-build (pid 500) read .env"]
             }
         ]
         """.data(using: .utf8)!
@@ -131,7 +131,7 @@ final class DaemonClientTests: XCTestCase {
         XCTAssertEqual(flags.count, 1)
         XCTAssertEqual(flags[0].id, "f1")
         XCTAssertEqual(flags[0].severity, 3)
-        XCTAssertEqual(flags[0].agent, "cursor")
+        XCTAssertEqual(flags[0].agent, "grok-build")
     }
 
     func testNotificationTitleIsServedTitleElseRule() {

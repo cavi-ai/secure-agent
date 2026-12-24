@@ -23,13 +23,13 @@ ADAPTERS = {
 class MarketplacePackagesTest(unittest.TestCase):
     def test_packages_and_existing_output(self):
         with tempfile.TemporaryDirectory() as temp:
-            for host in ("claude", "codex", "cursor", "antigravity", *ADAPTERS):
+            for host in ("claude", "codex", "grok-build", "cursor", "antigravity", *ADAPTERS):
                 with self.subTest(host=host):
                     out = Path(temp) / host
                     command = [sys.executable, str(SCRIPT), "--host", host, "--output", str(out)]
                     run = subprocess.run(command, capture_output=True, text=True)
                     self.assertEqual(run.returncode, 0, run.stderr)
-                    if host in ("claude", "codex", "cursor"):
+                    if host in ("claude", "codex", "grok-build", "cursor"):
                         runtime = out / "hooks"
                     elif host == "antigravity":
                         runtime = out / "scripts"
@@ -65,6 +65,31 @@ class MarketplacePackagesTest(unittest.TestCase):
                         }]
                         self.assertEqual(json.loads(hooks), {
                             "hooks": {event: event_hooks for event in ("PreToolUse", "PostToolUse")},
+                        })
+                    elif host == "grok-build":
+                        grok_hooks_dir = out / ".grok/hooks"
+                        self.assertEqual([p.name for p in grok_hooks_dir.iterdir()], ["secure-agent.json"])
+                        config = json.loads((grok_hooks_dir / "secure-agent.json").read_text())
+                        self.assertEqual(config, {
+                            "hooks": {
+                                "PreToolUse": [{
+                                    "matcher": "*",
+                                    "hooks": [{
+                                        "type": "command",
+                                        "command": "python3 ./hooks/secret_guard.py",
+                                        "timeout": 60,
+                                        "failClosed": True,
+                                    }],
+                                }],
+                                "PostToolUse": [{
+                                    "matcher": "*",
+                                    "hooks": [{
+                                        "type": "command",
+                                        "command": "python3 ./hooks/secret_guard.py",
+                                        "timeout": 60,
+                                    }],
+                                }],
+                            },
                         })
                     elif host in ("codex", "cursor"):
                         manifest = json.loads((out / f".{host}-plugin/plugin.json").read_text())

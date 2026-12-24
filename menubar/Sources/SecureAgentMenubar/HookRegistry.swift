@@ -6,6 +6,8 @@ import Foundation
 enum HookRegistry {
     static func configurationDirectory(harness: String, home: String) -> String {
         switch harness {
+        case "grok-build": return "\(home)/.grok"
+        case "cursor": return "\(home)/.cursor"
         case "antigravity": return "\(home)/.gemini/config"
         case "opencode": return "\(home)/.config/opencode"
         default: return "\(home)/.\(harness)"
@@ -14,6 +16,8 @@ enum HookRegistry {
 
     static func hookDirectory(harness: String, home: String) -> String {
         switch harness {
+        case "grok-build": return "\(home)/.config/secure-agent/hooks/grok-build"
+        case "cursor": return "\(home)/.cursor/hooks"
         case "openclaw": return "\(home)/.openclaw/extensions/secure-agent"
         case "hermes": return "\(home)/.hermes/plugins/secure-agent"
         case "opencode": return "\(home)/.config/opencode/plugins/secure-agent"
@@ -111,9 +115,12 @@ enum HookRegistry {
             }
             return
         }
-        let settings = "\(home)/.\(harness)/" + (harness == "claude" ? "settings.json" : "hooks.json")
+        let settings: String
+        if harness == "grok-build" { settings = GrokBuild.hooksPath(home: home) }
+        else { settings = "\(home)/.\(harness)/" + (harness == "claude" ? "settings.json" : "hooks.json") }
         var original: Data?
         if harness == "codex" { (_, original) = try Codex.config(at: settings) }
+        else if harness == "grok-build" { (_, original) = try GrokBuild.config(at: settings) }
         else if harness == "cursor" { (_, original) = try Cursor.config(at: settings) }
         else if let data = fm.contents(atPath: settings), !data.isEmpty {
             guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -136,7 +143,7 @@ enum HookRegistry {
         if let original, !fm.fileExists(atPath: settings + ".bak-secure-agent") {
             try original.write(to: URL(fileURLWithPath: settings + ".bak-secure-agent"), options: .atomic)
         }
-        let target = "\(home)/.\(harness)/hooks"
+        let target = hookDirectory(harness: harness, home: home)
         let hooks = try hookFileNames(in: bundledDir)
         try fm.createDirectory(atPath: target, withIntermediateDirectories: true)
         for hook in hooks {
@@ -146,11 +153,21 @@ enum HookRegistry {
         let command = selectedHookCommand(harness: harness, home: home)
         if harness == "codex" { try Codex.register(at: settings, command: command) }
         else if harness == "claude" { try Claude.register(at: settings, command: command) }
+        else if harness == "grok-build" {
+            try GrokBuild.register(at: settings, command: command)
+            // Best-effort cleanup of Secure Agent's legacy Cursor entry.
+            let legacyCursorPath = "\(home)/.cursor/hooks.json"
+            let legacyCursorCommand = selectedHookCommand(harness: "cursor", home: home)
+            if fm.fileExists(atPath: legacyCursorPath),
+               Cursor.containsCommand(at: legacyCursorPath, command: legacyCursorCommand) {
+                try? Cursor.unregister(at: legacyCursorPath, command: legacyCursorCommand)
+            }
+        }
         else { try Cursor.register(at: settings, command: command) }
     }
 
     static func selectedHookCommand(harness: String, home: String) -> String {
-        let adapter = !["claude", "cursor"].contains(harness)
+        let adapter = !["claude", "grok-build", "cursor"].contains(harness)
         let script = adapter ? "harness_guard.py" : "secret_guard.py"
         let command = "python3 '" + "\(hookDirectory(harness: harness, home: home))/\(script)".replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
         return command + (adapter ? " " + harness : "")
@@ -182,6 +199,7 @@ enum HookRegistry {
         if harness == "codex" {
             return fm.fileExists(atPath: dir + "/harness_guard.py") && Codex.registered(at: "\(home)/.codex/hooks.json", command: command)
         }
+        if harness == "grok-build" { return GrokBuild.registered(at: GrokBuild.hooksPath(home: home), command: command) }
         if harness == "cursor" { return Cursor.registered(at: "\(home)/.cursor/hooks.json", command: command) }
         let path = "\(home)/.claude/settings.json"
         guard let data = fm.contents(atPath: path),
@@ -461,7 +479,110 @@ enum HookRegistry {
         }
     }
 
-    /// Cursor native tool hooks (hooks.json).
+    /// Grok Build native tool hooks (~/.grok/hooks/secure-agent.json).
+    /// Hook scripts live in ~/.config/secure-agent/hooks/grok-build/ because
+    /// Grok Build parses ~/.grok/hooks/*.json as hook configuration files.
+    enum GrokBuild {
+        static func hooksPath(home: String) -> String { "\(home)/.grok/hooks/secure-agent.json" }
+
+        static func config(at path: String) throws -> ([String: Any], Data?) {
+            let data: Data
+            do {
+                data = try Data(contentsOf: URL(fileURLWithPath: path))
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                return (["hooks": [:]], nil)
+            }
+            guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  root["hooks"] == nil || root["hooks"] is [String: Any] else {
+                throw invalidConfig()
+            }
+            let hooks = root["hooks"] as? [String: Any] ?? [:]
+            let valid = hooks.values.allSatisfy { value in
+                guard let entries = value as? [[String: Any]] else { return false }
+                return entries.allSatisfy { $0["hooks"] == nil || $0["hooks"] is [[String: Any]] }
+            }
+            guard valid else { throw invalidConfig() }
+            return (root, data)
+        }
+
+        private static func invalidConfig() -> NSError {
+            NSError(domain: "SetupManager", code: 4,
+                    userInfo: [NSLocalizedDescriptionKey: "Grok Build hooks configuration has an invalid or unsupported schema; it was left unchanged."])
+        }
+
+        private static func contains(_ groups: [[String: Any]], command: String, requireFailClosed: Bool) -> Bool {
+            groups.contains { group in
+                group["matcher"] == nil && (group["hooks"] as? [[String: Any]] ?? []).contains {
+                    guard $0["command"] as? String == command,
+                          ($0["type"] == nil || $0["type"] as? String == "command"),
+                          let timeout = $0["timeout"] as? NSNumber,
+                          CFGetTypeID(timeout) != CFBooleanGetTypeID(),
+                          timeout == 60 else { return false }
+                    return !requireFailClosed || ($0["failClosed"] as? Bool == true)
+                }
+            }
+        }
+
+        static func register(at path: String, command: String) throws {
+            var (root, original) = try config(at: path)
+            var hooks = root["hooks"] as? [String: Any] ?? [:]
+            var changed = false
+            for (event, requireFailClosed) in [("PreToolUse", true), ("PostToolUse", false)] {
+                var groups = hooks[event] as? [[String: Any]] ?? []
+                if !contains(groups, command: command, requireFailClosed: requireFailClosed) {
+                    var entry: [String: Any] = ["type": "command", "command": command, "timeout": 60]
+                    if requireFailClosed { entry["failClosed"] = true }
+                    groups.append(["hooks": [entry]])
+                    hooks[event] = groups
+                    changed = true
+                }
+            }
+            guard changed else { return }
+            let fm = FileManager.default
+            try fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            if let original, !fm.fileExists(atPath: path + ".bak-secure-agent") {
+                try original.write(to: URL(fileURLWithPath: path + ".bak-secure-agent"), options: .atomic)
+            }
+            root["hooks"] = hooks
+            let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        }
+
+        static func registered(at path: String, command: String) -> Bool {
+            guard let (root, _) = try? config(at: path),
+                  let hooks = root["hooks"] as? [String: Any] else { return false }
+            return contains(hooks["PreToolUse"] as? [[String: Any]] ?? [], command: command, requireFailClosed: true)
+                && contains(hooks["PostToolUse"] as? [[String: Any]] ?? [], command: command, requireFailClosed: false)
+        }
+
+        static func unregister(at path: String, command: String) throws {
+            var (root, _) = try config(at: path)
+            guard var hooks = root["hooks"] as? [String: [[String: Any]]] else { return }
+            var changed = false
+            for (event, entries) in hooks {
+                hooks[event] = entries.compactMap { entry -> [String: Any]? in
+                    if (entry["command"] as? String) == command {
+                        changed = true
+                        return nil
+                    }
+                    guard let group = entry["hooks"] as? [[String: Any]] else { return entry }
+                    let kept = group.filter { ($0["command"] as? String) != command }
+                    guard kept.count != group.count else { return entry }
+                    changed = true
+                    guard !kept.isEmpty else { return nil }
+                    var updated = entry
+                    updated["hooks"] = kept
+                    return updated
+                }
+            }
+            guard changed else { return }
+            root["hooks"] = hooks
+            let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: URL(fileURLWithPath: path).resolvingSymlinksInPath(), options: .atomic)
+        }
+    }
+
+    /// Legacy Cursor native tool hooks (hooks.json), kept for migration cleanup and uninstall.
     enum Cursor {
         /// Cursor's native pre/post hooks cover all tool types. Keep user hooks
         /// and settings, reject unsupported schemas, and back up before mutation.
@@ -478,6 +599,16 @@ enum HookRegistry {
                               userInfo: [NSLocalizedDescriptionKey: "Cursor hooks.json has an invalid or unsupported schema; it was left unchanged."])
             }
             return (root, data)
+        }
+
+        static func containsCommand(at path: String, command: String) -> Bool {
+            guard let (root, _) = try? config(at: path),
+                  let hooks = root["hooks"] as? [String: Any] else { return false }
+            return ["preToolUse", "postToolUse"].contains { event in
+                (hooks[event] as? [[String: Any]] ?? []).contains {
+                    ($0["command"] as? String) == command
+                }
+            }
         }
 
         static func register(at path: String, command: String) throws {

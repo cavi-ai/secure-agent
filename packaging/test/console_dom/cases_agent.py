@@ -9,7 +9,7 @@ def run_agents_tab_renders_one_group_per_harness_newest_first(page):
     agent_groups = re.findall('<details class="agent-group" data-harness="([^"]+)"', agents_view)
     check(
         'agents tab renders one group per harness, newest first',
-        agent_groups == ['codex', 'claude', 'cursor'],
+        agent_groups == ['codex', 'claude', 'grok-build'],
         f'groups={agent_groups}',
     )
 

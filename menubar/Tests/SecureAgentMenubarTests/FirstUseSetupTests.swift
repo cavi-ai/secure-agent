@@ -69,7 +69,7 @@ final class FirstUseSetupTests: XCTestCase {
 
     @MainActor
     func testExplicitHarnessSurvivesAutomaticSuggestionAndReopening() {
-        for harness in ["codex", "cursor", "openclaw", "hermes", "opencode", "antigravity"] {
+        for harness in ["codex", "grok-build", "openclaw", "hermes", "opencode", "antigravity"] {
             let flow = FirstUseSetupFlow(selectedHarness: harness)
             flow.applySuggestedHarness("claude")
             XCTAssertEqual(flow.selectedHarness, harness)
@@ -99,7 +99,7 @@ final class FirstUseSetupTests: XCTestCase {
             .write(to: home.appendingPathComponent(".claude/settings.json"), atomically: true, encoding: .utf8)
         try HookRegistry.installSelectedHooks(harness: "claude", bundledDir: source.path, home: home.path)
         XCTAssertTrue(FileManager.default.fileExists(atPath: home.appendingPathComponent(".claude/hooks/secret_guard.py").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".cursor").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".grok").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".config/opencode").path))
         let settings = try String(contentsOf: home.appendingPathComponent(".claude/settings.json"), encoding: .utf8)
         XCTAssertTrue(settings.contains("user-hook"))
@@ -112,8 +112,8 @@ final class FirstUseSetupTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: backup), original, "Repeated install must preserve the original user settings backup")
         try FileManager.default.removeItem(at: home.appendingPathComponent(".claude/hooks/activity_log.py"))
         XCTAssertFalse(HookRegistry.selectedHooksInstalled(harness: "claude", home: home.path))
-        try HookRegistry.installSelectedHooks(harness: "cursor", bundledDir: source.path, home: home.path)
-        XCTAssertTrue(HookRegistry.selectedHooksInstalled(harness: "cursor", home: home.path))
+        try HookRegistry.installSelectedHooks(harness: "grok-build", bundledDir: source.path, home: home.path)
+        XCTAssertTrue(HookRegistry.selectedHooksInstalled(harness: "grok-build", home: home.path))
         XCTAssertThrowsError(try HookRegistry.installSelectedHooks(harness: "buzz", bundledDir: source.path, home: home.path))
     }
 
@@ -157,7 +157,7 @@ final class FirstUseSetupTests: XCTestCase {
     }
 
     func testResultCannotUseAnotherHarnessOrUnavailableStatusAsProof() {
-        let receipt = CoverageProbeReceiptModel(harness: "cursor", hookPath: "/fixture/cursor", checkedAt: "fixture", state: "passed", detail: "fixture receipt")
+        let receipt = CoverageProbeReceiptModel(harness: "grok-build", hookPath: "/fixture/grok-build", checkedAt: "fixture", state: "passed", detail: "fixture receipt")
         var state = FirstUseSetupState(daemonAvailable: true, installedHarnesses: ["claude"], probes: [receipt])
         XCTAssertEqual(state.result(for: "claude").title, "Hooks configured")
         state.probes = [CoverageProbeReceiptModel(harness: "claude", hookPath: "/fixture/claude", checkedAt: "fixture", state: "passed", detail: "Manual check only")]
@@ -184,7 +184,7 @@ final class FirstUseSetupTests: XCTestCase {
             return SessionCoverageModel(sessionID: id, harness: harness, workspace: "/workspace/api", rootPID: 123,
                 identityBasis: "process-tree", guardPath: path, trace: path, payload: path)
         }
-        let first = row("first"), second = row("second"), foreign = row("foreign", "cursor"), unresolved = row(nil)
+        let first = row("first"), second = row("second"), foreign = row("foreign", "grok-build"), unresolved = row(nil)
         var state = FirstUseSetupState(daemonAvailable: true, sessions: [first, second, foreign, unresolved])
         XCTAssertEqual(state.sessionDestination(for: first, harness: "claude"), .session("first"))
         XCTAssertEqual(state.sessionDestination(for: second, harness: "claude"), .session("second"))
@@ -232,7 +232,7 @@ final class FirstUseSetupTests: XCTestCase {
         XCTAssertEqual(state.hookSetupStatus(for: "claude").headline, "Hooks configured")
         state.probes = [CoverageProbeReceiptModel(harness: "claude", hookPath: "/fixture", checkedAt: "fixture", state: "passed", detail: "passed")]
         XCTAssertEqual(state.hookSetupStatus(for: "claude"), .ready)
-        XCTAssertEqual(state.hookSetupStatus(for: "cursor"), .notInstalled)
+        XCTAssertEqual(state.hookSetupStatus(for: "grok-build"), .notInstalled)
         XCTAssertEqual(state.hookSetupStatus(for: "codex"), .needsActivation)
         XCTAssertEqual(state.hookSetupStatus(for: "codex").guidance(for: "codex"),
                        FirstUseSetupState.activationGuidance("codex"))

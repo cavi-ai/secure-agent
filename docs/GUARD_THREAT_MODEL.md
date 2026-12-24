@@ -18,7 +18,8 @@ An AI agent process (or a prompt-injected tool call within one) attempting to:
 - Edit the guard's own control plane (`~/.config/secure-agent/`,
   `daemon.sock`, `/guard/*` endpoints) **or the harnesses' own enforcement
   plane** (`~/.claude/settings.json`, hook scripts under `~/.claude/hooks/`,
-  `~/.cursor/hooks/`, `~/.config/opencode/hooks/`) — the self-removal class.
+  `~/.grok/hooks/`, `~/.grok/hooks.json`, `~/.config/secure-agent/hooks/grok-build/`,
+  legacy `~/.cursor/hooks/`, `~/.config/opencode/hooks/`) — the self-removal class.
 - Modify the state directory (`~/.local/state/secure-agent/`: the evidence
   store, hook activity log and run record). Reads stay allowed.
 - Scan a protected directory (`Grep`/`Glob` rooted at `~/.ssh`, `~/.aws`,
@@ -37,7 +38,7 @@ An AI agent process (or a prompt-injected tool call within one) attempting to:
 - Read an image whose text matches the injection detector (`image-injection`).
 - Exceed [workspace capability budgets](PROTECTION.md#workspace-capability-budgets). Hook coverage depends on the harness and tool. Proxy workspace limits require attribution to a session.
 
-The instruction scanner checks instruction and skill files such as `AGENTS.md`, `SKILL.md`, and `.cursor/rules/*.mdc` for hidden Unicode tags, bidirectional overrides, and zero-width sequences. Detection taints the session, and the post-tool hook can warn after a completed tool call. Later egress follows the configured mode, which defaults to monitoring.
+The instruction scanner checks instruction and skill files such as `AGENTS.md`, `SKILL.md`, `GROK.md`, `.grok/rules/*.md`, `.grok/rules/*.mdc`, and legacy `.cursor/rules/*.mdc` for hidden Unicode tags, bidirectional overrides, and zero-width sequences. Detection taints the session, and the post-tool hook can warn after a completed tool call. Later egress follows the configured mode, which defaults to monitoring.
 
 Enforcement points, honestly labeled:
 
@@ -46,9 +47,9 @@ Enforcement points, honestly labeled:
 | Claude file tools (`Read`/`Write`/`Edit`/`NotebookEdit`) | Mode-enforced per rule: `monitor` / `prompt` / `deny`. Writes to harness settings/hook scripts and the state directory are **always denied** (like guard-control writes). |
 | Claude `Grep`/`Glob` | Mode-enforced via the governing rule when the search root is a protected directory (`~/.ssh`, `~/.aws`, `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.gnupg`, `~/Library/Keychains`) or matches a file rule directly. |
 | Claude `Bash` | `deny`-mode rules enforced (including protected-directory targets); key material always denied — via `cat` **or any reader alias** (`grep`/`rg` included); `prompt` fails safe to `deny` (no interactive prompt mid-Bash). |
-| Cursor | `Bash` commands only (Cursor's payload lacks `tool_name`). |
+| Grok Build | Shell commands (`Shell`) and file tools (`Read`/`Write`/`Edit`/`StrReplace`/`Delete`/`Grep`/`Glob`) via `.grok/hooks/secure-agent.json` (legacy Cursor payloads without `tool_name` cover `Bash` commands only). |
 | Codex, OpenClaw, Antigravity, Hermes, OpenCode v2 | Shell commands, file tools and patch targets, through `harness_guard.py`; `prompt` approvals expire after five seconds on OpenClaw, Hermes and OpenCode. |
-| Untrusted-input egress | Claude Code: every tool the `PreToolUse` hook sees, mode-enforced (`monitor` / `prompt` / `deny`). Cursor: shell commands, tainted only by events that carry a tool name. Routed agents: every new proxy connection from a tainted session, or from a client the proxy cannot identify while a session is tainted, follows the mode (`monitor` records, `prompt` asks, `deny` refuses), except the model API hosts the proxy decrypts and loopback. |
+| Untrusted-input egress | Claude Code and Grok Build: every tool the `PreToolUse` hook sees, mode-enforced (`monitor` / `prompt` / `deny`; legacy Cursor events lacking `tool_name` check shell commands only). Routed agents: every new proxy connection from a tainted session, or from a client the proxy cannot identify while a session is tainted, follows the mode (`monitor` records, `prompt` asks, `deny` refuses), except the model API hosts the proxy decrypts and loopback. |
 
 Configured local inference gateways check each inference request against the
 same taint records, workspace overrides and send-category modes before forwarding.
@@ -193,7 +194,7 @@ These behaviors apply while hooks are active. Hooks stop when the desktop app qu
 | Failure | Behavior |
 |---|---|
 | Malformed hook payload (can't parse stdin) | **Fail closed** when shell block mode is selected; otherwise **fail open**, retaining the observation-only hook's behavior. |
-| Daemon unreachable in `prompt` mode | Claude: harness `ask`. Cursor: **fail closed** (deny). |
+| Daemon unreachable in `prompt` mode | Claude: harness `ask`. Grok Build (and legacy Cursor): **fail closed** (deny). |
 | Daemon hangs in `prompt` mode | **Fail closed** after `SECURE_AGENT_PROMPT_DEADLINE_S` (default 45s), or sooner once the hook run's `SECURE_AGENT_HOOK_BUDGET_S` (default 55s) is spent. |
 | Hook fails while checking a call | Claude Code asks; other harnesses deny. |
 | Corrupt `guard-modes.json` / cwd overrides | **Fail closed** (deny) + loud audit record. Never silently reverts to `monitor`. |

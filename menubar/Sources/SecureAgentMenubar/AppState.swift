@@ -1266,12 +1266,12 @@ public final class AppState: ObservableObject {
     }
 
     /// One harness (provider) with its sessions grouped beneath it — the
-    /// two-level organization: "my 40 claude/codex/cursor processes" reads
+    /// two-level organization: "my 40 claude/codex/grok-build processes" reads
     /// as 3 harness groups, each expandable to its sessions, each session
     /// expandable to its subagents. Collapsed state is UI-only; the model
     /// just supplies the structure.
     public struct HarnessGroup: Identifiable {
-        /// Harness name ("claude", "cursor", "codex") — the group header.
+        /// Harness name ("claude", "grok-build", "codex") — the group header.
         public let name: String
         /// Sessions (tree roots) in this harness, with their children.
         public var trees: [(AgentSummaryModel, [AgentSummaryModel])]
@@ -1419,7 +1419,7 @@ public final class AppState: ObservableObject {
         return agentRows(sortedBy: sort).filter { $0.depth == 0 }
     }
 
-    /// One harness family (cursor, codex, claude…) on the session board.
+    /// One harness family (grok-build, codex, claude…) on the session board.
     public struct SessionFamily: Identifiable {
         public let name: String
         public let rows: [AgentRow]
@@ -1700,7 +1700,7 @@ public final class AppState: ObservableObject {
             running: true, uptime: "4h 12m", activeAgents: 2,
             agents: [
                 AgentSummaryModel(pid: 5821, name: "claude", cwd: "/Users/dev/workspace/api-service"),
-                AgentSummaryModel(pid: 6033, name: "cursor", cwd: "/Users/dev/projects/web-app"),
+                AgentSummaryModel(pid: 6033, name: "grok-build", cwd: "/Users/dev/projects/web-app"),
             ],
             proxyEnabled: true, proxyPort: 8443, uninspectedEgress: 2,
             firewallStats: [
@@ -1708,7 +1708,7 @@ public final class AppState: ObservableObject {
                 "aws-key": RuleStatModel(wouldBlock: 2, blocked: 1, legit: 0, mode: "block"),
             ])
         s.flags = [FlagModel(id: "f1", rule: "proxy-secret-leak", severity: 3, ts: "",
-                             pid: 6033, agent: "cursor",
+                             pid: 6033, agent: "grok-build",
                              evidence: [.legacy("anthropic-key detected in request body to logs.example.com")])]
         s.pendingGuard = GuardPending(id: "g1", agent: "claude", tool: "Read",
                                       path: "/Users/dev/workspace/api-service/.env",
@@ -1734,15 +1734,15 @@ public final class AppState: ObservableObject {
         let s = AppState()
         s.status = StatusResponse(
             running: true, uptime: "2h 5m", activeAgents: 1,
-            agents: [AgentSummaryModel(pid: 901, name: "cursor", cwd: "/Users/dev/web-app")],
+            agents: [AgentSummaryModel(pid: 901, name: "grok-build", cwd: "/Users/dev/web-app")],
             proxyEnabled: true, proxyPort: 8443, uninspectedEgress: 2,
             firewallStats: [
                 "anthropic-key": RuleStatModel(wouldBlock: 3, blocked: 0, legit: 12, mode: "monitor"),
                 "aws-key": RuleStatModel(wouldBlock: 0, blocked: 0, legit: 5, mode: "block"),
             ])
         s.flags = [FlagModel(id: "f9", rule: "keychain-access", severity: 2, ts: "",
-                             pid: 901, agent: "cursor",
-                             evidence: [.legacy("cursor (pid 901) accessed keychain file login.keychain-db at 2026-09-08T09:00:00Z")])]
+                             pid: 901, agent: "grok-build",
+                             evidence: [.legacy("grok-build (pid 901) accessed keychain file login.keychain-db at 2026-09-08T09:00:00Z")])]
         s.connected = true
         return s
     }
@@ -1753,7 +1753,7 @@ public final class AppState: ObservableObject {
         let s = AppState()
         s.status = StatusResponse(
             running: true, uptime: "1h", activeAgents: 1,
-            agents: [AgentSummaryModel(pid: 901, name: "cursor", cwd: "/tmp")],
+            agents: [AgentSummaryModel(pid: 901, name: "grok-build", cwd: "/tmp")],
             proxyEnabled: true, proxyPort: 8443, uninspectedEgress: uninspected,
             firewallStats: wouldBlock > 0
                 ? ["aws-key": RuleStatModel(wouldBlock: wouldBlock, mode: "monitor")]

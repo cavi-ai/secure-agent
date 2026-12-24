@@ -63,7 +63,7 @@ This document provides a detailed overview of the internal architecture of `secu
 
 ```mermaid
 flowchart TD
-    subgraph Harness ["AI Agent Harness (Claude Code / Cursor)"]
+    subgraph Harness ["AI Agent Harness (Claude Code / Grok Build)"]
         H1["PreToolUse Hook\n(Secret Guard)"] --> H2["Tool Execution"]
         H2 --> H3["PostToolUse Hook\n(Injection Scanner)"]
         H1 -->|JSONL Audit| LOG["~/.local/state/secure-agent/activity.jsonl"]
@@ -119,7 +119,7 @@ The app bundle has one identity, `com.cavi-ai.secure-agent`, for Launch Services
    - Diffs consecutive socket states to detect newly opened outbound socket connections.
 
 3. **Agent Process Tagger (`daemon/internal/agents/tagger.go`)**:
-   - Monitors the system process table to identify known AI agent executables (the `agents` list in [`defaults.yaml`](reference/DEFAULTS.md): Claude Code, Cursor, Codex, opencode, Antigravity, Pi, Buzz, OpenClaw, Hermes Agent) and child interpreter subprocesses (`node`, `python`, `bash`).
+   - Monitors the system process table to identify known AI agent executables (the `agents` list in [`defaults.yaml`](reference/DEFAULTS.md): Claude Code, Grok Build, Codex, opencode, Antigravity, Pi, Buzz, OpenClaw, Hermes Agent) and child interpreter subprocesses (`node`, `python`, `bash`).
    - Tags events with agent identity, working directory (`cwd`), session ID, and parent PID chain.
 
 4. **Transcript & Trace Scanner (`daemon/internal/collect/transcript.go`, `*_trace.go`)**:
@@ -136,7 +136,7 @@ The app bundle has one identity, `com.cavi-ai.secure-agent`, for Launch Services
    |---|---|---|
    | Claude Code | `~/.claude/projects/**/*.jsonl` | tool calls (with durations), model calls (tokens + cost), turns |
    | Codex | `~/.codex/sessions/**/rollout-*.jsonl` | tool calls (with durations), model calls (tokens; model/cost unknown) |
-   | Cursor | `~/.cursor/projects/*/agent-transcripts/*/*.jsonl` | tool calls, turns (no timestamps/results/usage in the format) |
+   | Grok Build | `~/.grok/projects/*/agent-transcripts/*/*.jsonl`, `~/.grok/agent-host-daemon/projects/*/agent-transcripts/*/*.jsonl` (and legacy `~/.cursor/projects/...`) | tool calls, turns (no timestamps/results/usage in the format) |
    | Antigravity (agy) | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` | tool calls (status, no duration), turns |
    | opencode | `~/.local/share/opencode/opencode.db` (SQLite) | tool calls (with durations), model calls (tokens + cost) |
    | openclaw | `<openclaw_home>/lcm.db` (SQLite) | tool calls (status; durations in whole seconds), turns, model calls (tokens + cost, when openclaw records step tokens) |
@@ -201,10 +201,13 @@ sources are idle, and retry on the existing save cadence. Storage health reports
 the fixed `transcript checkpoints` operation for write or rename failures;
 successful replacement clears that active fault while the cumulative failure
 count remains visible in Doctor and posture for the daemon run.
-Hook setup merges Cursor native `preToolUse` and `postToolUse` registrations
-into `~/.cursor/hooks.json`, preserving existing entries and a backup. Copied
-scripts alone do not satisfy setup. Cursor payloads retain their conversation
-id and harness identity; only observed activity proves that a hook ran.
+Hook setup stores Grok Build scripts in `~/.config/secure-agent/hooks/grok-build`
+and merges `PreToolUse` and `PostToolUse` registrations into
+`~/.grok/hooks/secure-agent.json`, preserving existing entries and a backup
+(legacy `~/.cursor/hooks.json` remains supported for backward compatibility).
+Copied scripts alone do not satisfy setup. Grok Build payloads retain their
+session/conversation id and harness identity; only observed activity proves that
+a hook ran.
 Rotation keeps the previous archive if renaming the active file fails.
 Resource episode inserts and enrichment updates recover independently; an
 unchanged enrichment payload or a concurrent update does not clear a write fault.
@@ -251,7 +254,7 @@ Per-harness coverage joins recent hook and trace events to their persisted
 session IDs. It lists only active, non-infrastructure harnesses and separates
 adapter support from observed activity in the last 24 hours; activity from
 one harness cannot clear another's missing-hook signal. Supported guard hooks
-are Claude Code and Cursor; Claude registration checks apply only while Claude
+are Claude Code and Grok Build (plus legacy Cursor); Claude registration checks apply only while Claude
 is active. These observations do not establish coverage of every current
 session, or payload inspection, which depends on proxy routing.
 
@@ -299,13 +302,13 @@ The correlator evaluates incoming event streams against a sliding time window (d
 
 ## 2. Harness Plugin Hooks (`plugin/`)
 
-The plugin layer operates synchronously inside AI agent CLI/IDE harnesses (Claude Code, Cursor).
+The plugin layer operates synchronously inside AI agent CLI/IDE harnesses (Claude Code, Grok Build).
 
 - **`secret_guard.py` (`PreToolUse`)**: Intercepts tool execution requests (e.g. `Bash`, `Write`) to enforce strict safety constraints:
   - Blocks execution of Keychain manipulation CLI subcommands (`security delete-generic-password`, `security dump-keychain`, etc.).
   - Blocks modification of shell initialization files (`.zshrc`, `.zshenv`, `/etc/paths`).
   - Blocks reads or writes targeting private key paths and credential vaults.
-  - Returns dual-protocol JSON responses for Claude Code (`decision`, `reason`) and Cursor (`permission`, `user_message`).
+  - Returns triple-protocol JSON responses covering Claude Code (`decision`/`reason`, `hookSpecificOutput`) and Grok Build / legacy Cursor (`permission`, `user_message`, `agent_message`).
 - **`injection_scan.py`**: Prompt-injection detector imported by `secret_guard.py` on `PostToolUse` (same python3 as the guard; not a separate hook spawn). Still appends a redacted activity record via `activity_log.log_payload`.
 - **`activity_log.py`**: Shared writer for `~/.local/state/secure-agent/activity.jsonl`; not a separate hook process. Its `redact_str` is the one redaction rule set for the activity log and the guard audit trail. The daemon's `daemon/internal/redact` applies the same rules; both satisfy `daemon/internal/redact/testdata/cases.json`. One difference: after a private-key BEGIN marker with no END, the daemon withholds the rest of the text, while the hook masks the marker alone so the logged command keeps the paths the daemon classifies.
 

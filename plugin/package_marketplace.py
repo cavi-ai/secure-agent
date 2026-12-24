@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugin"
 HOOKS = PLUGIN / "hooks"
-HOSTS = ("claude", "codex", "cursor", "antigravity", "openclaw", "hermes", "opencode")
+HOSTS = ("claude", "codex", "grok-build", "cursor", "antigravity", "openclaw", "hermes", "opencode")
 RUNTIME = (
     "secret_guard.py", "guard_rules.py", "daemon_client.py", "capability_policy.py",
     "instruction_scanner.py", "harness_guard.py", "activity_log.py",
@@ -52,7 +52,7 @@ def build(host, output):
         if host == "codex":
             readme += "\nCodex requires the user to trust the plugin hooks before they run.\n"
         (output / "README.md").write_text(readme, encoding="utf-8")
-        if host in ("claude", "codex", "cursor"):
+        if host in ("claude", "codex", "grok-build", "cursor"):
             runtime_dir = Path("hooks")
         elif host == "antigravity":
             runtime_dir = Path("scripts")
@@ -76,6 +76,29 @@ def build(host, output):
                 "hooks": {
                     event: [{"hooks": [{"type": "command", "command": cmd}]}]
                     for event in ("PreToolUse", "PostToolUse")
+                },
+            })
+        elif host == "grok-build":
+            cmd = "python3 ./hooks/secret_guard.py"
+            write(".grok/hooks/secure-agent.json", {
+                "hooks": {
+                    "PreToolUse": [{
+                        "matcher": "*",
+                        "hooks": [{
+                            "type": "command",
+                            "command": cmd,
+                            "timeout": 60,
+                            "failClosed": True,
+                        }],
+                    }],
+                    "PostToolUse": [{
+                        "matcher": "*",
+                        "hooks": [{
+                            "type": "command",
+                            "command": cmd,
+                            "timeout": 60,
+                        }],
+                    }],
                 },
             })
         elif host == "cursor":

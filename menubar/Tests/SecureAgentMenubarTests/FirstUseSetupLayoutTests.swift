@@ -72,7 +72,7 @@ final class FirstUseSetupLayoutTests: XCTestCase {
                                  openPane: { _ in XCTFail("No permission pane should open") },
                                  appURL: URL(fileURLWithPath: "/fixture/Secure Agent.app"), deferAutomaticTelemetry: true)
         setup.seedFirstUseForTesting(FirstUseSetupState(daemonAvailable: true))
-        for harness in ["claude", "cursor", "codex", "openclaw", "hermes", "opencode", "antigravity"] {
+        for harness in ["claude", "grok-build", "codex", "openclaw", "hermes", "opencode", "antigravity"] {
             for stage in [FirstUseSetupStage.enable, .result] {
                 let controller = NSHostingController(rootView: OnboardingView(setup: setup, appState: AppState(),
                     flow: FirstUseSetupFlow(stage: stage, selectedHarness: harness), refreshAutomatically: false, onDone: {}))
@@ -107,7 +107,7 @@ final class FirstUseSetupLayoutTests: XCTestCase {
             appURL: URL(fileURLWithPath: "/fixture/Secure Agent.app"), deferAutomaticTelemetry: true)
         let first = try coverage(id: "first", workspace: "/workspace/api")
         let second = try coverage(id: "second", workspace: "/workspace/web")
-        let foreign = try coverage(id: "foreign", workspace: "/workspace/other", harness: "cursor")
+        let foreign = try coverage(id: "foreign", workspace: "/workspace/other", harness: "grok-build")
         var facts = FirstUseSetupState(daemonAvailable: true, installedHarnesses: ["claude"], probes: [
             CoverageProbeReceiptModel(harness: "claude", hookPath: "/synthetic/.claude/hooks/secret_guard.py",
                 checkedAt: "2026-10-15T12:00:00Z", state: "passed", detail: "Manual round trip observed; live session activity is checked separately.")

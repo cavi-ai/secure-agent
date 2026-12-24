@@ -250,9 +250,9 @@ final class AppStateTests: XCTestCase {
         stub.status = StatusResponse(
             running: true, uptime: "1m", activeAgents: 1,
             agents: [
-                AgentSummaryModel(pid: 500, name: "cursor", rootPid: 500),
-                AgentSummaryModel(pid: 501, name: "cursor", rootPid: 500),
-                AgentSummaryModel(pid: 502, name: "cursor", rootPid: 500),
+                AgentSummaryModel(pid: 500, name: "grok-build", rootPid: 500),
+                AgentSummaryModel(pid: 501, name: "grok-build", rootPid: 500),
+                AgentSummaryModel(pid: 502, name: "grok-build", rootPid: 500),
             ],
             proxyEnabled: false, proxyPort: 0, uninspectedEgress: 0,
             firewallStats: nil, trackedProcesses: 3)
@@ -325,7 +325,7 @@ final class AppStateTests: XCTestCase {
         let stub = StubDaemonClient()
         stub.status = StatusResponse(
             running: true, uptime: "1m", activeAgents: 2,
-            agents: [AgentSummaryModel(pid: 1, name: "claude"), AgentSummaryModel(pid: 2, name: "cursor")],
+            agents: [AgentSummaryModel(pid: 1, name: "claude"), AgentSummaryModel(pid: 2, name: "grok-build")],
             proxyEnabled: false, proxyPort: 0, uninspectedEgress: 0, firewallStats: nil)
         let (state, _) = makeState(stub)
         await state.performFetch()
@@ -925,14 +925,14 @@ final class HarnessGroupTests: XCTestCase {
         stub.status.agents = [
             agent(100, name: "claude", root: 100, ppid: 1, seen: "2026-09-11T12:00:00Z"),
             agent(101, name: "claude", root: 100, ppid: 100),
-            agent(200, name: "cursor", root: 200, ppid: 1, seen: "2026-09-11T11:00:00Z"),
+            agent(200, name: "grok-build", root: 200, ppid: 1, seen: "2026-09-11T11:00:00Z"),
             agent(300, name: "codex", root: 300, ppid: 1),
         ]
         let state = AppState(client: stub)
         state.seedForTesting(status: stub.status)
         let groups = state.harnessGroups(sortedBy: .lastActivity)
         // 3 harness groups from 4 processes.
-        XCTAssertEqual(groups.map(\.name), ["claude", "cursor", "codex"])
+        XCTAssertEqual(groups.map(\.name), ["claude", "grok-build", "codex"])
         let claude = groups[0]
         XCTAssertEqual(claude.sessionCount, 1)
         XCTAssertEqual(claude.processCount, 2)
@@ -986,7 +986,7 @@ final class SessionBoardRowTests: XCTestCase {
             agent(5821, name: "claude", root: 5821, ppid: 1,
                   cwd: "/Users/dev/workspace/api-service",
                   seen: "2026-09-11T12:00:00Z", rss: 100),
-            agent(6033, name: "cursor", root: 6033, ppid: 1,
+            agent(6033, name: "grok-build", root: 6033, ppid: 1,
                   cwd: "/Users/dev/projects/web-app",
                   seen: "2026-09-11T11:00:00Z", rss: 10),
         ]
@@ -1268,12 +1268,12 @@ final class DisabledAgentsTests: XCTestCase {
     func testReadsList() throws {
         let yaml = """
         disabled_agents:
-          - cursor
+          - grok-build
           - codex
         advisor:
           enabled: true
         """
-        XCTAssertEqual(try ConfigDocument(yaml).list("disabled_agents"), ["cursor", "codex"])
+        XCTAssertEqual(try ConfigDocument(yaml).list("disabled_agents"), ["grok-build", "codex"])
     }
 
     func testWriteAppendsAtTopPreservingRest() throws {
@@ -1284,15 +1284,15 @@ final class DisabledAgentsTests: XCTestCase {
     }
 
     func testWriteReplacesExistingBlock() throws {
-        let yaml = "disabled_agents:\n  - cursor\nadvisor:\n  enabled: true\n"
+        let yaml = "disabled_agents:\n  - grok-build\nadvisor:\n  enabled: true\n"
         let out = try ConfigDocument(yaml).settingList("disabled_agents", to: ["opencode"]).text
         XCTAssertTrue(out.contains("- opencode"))
-        XCTAssertFalse(out.contains("- cursor"))
+        XCTAssertFalse(out.contains("- grok-build"))
         XCTAssertEqual(try ConfigDocument(out).list("disabled_agents"), ["opencode"])
     }
 
     func testEmptyWriteRemovesBlock() throws {
-        let yaml = "disabled_agents:\n  - cursor\nother: 1\n"
+        let yaml = "disabled_agents:\n  - grok-build\nother: 1\n"
         let out = try ConfigDocument(yaml).removing("disabled_agents").text
         XCTAssertFalse(out.contains("disabled_agents"))
         XCTAssertTrue(out.contains("other: 1"))

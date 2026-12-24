@@ -101,7 +101,7 @@ If an expectation cannot be saved, check the episode's observed agent, destinati
 
 ## Directory Guard
 
-The Directory Guard checks sensitive file access before a supported harness tool executes. Register Claude Code, Cursor, Codex, OpenClaw, Antigravity, Hermes or OpenCode v2 hooks through [Setup](GETTING_STARTED.md#set-up-your-first-agent), then follow the harness's activation steps. Native adapters check shell commands, file tools and patch targets; hooks do not cover every execution path or replace the harness's own security controls.
+The Directory Guard checks sensitive file access before a supported harness tool executes. Register Claude Code, Grok Build, Codex, OpenClaw, Antigravity, Hermes or OpenCode v2 hooks through [Setup](GETTING_STARTED.md#set-up-your-first-agent), then follow the harness's activation steps. Native adapters check shell commands, file tools and patch targets; hooks do not cover every execution path or replace the harness's own security controls.
 
 When an agent tool call touches a guarded path (SSH keys, cloud credentials, the keychain, `.env` files, shell rc files), the hook checks the rule's mode:
 
@@ -117,10 +117,10 @@ When an agent tool call touches a guarded path (SSH keys, cloud credentials, the
 
 | Surface | Coverage |
 |---|---|
-| Claude file tools (`Read`/`Write`/`Edit`/`NotebookEdit`) | Mode-enforced: `monitor` / `prompt` / `deny`, per rule. Writes to harness settings & hook scripts (`~/.claude/`, `~/.cursor/`, `~/.config/opencode/`) are always denied — that's the guard's own enforcement plane — and so are writes to the state directory (`~/.local/state/secure-agent/`). |
+| Claude file tools (`Read`/`Write`/`Edit`/`NotebookEdit`) | Mode-enforced: `monitor` / `prompt` / `deny`, per rule. Writes to harness settings & hook scripts (`~/.claude/`, `~/.grok/`, `~/.cursor/`, `~/.config/opencode/`) are always denied — that's the guard's own enforcement plane — and so are writes to the state directory (`~/.local/state/secure-agent/`). |
 | Claude `Grep`/`Glob` | Mode-enforced when the search root is a protected directory (`~/.ssh`, `~/.aws`, `~/.config/gcloud`, `~/.azure`, `~/.kube`, `~/.docker`, `~/.gnupg`, `~/Library/Keychains`) — a scan reaches every protected file inside, so the governing rule's mode gates the scan. Broad roots (e.g. `~`) stay ungated; file-level matches inside results are still enforced per call. |
 | Claude `Bash` | `deny`-mode rules enforced (protected-directory targets like `cp -r ~/.ssh` included); key material (SSH keys, cloud credential files) always denied via `cat` **or any reader alias** (`grep`/`rg` included — `grep '' credentials` is the same leak). `prompt`-mode paths are also denied — there is no interactive prompt mid-Bash, so a `prompt` rule fails safe to `deny` there instead of asking. |
-| Cursor | `Bash` commands only. Cursor's shell-exec payload doesn't carry a `tool_name`, which the file-tool guard needs to tell a `Write` from a `Read`. |
+| Grok Build | Shell commands (`Shell`) and file tools (`Read`/`Write`/`Edit`/`StrReplace`/`Delete`/`Grep`/`Glob`) via camelCase `toolName`/`toolInput` in `.grok/hooks/secure-agent.json`. Legacy Cursor `beforeShellExecution` / `preToolUse` payloads without `tool_name` cover `Bash` commands only. |
 
 The `harness-config` rule covers the harnesses' own settings and hook scripts. It ships `monitor` (reads logged); **Guard My Secrets** promotes it to `prompt` alongside SSH keys, cloud credentials, and the keychain. Writes are always denied regardless of mode — editing the hook or `settings.json` is how an agent removes the guard watching it.
 
@@ -130,7 +130,7 @@ Writes to `~/.claude/settings.json` and the hook scripts are now denied outright
 
 ### Egress after untrusted input
 
-Hooks for Claude Code, Cursor, Codex, OpenClaw, Antigravity, Hermes and OpenCode are active only while the Secure Agent desktop app is running. Quitting the app stops their scanning, logging and approval checks, including requests already waiting for approval. Hooks remain registered and resume when the app opens.
+Hooks for Claude Code, Grok Build, Codex, OpenClaw, Antigravity, Hermes and OpenCode are active only while the Secure Agent desktop app is running. Quitting the app stops their scanning, logging and approval checks, including requests already waiting for approval. Hooks remain registered and resume when the app opens.
 
 Headless installations without a desktop lock file activate hooks only while their local daemon is reachable.
 
@@ -146,7 +146,7 @@ Untrusted input:
 - any MCP tool except `code-review-graph` and the Claude app's own `ccd_*` tools; `ccd_session_mgmt`, which reads other sessions' transcripts, counts
 - `Read` of an image file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tif`, `.tiff`, `.heic`)
 - `curl`, `wget`, `http`, `xh` output from a non-loopback host, and `gh` reads (`view`, `diff`, `list`, `checks`, `status`, `api`, `search`)
-- an instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `SKILL.md`, `.cursor/rules/*.mdc`, `.github/copilot-instructions.md`) whose last commit is by someone other than the repository's configured user (by email or name) or that contains hidden Unicode tag characters, bidi overrides, or zero-width sequences. The files in the session's working directory and repository root are checked once per session, since harnesses load them without a tool call; a `Read` of one elsewhere is checked when it happens. Untracked files, your own commits, and repositories with no user configured do not count for git-origin checks.
+- an instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `GROK.md`, `.grok/rules/*.md`, `.grok/rules/*.mdc`, `SKILL.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `.github/copilot-instructions.md`) whose last commit is by someone other than the repository's configured user (by email or name) or that contains hidden Unicode tag characters, bidi overrides, or zero-width sequences. The files in the session's working directory and repository root are checked once per session, since harnesses load them without a tool call; a `Read` of one elsewhere is checked when it happens. Untracked files, your own commits, and repositories with no user configured do not count for git-origin checks.
 
 Egress sinks:
 

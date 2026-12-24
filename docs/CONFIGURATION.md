@@ -113,8 +113,8 @@ Definitions used by the process tagger to identify AI agent process trees.
 agents:
   - name: claude
     match: ["claude"]
-  - name: cursor
-    match: ["cursor"]
+  - name: grok-build
+    match: ["grok-agents", "grok-build", "grok-agent", "/bin/grok", "cursor-agent"]
   - name: codex
     match: ["codex"]
 ```
@@ -122,17 +122,17 @@ agents:
 - `name`: Identifier for the agent harness.
 - `match`: List of process name substrings or binary name patterns to match against system processes.
 
-Definitions are checked in order: first match wins. `kind: infra` keeps shared infrastructure visible without counting it as an agent session or reclaimable agent memory. Defaults classify the Claude desktop app and Cursor IDE as infrastructure before matching their harness processes. Preserve that ordering when customizing matches. An `agents` overlay replaces the complete list; the example below demonstrates Cursor classification only, so copy other desired agents from the defaults too.
+Definitions are checked in order: first match wins. `kind: infra` keeps shared infrastructure visible without counting it as an agent session or reclaimable agent memory. Keep `claude-desktop` before `claude` and `grok-build` before `grok-build-ide` so the Grok Build runtime counts as an agent even when it runs from inside an IDE bundle. An `agents` overlay replaces the complete list. Copy the other agents you need from the defaults. Legacy `cursor` and `cursor-ide` names remain accepted as aliases.
 
 For OpenClaw running under Node, matches apply to the program entry point or process title rather than Node's installation directory. Unrelated helpers using OpenClaw's bundled Node inherit their parent harness. Custom OpenClaw match strings should identify its program; a shared Node executable path alone does not establish OpenClaw identity. Arguments and environment values are not retained as program identity.
 
 ```yaml
 agents:
-  - name: cursor-ide
-    match: ["Cursor.app", "Cursor Helper"]
+  - name: grok-build
+    match: ["grok-agents", "grok-build", "grok-agent", "/bin/grok", "cursor-agent"]
+  - name: grok-build-ide
+    match: ["/Grok Build.app/", "Grok Build Helper", "/Cursor.app/", "Cursor Helper"]
     kind: infra
-  - name: cursor
-    match: ["cursor"]
 ```
 
 `disabled_agents` (list of agent names, case-insensitive) removes definitions from the tagger; Settings → Providers writes it. Changes to `agents` and `disabled_agents` apply within seconds, without a restart: processes of a disabled agent lose their tag, and processes of a re-enabled agent are tagged again.
@@ -152,7 +152,10 @@ vendor_allowlist:
   claude:
     - "anthropic.com"
     - "claude.ai"
-  cursor:
+  grok-build:
+    - "grok.com"
+    - "x.ai"
+    - "api.x.ai"
     - "cursor.sh"
     - "cursor.com"
   codex:
@@ -285,7 +288,7 @@ directory_guard:
 Restart the daemon after changing enabled state, enforcement mode, model or
 request budget. Endpoint and API-key-file changes apply live together. Install the updated guard
 hook, then set `SECURE_AGENT_SHELL_REVIEW=1` in the environment of the Claude
-Code or Cursor process invoking it. Both opt-ins are required. Unsetting the
+Code or Grok Build process invoking it. Both opt-ins are required. Unsetting the
 environment variable stops submissions; setting `enabled: false` and
 restarting stops the daemon worker. Other harnesses are not covered.
 
@@ -317,7 +320,7 @@ identity is authentic.
 ##### Optional shell blocking
 
 `mode: block` makes `POST /guard/shell-check` available. To use it, set
-`SECURE_AGENT_SHELL_REVIEW=block` in the Claude Code or Cursor harness
+`SECURE_AGENT_SHELL_REVIEW=block` in the Claude Code or Grok Build harness
 environment after restarting the daemon with that mode. Both settings are
 required; a mode mismatch denies the checked command. Observe remains the
 default. Blocking is experimental and can deny ordinary development commands.

@@ -111,7 +111,7 @@ const planAdvisor = lines('', '      <div class="plan-advisor">',
 const planPlaybook = lines('', `    <p class="plan-why">${E}</p>`, `    <h5>Do now</h5><ol class="plan-list"><li>${E}</li></ol>`,
   `    <h5>Prevent it</h5><ul class="plan-list">${step('Agent instructions', `<p class="plan-status">${E}</p>`)}${step(E)}</ul>`);
 
-const cursorChip = '<span class="harness-chip" title="Cursor"><span class="harness-tile hk-cursor light" aria-hidden="true"><svg class="harness-logo" aria-hidden="true"><use href="#logo-cursor"/></svg></span><span class="harness-label">Cursor</span></span>';
+const grokChip = '<span class="harness-chip" title="Grok Build"><span class="harness-tile hk-grok-build light" aria-hidden="true"><svg class="harness-logo" aria-hidden="true"><use href="#logo-grok"/></svg></span><span class="harness-label">Grok Build</span></span>';
 const unknownChip = `<span class="harness-chip" title="${E}"><span class="harness-glyph" data-harness-color="hsl(264 62% 62%)" aria-hidden="true">&lt;</span><span class="harness-label">${E}</span></span>`;
 const clearScope = '<button type="button" class="btn btn-ghost btn-sm" data-action="clear-scope">Clear</button>';
 const returnBack = '<button type="button" class="btn btn-ghost btn-sm" data-action="session-investigation-return">Back to session</button>';
@@ -199,8 +199,8 @@ const cases = {
       `      <div class="plan-ask"><button class="btn btn-primary btn-sm" data-action="ask-plan" data-subject="${E}" disabled>Ask the advisor for a plan</button></div>`,
       `      ${noHistory(`<div class="endpoint-actions">${marks(E, 'Mark as routine')}</div>`)}`, '    </div>')],
   'planHTML none': [() => ctx.planHTML(null), ''],
-  'harnessChipHTML logo': [() => ctx.harnessChipHTML('cursor', { label: true }),
-    '<span class="harness-chip" title="Cursor"><span class="harness-tile hk-cursor light" aria-hidden="true"><svg class="harness-logo" aria-hidden="true"><use href="#logo-cursor"/></svg></span><span class="harness-label">Cursor</span></span>'],
+  'harnessChipHTML logo': [() => ctx.harnessChipHTML('grok-build', { label: true }), grokChip],
+  'harnessChipHTML legacy cursor': [() => ctx.harnessChipHTML('cursor', { label: true }), grokChip],
   'harnessChipHTML glyph': [() => ctx.harnessChipHTML('openclaw'),
     '<span class="harness-chip" title="OpenClaw"><span class="harness-glyph hk-openclaw" aria-hidden="true">O</span></span>'],
   'harnessChipHTML unknown': [() => ctx.harnessChipHTML(H, { label: true }),
@@ -221,9 +221,9 @@ const cases = {
     `<span>Machine-wide traffic · not attributed to this session</span><span class="scope-actions">${returnBack}</span>`],
   'scopeBarHTML cleared': [() => ctx.scopeBarHTML({ returnToSession: true }), `<span>Evidence filters cleared</span><span class="scope-actions">${returnBack}</span>`],
   'scopeBarHTML unscoped': [() => ctx.scopeBarHTML({}), ''],
-  'harnessPillsHTML': [() => ctx.harnessPillsHTML(['cursor', H], { [H]: false }),
+  'harnessPillsHTML': [() => ctx.harnessPillsHTML(['grok-build', H], { [H]: false }),
     '<button type="button" class="harness-pill off" data-action="all-harnesses" aria-pressed="false">All</button>'
-      + `<button type="button" class="harness-pill" data-action="toggle-harness" data-harness="cursor" aria-pressed="true" title="Hide Cursor">${cursorChip}</button>`
+      + `<button type="button" class="harness-pill" data-action="toggle-harness" data-harness="grok-build" aria-pressed="true" title="Hide Grok Build">${grokChip}</button>`
       + `<button type="button" class="harness-pill off" data-action="toggle-harness" data-harness="${E}" aria-pressed="false" title="Show ${E}">${unknownChip}</button>`],
   'harnessPillsHTML all on': [() => ctx.harnessPillsHTML(['openclaw']),
     '<button type="button" class="harness-pill" data-action="all-harnesses" aria-pressed="true">All</button>'

@@ -145,15 +145,15 @@ final class PopoverGlanceTests: XCTestCase {
 
     // MARK: act in place
 
-    private let allowHost = FlagExplainAction(id: "allow-host", label: "Allow api.example.com for cursor",
+    private let allowHost = FlagExplainAction(id: "allow-host", label: "Allow api.example.com for grok-build",
                                               consequence: "trusted", method: "POST", path: "/allowlist",
-                                              body: ["agent": .string("cursor"), "host": .string("api.example.com")],
+                                              body: ["agent": .string("grok-build"), "host": .string("api.example.com")],
                                               recommended: true)
 
     func testPerformInPlaceSendsServedActionAndRefetches() async {
         let stub = StubDaemonClient()
         let f = FlagModel(id: "f1", rule: "sensitive-read-then-connect", severity: 3, ts: "", pid: 1,
-                          agent: "cursor", evidence: [])
+                          agent: "grok-build", evidence: [])
         stub.flags = [f]
         let state = connectedState(stub)
         state.seedFlagsForTesting([f])
@@ -178,7 +178,7 @@ final class PopoverGlanceTests: XCTestCase {
     func testPerformInPlacePartialFailureKeepsButtonDisabled() async {
         let stub = StubDaemonClient()
         let f = FlagModel(id: "f1", rule: "sensitive-read-then-connect", severity: 3, ts: "", pid: 1,
-                          agent: "cursor", evidence: [])
+                          agent: "grok-build", evidence: [])
         stub.flags = [f]
         stub.acknowledgeError = DaemonClientError.transport("daemon restarting")
         let state = connectedState(stub)
@@ -197,7 +197,7 @@ final class PopoverGlanceTests: XCTestCase {
         let stub = StubDaemonClient()
         stub.performError = DaemonClientError.http(500)
         let state = connectedState(stub)
-        let f = FlagModel(id: "f1", rule: "r", severity: 3, ts: "", pid: 1, agent: "cursor", evidence: [])
+        let f = FlagModel(id: "f1", rule: "r", severity: 3, ts: "", pid: 1, agent: "grok-build", evidence: [])
         await state.performInPlace(allowHost, on: f)
         XCTAssertEqual(state.inPlaceAction?.phase, .failed("daemon answered HTTP 500"))
         XCTAssertTrue(stub.performed.isEmpty)
@@ -210,7 +210,7 @@ final class PopoverGlanceTests: XCTestCase {
             recommendationID: nil, reason: "The proxy rejected this request before forwarding.",
             limits: ["Earlier exposure is not verified."], advice: nil)
         let acted = FlagModel(id: "acted", rule: "proxy-secret-leak", severity: 3, ts: "", pid: 1,
-            agent: "cursor", evidence: [], sessionId: "original-session", title: "Recorded payload finding",
+            agent: "grok-build", evidence: [], sessionId: "original-session", title: "Recorded payload finding",
             explain: FlagExplain(what: "Recorded attempt", disposition: FlagDisposition(state: "critical", text: "Urgent", why: ""),
                 actions: [allowHost], assessment: assessment))
         let next = FlagModel(id: "next", rule: "keychain-access", severity: 3, ts: "", pid: 2, agent: "codex", evidence: [])
@@ -226,7 +226,7 @@ final class PopoverGlanceTests: XCTestCase {
         XCTAssertEqual(result.flagID, "acted")
         XCTAssertEqual(result.sessionID, "original-session")
         XCTAssertEqual(result.findingTitle, "Recorded payload finding")
-        XCTAssertEqual(result.actionLabel, "Allow api.example.com for cursor")
+        XCTAssertEqual(result.actionLabel, "Allow api.example.com for grok-build")
         XCTAssertTrue(result.evidenceLines.contains { $0.contains("Transmission attempt") && $0.contains("Blocked before forwarding") })
         XCTAssertTrue(result.evidenceLines.contains("Earlier exposure is not verified."))
         XCTAssertEqual(state.inPlaceAction?.assessment, assessment, "refresh must not replace the evidence captured for the action")
@@ -236,7 +236,7 @@ final class PopoverGlanceTests: XCTestCase {
         XCTAssertEqual(view.actionResultModel?.flagID, "acted", "an empty queue must not erase the result")
         state.seedFlagsForTesting([acted])
         XCTAssertTrue(view.actionResultModel?.evidenceLines.isEmpty ?? false, "identical evidence already visible in the hero should not be repeated")
-        state.seedFlagsForTesting([FlagModel(id: "acted", rule: "proxy-secret-leak", severity: 3, ts: "", pid: 1, agent: "cursor", evidence: [])])
+        state.seedFlagsForTesting([FlagModel(id: "acted", rule: "proxy-secret-leak", severity: 3, ts: "", pid: 1, agent: "grok-build", evidence: [])])
         XCTAssertFalse(view.actionResultModel?.evidenceLines.isEmpty ?? true, "missing current evidence must not erase the captured assessment")
     }
 
@@ -244,7 +244,7 @@ final class PopoverGlanceTests: XCTestCase {
         let stub = StubDaemonClient()
         stub.acknowledgeError = DaemonClientError.transport("daemon restarting")
         let state = connectedState(stub)
-        let flag = FlagModel(id: "pending", rule: "sensitive-read-then-connect", severity: 3, ts: "", pid: 1, agent: "cursor", evidence: [])
+        let flag = FlagModel(id: "pending", rule: "sensitive-read-then-connect", severity: 3, ts: "", pid: 1, agent: "grok-build", evidence: [])
         await state.performInPlace(allowHost, on: flag)
         XCTAssertEqual(ConsoleView(state: state).actionResultModel?.heading, "Action applied; review unconfirmed")
         state.dismissInPlaceResult()
@@ -260,10 +260,10 @@ final class PopoverGlanceTests: XCTestCase {
         let stub = StubDaemonClient()
         stub.performError = DaemonClientError.http(500)
         let state = connectedState(stub)
-        let flag = FlagModel(id: "failed", rule: "keychain-access", severity: 3, ts: "", pid: 1, agent: "cursor", evidence: [])
+        let flag = FlagModel(id: "failed", rule: "keychain-access", severity: 3, ts: "", pid: 1, agent: "grok-build", evidence: [])
         await state.performInPlace(allowHost, on: flag)
         XCTAssertEqual(ConsoleView(state: state).actionResultModel?.heading, "Action not confirmed")
-        XCTAssertEqual(ConsoleView(state: state).actionResultModel?.actionLabel, "Allow api.example.com for cursor")
+        XCTAssertEqual(ConsoleView(state: state).actionResultModel?.actionLabel, "Allow api.example.com for grok-build")
         state.dismissInPlaceResult()
         stub.performError = nil
         await state.performInPlace(allowHost, on: flag)
@@ -274,13 +274,13 @@ final class PopoverGlanceTests: XCTestCase {
     func testActionResultUsesOnlyMatchingPostureEvidence() async throws {
         let stub = StubDaemonClient()
         let state = connectedState(stub)
-        let flag = FlagModel(id: "acted", rule: "proxy-secret-leak", severity: 3, ts: "", pid: 1, agent: "cursor", evidence: [])
+        let flag = FlagModel(id: "acted", rule: "proxy-secret-leak", severity: 3, ts: "", pid: 1, agent: "grok-build", evidence: [])
         let raw = #"{"state":"critical","needs_you":1,"summary":"Unknown","connected":true,"items":[{"kind":"flag","id":"acted","title":"Recorded finding","severity":3,"assessment":{"evidence_basis":[],"risk":"unknown","control":"unknown","residual_risk":"unknown","review_state":"unreviewed","reason":"Exposure and control outcome are unknown.","limits":[]}}]}"#
         state.seedPostureForTesting(try JSONDecoder().decode(PostureModel.self, from: Data(raw.utf8)))
         await state.performInPlace(allowHost, on: flag)
         XCTAssertEqual(state.inPlaceAction?.assessment?.risk, "unknown")
         XCTAssertTrue(ConsoleView(state: state).actionResultModel?.evidenceLines.contains { $0.contains("Control outcome unknown") } ?? false)
-        let other = FlagModel(id: "other", rule: "keychain-access", severity: 3, ts: "", pid: 1, agent: "cursor", evidence: [])
+        let other = FlagModel(id: "other", rule: "keychain-access", severity: 3, ts: "", pid: 1, agent: "grok-build", evidence: [])
         await state.performInPlace(allowHost, on: other)
         XCTAssertNil(state.inPlaceAction?.assessment, "another finding's assessment must not be attributed to this action")
     }
@@ -298,7 +298,7 @@ final class PopoverGlanceTests: XCTestCase {
             id: "dismiss", method: "POST", path: "/kill", body: ["flag_id": .string("f1")])))
         // Right method/path, missing required key: refused.
         XCTAssertThrowsError(try DaemonClient.validate(action(
-            id: "allow-host", method: "POST", path: "/allowlist", body: ["agent": .string("cursor")])))
+            id: "allow-host", method: "POST", path: "/allowlist", body: ["agent": .string("grok-build")])))
         // An id outside the served table: refused regardless of method/path.
         XCTAssertThrowsError(try DaemonClient.validate(action(
             id: "kill", method: "POST", path: "/kill", body: nil)))
@@ -306,10 +306,10 @@ final class PopoverGlanceTests: XCTestCase {
         // Each valid (id, method, path, body) pair: accepted.
         XCTAssertNoThrow(try DaemonClient.validate(action(
             id: "allow-host", method: "POST", path: "/allowlist",
-            body: ["agent": .string("cursor"), "host": .string("api.example.com")])))
+            body: ["agent": .string("grok-build"), "host": .string("api.example.com")])))
         XCTAssertNoThrow(try DaemonClient.validate(action(
             id: "allow-path", method: "POST", path: "/guard/path-allow",
-            body: ["agent": .string("cursor"), "rule_id": .string("env-files"), "path": .string("/p/.env")])))
+            body: ["agent": .string("grok-build"), "rule_id": .string("env-files"), "path": .string("/p/.env")])))
         XCTAssertNoThrow(try DaemonClient.validate(action(
             id: "mute-rule-host", method: "POST", path: "/mute",
             body: ["rule": .string("keychain-access"), "host": .string("h")])))

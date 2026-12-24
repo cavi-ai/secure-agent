@@ -151,7 +151,7 @@ not establish complete delivery or protection coverage. See the shared
 ### Installed-hook check: `POST /coverage/probe`
 
 Pinned UI/console mutation, unavailable to agent peers. Start with
-`{"harness":"claude"}` or `{"harness":"cursor"}`. The reply includes an
+`{"harness":"claude"}` or `{"harness":"grok-build"}` (legacy `{"harness":"cursor"}` is also accepted). The reply includes an
 ephemeral `id`, canonical installed `hook_path`, inert `path`, and
 `expires_at`. The UI invokes that hook with a `PreToolUse` Read payload for
 the supplied path and `secure_agent_probe` set to the ID. The hook uses
@@ -163,7 +163,7 @@ the hook exited successfully and returned the matching deny receipt. Use
 `passed:false` for a failed hook invocation. A claimed pass without a daemon
 receipt, expired challenge or wrong fixture returns 409; replay after
 completion returns 404. Missing installed dependencies return 503. Only
-Claude and Cursor are supported; other harnesses return 400.
+Claude and Grok Build (plus legacy Cursor) are supported; other harnesses return 400.
 
 The receipt contains `harness`, `hook_path`, `checked_at`, `state` and
 `detail`. `/status.coverage.probes` exposes these manual results separately
@@ -385,8 +385,8 @@ Host: unix
     "rule": "sensitive-read-then-connect",
     "severity": "high",
     "pid": 58210,
-    "process_name": "fake-cursor",
-    "details": "PID 58210 (fake-cursor) read sensitive file /Users/dev/project/.env and opened network connection to 192.168.1.50:443",
+    "process_name": "fake-grok-build",
+    "details": "PID 58210 (fake-grok-build) read sensitive file /Users/dev/project/.env and opened network connection to 192.168.1.50:443",
     "timestamp": "2026-08-12T19:42:00-04:00"
   }
 ]
@@ -445,7 +445,7 @@ Returns one flag (with `title` and `advisor`) plus `explain`, the daemon's plain
 | Field | Content |
 |---|---|
 | `what` | One sentence per rule; no pids; the destination's org over its address. `sensitive-read-then-connect` names the reading process before the agent when the read item's `exe` is not the agent itself (`gh (Claude) read …`). |
-| `subject` | The file from the first `read`/`keychain`/`transcript` item (or a `violation` carrying a path). `category`: `env_file`, `ssh_key`, `aws_credentials`, `keychain`, `keychain_system_trust`, `other_sensitive`, `transcript`. `owner_label`: `Claude skills (~/.claude/skills)`, `Claude Code config (~/.claude)`, `Cursor config`, `opencode config`, `repo <name>` (under the session workspace), `temp directory`, `home directory`, `system`. `display`: `~`-abbreviated, middle-truncated to 64 runes. |
+| `subject` | The file from the first `read`/`keychain`/`transcript` item (or a `violation` carrying a path). `category`: `env_file`, `ssh_key`, `aws_credentials`, `keychain`, `keychain_system_trust`, `other_sensitive`, `transcript`. `owner_label`: `Claude skills (~/.claude/skills)`, `Claude Code config (~/.claude)`, `Grok Build config`, `Cursor config`, `opencode config`, `repo <name>` (under the session workspace), `temp directory`, `home directory`, `system`. `display`: `~`-abbreviated, middle-truncated to 64 runes. |
 | `egress` | Every `connect` item, deduped by host:port, in evidence order. `org`/`name`/`kind` from the endpoint identity table. `allowlisted`: the host is approved for the flag's agent (exact or dot-suffix match). `gap_seconds`: connect time − read time (negative when the connection came first; `0` without a read item). |
 | `context` | The flag's session (harness, repo, branch, workspace), the same-session tool call nearest the read time within ±60 s (`tool`, `tool_status`, `tool_at`), and the nearest model call within ±60 s (`model`). Absent when the flag has no session. |
 | `disposition` | One verdict, in precedence order: `acknowledged` ("Reviewed") → `benign-likely` (advisor `benign` with confidence ≥ 0.85; "Likely benign (advisor N %)", `why` = the rationale's first sentence) → `critical` (severity ≥ 3, "Act now") → `warning` ("Needs a look"). `why` is otherwise the rule title, except `sensitive-read-then-connect` with a recorded reader: a neutral read/connection observation with configured credential destinations, an unconfigured credential-owner observation, `<org> owns <file>, but an agent tool read it into the model's context.`, or a different-process observation without asserting that bytes were transmitted (owners from the read item's `owners`). |
@@ -1183,7 +1183,7 @@ GET /worktrees
 GET /worktrees?refresh=1
 ```
 
-Repositories come from four sources: absolute session workspaces, the worktree directories agent apps use (`~/.codex/worktrees/*/*`, `~/.cursor/worktrees/*/*`, `~/.claude/worktrees/*`, `~/conductor/workspaces/*/*`), `worktrees.roots` in the config (searched to depth 3), and the saved list (`POST /worktrees/repos`). Each repository's worktrees come from `git worktree list`; each repository's `.worktrees`, `worktrees`, `.claude/worktrees`, `.claude/.worktrees`, `.codex/worktrees` and `.cursor/worktrees` directories are also read for worktrees git no longer knows (`orphan`). Found repositories are saved.
+Repositories come from four sources: absolute session workspaces, the worktree directories agent apps use (`~/.codex/worktrees/*/*`, `~/.grok/build-desktop/worktrees/*/*`, `~/.grok/worktrees/*/*`, legacy `~/.cursor/worktrees/*/*`, `~/.claude/worktrees/*`, `~/conductor/workspaces/*/*`), `worktrees.roots` in the config (searched to depth 3), and the saved list (`POST /worktrees/repos`). Each repository's worktrees come from `git worktree list`; each repository's `.worktrees`, `worktrees`, `.claude/worktrees`, `.claude/.worktrees`, `.codex/worktrees`, `.grok/worktrees`, and `.cursor/worktrees` directories are also read for worktrees git no longer knows (`orphan`). Found repositories are saved.
 
 The scan runs `git` read-only: `GIT_OPTIONAL_LOCKS=0` (no index refresh), `core.fsmonitor=false`, no fetch, no network, no object writes. A GET answers from the last scan at any age (`cached: true`); a scan runs only on `refresh=1` or when no scan is saved. Removing, trashing or pruning a worktree and hiding a repository drop those rows from the saved scan, which keeps its time; adding a repository, reconnecting an orphan or changing the `worktrees:` options drops the saved scan, so the next GET scans once. The last scan and the measured sizes are saved in the store, so a restarted daemon answers from them at once (a scan saved under other `worktrees:` options is not used). `refresh=1` rescans and waits, unless the last scan is under 30 seconds old.
 
@@ -1513,9 +1513,9 @@ GET /egress/uninspected?hours=24&limit=200
 
 ```json
 [
-  {"agent": "cursor", "host": "registry.npmjs.org", "count": 14,
+  {"agent": "grok-build", "host": "registry.npmjs.org", "count": 14,
    "first_seen": "2026-09-14T10:00:00Z", "last_seen": "2026-09-15T10:00:00Z",
-   "session_id": "sess-cursor-2",
+   "session_id": "sess-grok-build-2",
    "identity": {"kind": "hostname", "name": "registry.npmjs.org", "org": "npm registry", "class": "vendor"},
    "assessment": "benign", "rationale": "npm registry is routine for JS projects"},
   {"agent": "openclaw", "host": "2607:6bc0::10", "count": 94,
@@ -1533,7 +1533,7 @@ GET /egress/uninspected?hours=24&limit=200
 - `session_id` — most recent session that reached the host, omitted when none.
 - `infra` — set only for CDN/cloud carriers (Cloudflare, Google, GitHub, PTR-classified).
 - `identity.org` can be set without `infra`.
-- `agent_kind` — `"infra"` when `agent` is an infra family (`cursor-ide`, `claude-desktop`, `ollama`, `lm-studio`, or any `kind: infra` entry in `agents:`); omitted for agents. Infra rows are never `/snapshot` suggestions.
+- `agent_kind` — `"infra"` when `agent` is an infra family (`grok-build-ide`, legacy `cursor-ide`, `claude-desktop`, `ollama`, `lm-studio`, or any `kind: infra` entry in `agents:`); omitted for agents. Infra rows are never `/snapshot` suggestions.
 
 `hours` (1–168, default 24) windows the list by last-seen; out-of-range
 values fall back to 24. Sorted most-frequent first; `assessment`/`rationale`

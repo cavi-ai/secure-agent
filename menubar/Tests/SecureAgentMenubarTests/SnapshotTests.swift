@@ -83,11 +83,11 @@ final class SnapshotTests: XCTestCase {
         NSApp.finishLaunching()
         NSApp.activate(ignoringOtherApps: true)
         defer { NSApp.setActivationPolicy(priorPolicy) }
-        let raw = #"{"id":"action-finding","rule":"sensitive-read-then-connect","severity":3,"ts":"","pid":901,"agent":"cursor","session_id":"action-session","evidence":[],"title":"Sensitive file became model-visible","explain":{"what":"A model-visible file read","disposition":{"state":"critical","text":"Urgent review","why":""},"actions":[],"assessment":{"evidence_basis":["model-visible-read"],"risk":"critical","control":"unknown","residual_risk":"model-exposure","review_state":"unreviewed","reason":"A sensitive file became model-visible.","limits":["Delivery is not established."]}}}"#
+        let raw = #"{"id":"action-finding","rule":"sensitive-read-then-connect","severity":3,"ts":"","pid":901,"agent":"grok-build","session_id":"action-session","evidence":[],"title":"Sensitive file became model-visible","explain":{"what":"A model-visible file read","disposition":{"state":"critical","text":"Urgent review","why":""},"actions":[],"assessment":{"evidence_basis":["model-visible-read"],"risk":"critical","control":"unknown","residual_risk":"model-exposure","review_state":"unreviewed","reason":"A sensitive file became model-visible.","limits":["Delivery is not established."]}}}"#
         let flag = try JSONDecoder().decode(FlagModel.self, from: Data(raw.utf8))
-        let action = FlagExplainAction(id: "allow-host", label: "Allow api.example.com for cursor",
+        let action = FlagExplainAction(id: "allow-host", label: "Allow api.example.com for grok-build",
             consequence: "Mark future traffic to this host as expected.", method: "POST", path: "/allowlist",
-            body: ["agent": .string("cursor"), "host": .string("api.example.com")])
+            body: ["agent": .string("grok-build"), "host": .string("api.example.com")])
         for (name, heading) in [("applied", "Action applied"), ("partial", "Action applied; review unconfirmed"), ("failed", "Action not confirmed")] {
             let stub = StubDaemonClient()
             stub.flags = [flag]

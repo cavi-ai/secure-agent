@@ -110,10 +110,11 @@ The repository includes test suites across Go, Python, Swift, and end-to-end she
 # 1. Run Go daemon unit & integration tests
 go test ./...
 
-# 2. Run Python plugin hook test suites (including Cursor protocol)
+# 2. Run Python plugin hook test suites (including Grok Build and legacy Cursor protocol)
 python3 plugin/hooks/test_secret_guard.py
 python3 plugin/hooks/test_injection_scan.py
 python3 plugin/hooks/test_activity_log.py
+python3 -m unittest discover -s plugin/hooks -p 'test_grok_build_hooks.py'
 python3 plugin/hooks/test_cursor_hooks.py
 python3 packaging/test/agent_scenarios.py  # score guard replies and local agent tool schemas against the recorded bar (needs Go)
 
@@ -247,4 +248,4 @@ secure-agent/
 ./plugin/install.sh
 ```
 
-This links Python scripts from `plugin/hooks/` into `~/.claude/hooks/` and `~/.cursor/hooks/`. It does **not** register them in Claude's `settings.json` or Cursor's `hooks.json`; symlinks alone do not activate hook invocation. The packaged app's Setup installs and registers the selected harness's hooks while preserving existing user hooks. Keep the source checkout available while using development symlinks.
+This links Python scripts from `plugin/hooks/` into `~/.claude/hooks/` and `~/.config/secure-agent/hooks/grok-build/`. It does **not** register them in Claude's `settings.json` or Grok Build's `~/.grok/hooks/secure-agent.json`; symlinks alone do not activate hook invocation. The packaged app's Setup installs and registers the selected harness's hooks while preserving existing user hooks. Keep the source checkout available while using development symlinks.

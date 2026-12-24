@@ -5,7 +5,7 @@ final class ConfigDocumentTests: XCTestCase {
     // MARK: one test per edit the menu bar makes
 
     func testDisabledAgentsListReplacedInPlace() throws {
-        let yaml = "# daemon config\nfirewall:\n  mode: monitor # keep\n\ndisabled_agents:\n  - cursor # old\n  # note\n  - codex\nother: 1\n"
+        let yaml = "# daemon config\nfirewall:\n  mode: monitor # keep\n\ndisabled_agents:\n  - grok-build # old\n  # note\n  - codex\nother: 1\n"
         let out = try ConfigDocument(yaml).settingList("disabled_agents", to: ["ollama", "lm-studio"]).text
         XCTAssertEqual(out, "# daemon config\nfirewall:\n  mode: monitor # keep\n\ndisabled_agents:\n  - ollama\n  - lm-studio\nother: 1\n")
         XCTAssertEqual(try ConfigDocument(out).list("disabled_agents"), ["ollama", "lm-studio"])
@@ -18,7 +18,7 @@ final class ConfigDocumentTests: XCTestCase {
     }
 
     func testDisabledAgentsRemovedWithItsItems() throws {
-        let yaml = "# daemon config\ndisabled_agents:\n  - cursor\n  - codex\nfirewall:\n  mode: monitor\n"
+        let yaml = "# daemon config\ndisabled_agents:\n  - grok-build\n  - codex\nfirewall:\n  mode: monitor\n"
         XCTAssertEqual(try ConfigDocument(yaml).removing("disabled_agents").text, "# daemon config\nfirewall:\n  mode: monitor\n")
         XCTAssertEqual(try ConfigDocument(yaml).removing("missing").text, yaml)
     }
