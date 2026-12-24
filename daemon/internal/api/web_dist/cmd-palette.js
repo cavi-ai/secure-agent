@@ -185,6 +185,7 @@ function createCommandPalette({ getCommands = () => [], onClose } = {}) {
     });
 
     input.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (!filtered.length) return;

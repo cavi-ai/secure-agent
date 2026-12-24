@@ -174,6 +174,13 @@ test('command palette keyboard navigation cycles options, Enter runs and closes,
   h.doc.activeElement = h.trigger;
   h.palette.open(h.trigger);
 
+  for (const key of ['ArrowUp', 'ArrowDown', 'Enter', 'Escape']) {
+    assert.equal(h.input.dispatch('keydown', { key, isComposing: true }).defaultPrevented, false);
+  }
+  assert.equal(h.input.getAttribute('aria-activedescendant'), 'cmd-opt-0');
+  assert.equal(h.dialog.open, true);
+  assert.deepEqual(ran, []);
+
   h.input.dispatch('keydown', { key: 'ArrowUp' });
   assert.equal(h.input.getAttribute('aria-activedescendant'), 'cmd-opt-2');
   assert.equal(h.getOptions()[2].getAttribute('aria-selected'), 'true');
@@ -307,7 +314,7 @@ test('sidebar live agents quick-list caps at 6, hides when empty, excludes ended
   const fnSlice = app.slice(start, end);
 
   const section = { hidden: true };
-  const list = { innerHTML: '' };
+  const list = { innerHTML: '', contains: () => false };
   const doc = { getElementById: (id) => id === 'sidebar-agents' ? section : id === 'sidebar-agents-list' ? list : null };
   const telemetryData = { sessions: [] };
   const ctx = vm.createContext({
@@ -317,6 +324,7 @@ test('sidebar live agents quick-list caps at 6, hides when empty, excludes ended
     recentWorkActivity: (s) => ({ ms: Date.parse(s.last_seen_at || '') || 0 }),
   });
   vm.runInContext(readWeb('lib.js'), ctx);
+  ctx.patchList = (container, items, opts) => { container.innerHTML = items.map(opts.html).join(''); };
   vm.runInContext(fnSlice + '\nthis.renderSidebarAgents = renderSidebarAgents;', ctx);
 
   ctx.renderSidebarAgents();
@@ -386,6 +394,8 @@ test('notification popover ring buffer records up to 20 newest-first, clears unr
   assert.ok(list.innerHTML.indexOf('msg-25') < list.innerHTML.indexOf('msg-6'));
   assert.doesNotMatch(list.innerHTML, />msg-5</);
   assert.match(list.innerHTML, /notify-pop-danger/);
+  ctx.recordNotification('Incomplete identity', 'warn');
+  assert.match(list.innerHTML, /^<li class="notify-pop-item notify-pop-warning"><span class="notify-pop-msg">Incomplete identity<\/span>/);
 
   // Opening popover marks read
   isOpen = true;

@@ -31,6 +31,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // A rejected credential pauses the existing view. A tab without a
   // credential at boot has no cached data to display.
   function showSessionEnded() {
+    window.cmdPalette?.close();
     const cached = booted;
     document.body.classList.add(cached ? 'is-paused' : 'is-ended');
     const ended = document.getElementById('session-ended');
@@ -937,17 +938,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const list = document.getElementById('sidebar-agents-list');
     if (!section || !list) return;
     const live = liveSidebarSessions(6);
+    const focused = document.activeElement;
+    const focusedId = list.contains(focused) ? focused.dataset.sessionId : null;
     section.hidden = live.length === 0;
-    if (!live.length) {
-      list.innerHTML = '';
-      return;
+    patchList(list, live, {
+      key: s => s.id,
+      html: s => {
+        const name = sessionTitle(s);
+        const state = s.status === 'idle' ? 'idle' : 'active';
+        const meta = harnessMeta(s.harness).label;
+        return html`<li><button type="button" class="sidebar-agent-row" data-action="goto-session" data-session-id="${s.id}" title="${name} · ${meta} (${state})"><span class="sidebar-agent-dot" data-state="${state}" aria-hidden="true"></span><span class="sidebar-agent-name">${name}</span><span class="sidebar-agent-meta">${meta}</span></button></li>`;
+      },
+    });
+    if (focusedId && document.activeElement !== focused) {
+      [...list.querySelectorAll('.sidebar-agent-row')].find(row => row.dataset.sessionId === focusedId)
+        ?.focus({ preventScroll: true });
     }
-    list.innerHTML = live.map(s => {
-      const name = sessionTitle(s);
-      const state = s.status === 'idle' ? 'idle' : 'active';
-      const meta = harnessMeta(s.harness).label;
-      return html`<li><button type="button" class="sidebar-agent-row" data-action="goto-session" data-session-id="${s.id}" title="${name} · ${meta} (${state})"><span class="sidebar-agent-dot" data-state="${state}" aria-hidden="true"></span><span class="sidebar-agent-name">${name}</span><span class="sidebar-agent-meta">${meta}</span></button></li>`;
-    }).join('');
   }
 
   function currentThemeMode() {
@@ -978,11 +984,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function buildPaletteCommands() {
     const tabs = [
-      { id: 'tab:home', label: 'Live', group: 'Navigation', meta: 'Tab', keywords: 'overview home attention queue', run: () => switchTab('home') },
-      { id: 'tab:sessions', label: 'Sessions', group: 'Navigation', meta: 'Tab', keywords: 'agents processes events', run: () => switchTab('sessions') },
-      { id: 'tab:protection', label: 'Rules & Secrets', group: 'Navigation', meta: 'Tab', keywords: 'policy firewall sources traffic audit protection', run: () => switchTab('protection') },
-      { id: 'tab:models', label: 'Local Models', group: 'Navigation', meta: 'Tab', keywords: 'ollama mlx llama inference', run: () => switchTab('models') },
-      { id: 'tab:system', label: 'Clean', group: 'Navigation', meta: 'Tab', keywords: 'worktrees clutter disk system', run: () => switchTab('system') },
+      { id: 'tab:home', label: 'Live', group: 'Navigation', meta: 'Tab', keywords: 'overview home attention queue', run: () => activatePrimaryTab('home') },
+      { id: 'tab:sessions', label: 'Sessions', group: 'Navigation', meta: 'Tab', keywords: 'agents processes events', run: () => activatePrimaryTab('sessions') },
+      { id: 'tab:protection', label: 'Rules & Secrets', group: 'Navigation', meta: 'Tab', keywords: 'policy firewall sources traffic audit protection', run: () => activatePrimaryTab('protection') },
+      { id: 'tab:models', label: 'Local Models', group: 'Navigation', meta: 'Tab', keywords: 'ollama mlx llama inference', run: () => activatePrimaryTab('models') },
+      { id: 'tab:system', label: 'Clean', group: 'Navigation', meta: 'Tab', keywords: 'worktrees clutter disk system', run: () => activatePrimaryTab('system') },
     ];
     const agents = liveSidebarSessions(8).map(s => {
       const label = sessionTitle(s);
@@ -1518,12 +1524,14 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Grouped primary tabs reopen their last sub-view.
+  function activatePrimaryTab(tab) {
+    if (tab === 'home' && window.SA?.recentWorkReturn) { window.returnToRecentWork(); return; }
+    window.SA?.clearRecentWorkReturn?.();
+    const sub = { sessions: activeSub, protection: activeProtection, system: activeSystemSub }[tab];
+    switchTab(sub ? `${tab}/${sub}` : tab);
+  }
   document.querySelectorAll('.tab-btn').forEach(b =>
-    b.addEventListener('click', () => {
-      if (b.dataset.tab === 'home' && window.SA?.recentWorkReturn) { window.returnToRecentWork(); return; }
-      window.SA?.clearRecentWorkReturn?.();
-      switchTab(b.dataset.tab === 'sessions' ? 'sessions/' + activeSub : b.dataset.tab === 'protection' ? 'protection/' + activeProtection : b.dataset.tab === 'system' ? 'system/' + activeSystemSub : b.dataset.tab);
-    }));
+    b.addEventListener('click', () => activatePrimaryTab(b.dataset.tab)));
   document.querySelectorAll('.tab-btn').forEach(button => button.addEventListener('keydown', e => {
     const tabs = [...document.querySelectorAll('.tab-btn')];
     const current = tabs.indexOf(document.activeElement);
@@ -3683,7 +3691,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function renderNotifyLog() {
     const list = document.getElementById('notify-pop-list');
     const dot = document.getElementById('notify-dot');
-    if (dot) dot.hidden = notifyUnread === 0;
+    const hasUnread = notifyUnread > 0;
+    if (dot) dot.hidden = !hasUnread;
+    document.getElementById('btn-notify')?.setAttribute('aria-label', hasUnread ? 'Notifications (unread)' : 'Notifications');
     if (!list) return;
     if (!notifyLog.length) {
       list.innerHTML = '<li class="notify-pop-empty">No recent notifications</li>';
@@ -3698,7 +3708,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const text = String(msg || '').trim();
     if (!text) return;
     const kind = type === 'danger' || type === 'error' ? 'danger'
-      : type === 'warning' ? 'warning'
+      : type === 'warn' || type === 'warning' ? 'warning'
       : type === 'success' ? 'success'
       : 'info';
     notifyLog.unshift({ msg: text, kind, ts: Date.now() });

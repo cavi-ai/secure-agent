@@ -3498,8 +3498,11 @@ button.rc-col:hover .rc-seg-freed { background: var(--brand-2); }
 }
 .search-kbd:hover { background: var(--bg-3); border-color: var(--line-2); color: var(--tx-1); }
 .search-kbd:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-@media (max-width: 540px) {
-  .search-kbd { display: none; }
+.search-kbd-label { display: none; }
+@media (max-width: 719px) {
+  .search-kbd { min-height: 44px; padding-inline: 10px; font-family: var(--font); }
+  .search-kbd-shortcut { display: none; }
+  .search-kbd-label { display: inline; }
 }
 
 .cmd-palette {
