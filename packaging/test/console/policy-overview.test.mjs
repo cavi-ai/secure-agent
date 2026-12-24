@@ -64,9 +64,24 @@ test('renderPolicyOverview shows em-dash for unloaded policy lists and warn for 
   );
   ctx.renderPolicyOverview();
   assert.deepEqual(parseTiles(el.innerHTML), [
-    { state: '', label: 'Network', value: '0 expected', sub: '0 uninspected · 0 allowed' },
+    { state: '', label: 'Network', value: '0 expected', sub: '0 uninspected · — allowed' },
     { state: '', label: 'Files &amp; permissions', value: '—', sub: '— file exceptions' },
     { state: 'warn', label: 'Secrets &amp; firewall', value: 'Monitor', sub: '1 rules' },
     { state: '', label: 'Exceptions', value: '—', sub: '— guard · — muted · — reads' },
   ]);
+});
+
+test('renderPolicyOverview distinguishes partial reports from loaded empty reports', () => {
+  const policyState = { guardRules: [], mutes: null, expected: [{ id: 'e1' }] };
+  const { ctx, el } = loadOverview(policyState, { allowlist: [] });
+  ctx.renderPolicyOverview();
+  let [network, , , exceptions] = parseTiles(el.innerHTML);
+  assert.equal(network.sub, '0 uninspected · 0 allowed');
+  assert.equal(exceptions.value, '—');
+  assert.equal(exceptions.sub, '0 guard · — muted · 1 reads');
+
+  Object.assign(policyState, { mutes: [], expected: [] });
+  ctx.renderPolicyOverview();
+  exceptions = parseTiles(el.innerHTML)[3];
+  assert.equal(exceptions.value, '0');
 });

@@ -419,8 +419,14 @@ test('sizes: row label, lower bound, repo groups biggest first', () => {
   const row = worktreeRowHTML({ ...rep.repos[0].worktrees[1], size_bytes: 1610612736 }, rep.repos[0]);
   assert.ok(row.includes('<span class="wt-size">1.5 GB</span>'));
   assert.ok(!row.includes('wt-measuring') && !row.includes('wt-spinner'));
-  const measuringRow = worktreeRowHTML({ ...rep.repos[0].worktrees[1], size_bytes: undefined }, rep.repos[0]);
-  assert.ok(measuringRow.includes('<span class="wt-size wt-measuring"><span class="wt-spinner" aria-hidden="true"></span>Measuring…</span>'));
+  const pending = { ...rep.repos[0].worktrees[1], size_bytes: undefined };
+  const prunable = { ...pending, path: pending.path + '-gone', state: 'prune' };
+  const repo = { ...rep.repos[0], worktrees: [pending, prunable] };
+  const lanes = [{ repo, rows: repo.worktrees }];
+  const measuring = worktreeLanesHTML(lanes, { repos: [repo], sizing: true });
+  assert.equal(measuring.match(/class="wt-spinner"/g)?.length, 1);
+  assert.match(measuring, /wt-row wt-prune[^]*?<span class="wt-size">Size unavailable<\/span>/);
+  assert.doesNotMatch(worktreeLanesHTML(lanes, { repos: [repo] }), /wt-spinner/);
 });
 
 const clutterReport = () => ({
@@ -830,7 +836,7 @@ test('worktreeErrorsHTML renders actionable orphan cleanup and hide controls for
   assert.match(html, /<li>unrelated scan note<\/li>/);
 });
 
-test('renderClutter: hides breakdown for < 2 categories and omits duplicate cl-legend for 2+ categories', () => {
+test('renderClutter: the visible category pills key the displayed segments', () => {
   const el = () => ({ innerHTML: '', textContent: '', hidden: false, querySelectorAll: () => [] });
   const els = { 'clutter-container': el(), 'clutter-pills': el(), 'clutter-summary': el(), 'clutter-breakdown': el() };
   ctx.document = { getElementById: id => els[id] || null };
@@ -848,12 +854,16 @@ test('renderClutter: hides breakdown for < 2 categories and omits duplicate cl-l
   ctx.renderClutter();
   assert.equal(els['clutter-breakdown'].hidden, true);
   assert.equal(els['clutter-breakdown'].innerHTML, '');
+  assert.doesNotMatch(els['clutter-pills'].innerHTML, /cl-swatch/);
   assert.match(els['clutter-container'].innerHTML, /class="cl-size-bar"/);
 
   ctx.window.SA.clutter.report = clutterReport();
+  ctx.window.SA.clutter.report.kinds.unshift({ kind: 'quarantine', bytes: 0 });
   ctx.renderClutter();
   assert.equal(els['clutter-breakdown'].hidden, false);
   assert.match(els['clutter-breakdown'].innerHTML, /class="cl-bar"/);
-  assert.ok(!els['clutter-breakdown'].innerHTML.includes('cl-legend'));
+  assert.match(els['clutter-breakdown'].innerHTML, /cl-seg-2[^>]+title="Tool caches:/);
+  assert.match(els['clutter-pills'].innerHTML, /data-kind="tool-cache"[^>]+><span class="cl-swatch cl-seg-2" aria-hidden="true"><\/span>Tool caches/);
+  assert.doesNotMatch(els['clutter-pills'].innerHTML, /data-kind="quarantine"[^>]+><span/);
   assert.match(els['clutter-container'].innerHTML, /class="cl-size-bar"/);
 });

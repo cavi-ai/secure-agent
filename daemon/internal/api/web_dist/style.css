@@ -1329,7 +1329,8 @@ body:has(#tab-system:not([hidden]) .system-subview:not([hidden]) .wt-selection) 
   .toasts:not(:popover-open) { display: none; }
 }
 @media (max-width: 720px) {
-  #toast-container { inset: auto var(--sp-3) var(--sp-3) var(--sp-3); max-width: none; }
+  .toasts { inset: auto var(--sp-3) var(--sp-3) var(--sp-3); max-width: none; }
+  .drawer:not([hidden]) ~ .toasts { inset-inline: var(--sp-3); }
 }
 .toast {
   min-width: min(240px, calc(100vw - 44px)); max-width: min(360px, calc(100vw - 44px));
@@ -1972,6 +1973,8 @@ button.fact:hover { background: var(--bg-3); border-color: var(--brand); }
 .egress-episode:last-child { margin-bottom: 0; }
 .egress-episode-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
 .egress-episode-title { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.egress-episode-title .harness-chip { max-width: 100%; }
+.egress-episode-title .harness-label { white-space: normal; overflow-wrap: anywhere; }
 .egress-episode-head strong { font-size: var(--fs-body); font-weight: 650; color: var(--tx-1); overflow-wrap: anywhere; }
 .egress-episode-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 0 1 auto; max-width: 100%; }
 .egress-ws { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: var(--r-sm); background: var(--bg-3); color: var(--tx-2); font-size: var(--fs-caption); font-weight: 500; max-width: 100%; overflow-wrap: anywhere; }
@@ -2577,6 +2580,9 @@ body:not(.home-page) #posture-banner { padding-block: 8px; }
   .sd-latest, .sd-back, .sm-earlier, .session-detail .link-btn, .session-context .btn, .session-detail-actions .btn, .sd-path { min-height: 44px; }
   .session-card .sc-kill { min-height: 44px; min-width: 44px; }
 }
+@media (max-width: 900px), (pointer: coarse) {
+  .session-detail [data-action="session-overview-retry"] { min-height: 44px; }
+}
 
 /* Timeline waterfall: one row per tool call, dots for everything else. */
 .wf { margin-top: 6px; }
@@ -2774,16 +2780,13 @@ button.spend-day:focus-visible { outline: 2px solid var(--brand); outline-offset
 .clutter-breakdown { margin: 0 16px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-1); }
 .clutter-breakdown[hidden] { display: none; }
 .cl-bar { display: flex; height: 8px; border-radius: var(--r-pill); overflow: hidden; background: var(--bg-3); border: 1px solid var(--line); }
-.cl-seg { display: block; height: 100%; }
+.cl-seg { display: block; min-width: 2px; height: 100%; }
 .cl-seg-0 { background: var(--brand); }
 .cl-seg-1 { background: var(--warn); }
 .cl-seg-2 { background: var(--info); }
 .cl-seg-3 { background: var(--ok); }
 .cl-seg-4 { background: var(--tx-3); }
-.cl-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: var(--fs-caption); color: var(--tx-2); }
-.cl-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.cl-legend i { display: inline-block; width: 9px; height: 9px; border-radius: var(--r-xs); }
-.cl-legend b { font: 600 var(--fs-caption)/1 var(--mono); color: var(--tx-1); font-variant-numeric: tabular-nums; }
+.cl-swatch { width: 9px; height: 9px; border-radius: var(--r-xs); flex: none; }
 .cl-size-bar { display: inline-flex; width: 52px; height: 5px; border-radius: var(--r-pill); background: var(--bg-3); border: 1px solid var(--line); overflow: hidden; flex: none; }
 .cl-size-bar i { display: block; height: 100%; border-radius: var(--r-pill); background: var(--warn); opacity: 0.85; }
 .wt-repo-path { font: 600 var(--fs-caption)/1.3 var(--mono); color: var(--tx-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
