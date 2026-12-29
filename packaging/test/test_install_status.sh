@@ -130,5 +130,57 @@ BODY="$(read_status_json "${SOCK}")"
 check "read_status_json reaches the fake daemon" '{"es_service": {"state": "running"}}' "${BODY}"
 check "es_service_state parses the real response" "running" "$(es_service_state "${BODY}")"
 
+# A running ES helper carrying an earlier nonzero exit settles to "running"
+# once the collector reports "collecting" within the startup window.
+kill "${SERVER_PID}" >/dev/null 2>&1 || true
+wait "${SERVER_PID}" >/dev/null 2>&1 || true
+rm -f "${SOCK}"
+cat > "${WORK}/fake_settling_server.py" <<'PYSRV'
+import http.server
+import socketserver
+import sys
+
+calls = 0
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        global calls
+        calls += 1
+        if calls == 1:
+            body = b'{"es_service": {"state": "running (last exit 1)"}}'
+        else:
+            body = b'{"es_service": {"state": "running (last exit 1)", "collector": {"state": "collecting"}}}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class UnixHTTPServer(socketserver.UnixStreamServer):
+    pass
+
+
+UnixHTTPServer.allow_reuse_address = True
+srv = UnixHTTPServer(sys.argv[1], Handler)
+srv.serve_forever()
+PYSRV
+python3 "${WORK}/fake_settling_server.py" "${SOCK}" > "${WORK}/settle.log" 2>&1 &
+SERVER_PID=$!
+for _ in $(seq 1 20); do
+  [[ -S "${SOCK}" ]] && break
+  sleep 0.1
+done
+if SETTLED="$(wait_for_status "${SOCK}" 10)"; then
+  check "wait_for_status settles running (last exit) to running once collecting" "running" "${SETTLED}"
+else
+  echo "not ok - wait_for_status settles running (last exit) to running once collecting"
+  fail=$((fail + 1))
+fi
+
 echo "${pass} passed, ${fail} failed"
 [[ "${fail}" -eq 0 ]]

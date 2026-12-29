@@ -66,16 +66,23 @@ resolve_socket_path() {
 # file alone proves nothing: the previous daemon's file stays in place until
 # the new daemon binds.
 wait_for_status() {
-  local path="$1" timeout="${2:-90}" waited=0 state=""
+  local path="$1" timeout="${2:-90}" waited=0 settle_waited=0 state=""
   while :; do
     if [[ -S "${path}" ]]; then
       state="$(es_service_state "$(read_status_json "${path}")")"
       if [[ -n "${state}" ]]; then
-        printf '%s\n' "${state}"
-        return 0
+        if [[ "${state}" != "running "* || "${settle_waited}" -ge 5 || "${waited}" -ge "${timeout}" ]]; then
+          printf '%s\n' "${state}"
+          return 0
+        fi
+        settle_waited=$(( settle_waited + 1 ))
       fi
     fi
     if (( waited >= timeout )); then
+      if [[ -n "${state}" ]]; then
+        printf '%s\n' "${state}"
+        return 0
+      fi
       return 1
     fi
     sleep 1
