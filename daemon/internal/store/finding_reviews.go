@@ -709,9 +709,13 @@ func (s *Store) DecideFindingReview(req model.ReviewDecisionRequest) (receipt mo
 func (s *Store) backfillFindingReviews() error {
 	var cursor int64
 	var allIDs []string
+	var firstErr error
 	for {
 		rows, err := s.db.Query(`SELECT rowid,id FROM flags WHERE rule='sensitive-read-then-connect' AND rowid>? ORDER BY rowid LIMIT 100`, cursor)
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		var ids []string
@@ -727,25 +731,38 @@ func (s *Store) backfillFindingReviews() error {
 		}
 		rows.Close()
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		if len(ids) == 0 {
 			s.mu.Lock()
 			s.syncLegacyReviewsLocked(allIDs)
+			s.noteWrite("finding reviews", firstErr)
 			s.mu.Unlock()
-			return nil
+			return firstErr
 		}
 		allIDs = append(allIDs, ids...)
 		list, err := json.Marshal(ids)
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		rows, err = s.db.Query(flagSelect+` WHERE id IN (SELECT value FROM json_each(?))`, string(list))
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		page, err := scanFlagsResult(rows)
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		byID := make(map[string]model.Flag, len(page))
@@ -760,12 +777,123 @@ func (s *Store) backfillFindingReviews() error {
 		}
 		s.mu.Lock()
 		_, err = s.observeFindingReviewsLocked(obs)
-		s.noteWrite("finding reviews", err)
+		if errors.Is(err, ErrReviewConflict) {
+			for _, o := range obs {
+				_, itemErr := s.observeFindingReviewsLocked([]reviewObservation{o})
+				if errors.Is(itemErr, ErrReviewConflict) {
+					healed, healErr := s.healUnreviewedSameProcessDriftLocked(o.flag, o.assessment)
+					if healErr != nil {
+						itemErr = healErr
+					} else if healed {
+						itemErr = nil
+					}
+				}
+				if itemErr != nil && firstErr == nil {
+					firstErr = itemErr
+				}
+			}
+			err = nil
+		}
 		s.mu.Unlock()
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 	}
+}
+
+// healUnreviewedSameProcessDriftLocked repairs a flag whose session_id was
+// previously overwritten by PutFlag without RekeySession when the prior review
+// has no decision or actions and both sessions represent the same OS process.
+func (s *Store) healUnreviewedSameProcessDriftLocked(f model.Flag, a model.FindingAssessment) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	var priorID string
+	if err := tx.QueryRow(`SELECT review_id FROM finding_review_members WHERE flag_id=?`, f.ID).Scan(&priorID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	prior, err := reviewFromRow(tx.QueryRow(`SELECT id,state,record_json FROM finding_reviews WHERE id=?`, priorID))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if prior.ReviewState != "unreviewed" || prior.Decision != nil {
+		return false, nil
+	}
+	var actions int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM finding_review_actions WHERE review_id=?`, priorID).Scan(&actions); err != nil {
+		return false, err
+	}
+	if actions != 0 {
+		return false, nil
+	}
+	if prior.Context.SessionID == "" || f.SessionID == "" || prior.Context.SessionID == f.SessionID {
+		return false, nil
+	}
+	reliable, err := reliableReviewSession(tx, f.SessionID)
+	if err != nil {
+		return false, err
+	}
+	c := model.ContextForReview(f, reliable)
+	if prior.Context.Rule != c.Rule ||
+		prior.Context.Workspace != c.Workspace ||
+		!slices.Equal(prior.Context.Readers, c.Readers) ||
+		!slices.Equal(prior.Context.Resources, c.Resources) ||
+		!slices.Equal(prior.Context.Destinations, c.Destinations) {
+		return false, nil
+	}
+	var oldHarness, oldStarted, newHarness, newStarted string
+	if err := tx.QueryRow(`SELECT COALESCE(harness,''),COALESCE(root_started_at,'') FROM sessions WHERE id=?`, prior.Context.SessionID).Scan(&oldHarness, &oldStarted); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := tx.QueryRow(`SELECT COALESCE(harness,''),COALESCE(root_started_at,'') FROM sessions WHERE id=?`, f.SessionID).Scan(&newHarness, &newStarted); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if oldHarness == "" || oldStarted == "" || oldHarness != newHarness || oldStarted != newStarted {
+		return false, nil
+	}
+	if _, err := tx.Exec(`DELETE FROM finding_review_members WHERE flag_id=?`, f.ID); err != nil {
+		return false, err
+	}
+	var remaining int
+	if err := tx.QueryRow(`SELECT COALESCE(SUM(count),0) FROM finding_review_members WHERE review_id=?`, priorID).Scan(&remaining); err != nil {
+		return false, err
+	}
+	if remaining == 0 {
+		if _, err := tx.Exec(`DELETE FROM finding_reviews WHERE id=?`, priorID); err != nil {
+			return false, err
+		}
+	} else {
+		prior.Count = remaining
+		if err := saveReview(tx, prior); err != nil {
+			return false, err
+		}
+	}
+	if _, err := observeReviewTx(tx, f, a); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	s.flagsChanged()
+	return true, nil
 }
 
 // Legacy clients still acknowledge source flags. Reflect a legacy receipt

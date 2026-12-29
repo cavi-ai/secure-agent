@@ -343,9 +343,7 @@ func Open(dbPath, jsonlPath string) (*Store, error) {
 	if mirror != nil && mirror.file == nil {
 		s.noteWrite("flag mirror", fmt.Errorf("mirror unavailable"))
 	}
-	if err := s.backfillFindingReviews(); err != nil {
-		s.noteWrite("finding reviews", err)
-	}
+	_ = s.backfillFindingReviews()
 	return s, nil
 }
 

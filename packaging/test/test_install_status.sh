@@ -34,6 +34,9 @@ check() {
 
 # --- es_service_state: fixture JSON ---
 check "es_service_state reads running" "running" "$(es_service_state '{"es_service":{"state":"running"}}')"
+check "es_service_state treats running with last exit as running when collecting" "running" "$(es_service_state '{"es_service":{"state":"running (last exit 1)","collector":{"state":"collecting"}}}')"
+check "es_service_state keeps last exit when collector is waiting" "running (last exit 1)" "$(es_service_state '{"es_service":{"state":"running (last exit 1)","collector":{"state":"waiting"}}}')"
+check "es_service_state keeps last exit when collector is absent" "running (last exit 1)" "$(es_service_state '{"es_service":{"state":"running (last exit 1)"}}')"
 check "es_service_state reads not-loaded" "not-loaded" "$(es_service_state '{"es_service":{"state":"not-loaded"}}')"
 check "es_service_state empty when field absent" "" "$(es_service_state '{"proxy_port":1}')"
 check "es_service_state empty on invalid JSON" "" "$(es_service_state 'not json')"

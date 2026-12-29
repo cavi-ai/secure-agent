@@ -76,6 +76,12 @@ func IsLoopbackEndpoint(endpoint string) bool {
 	return loopback.ValidEndpoint(endpoint)
 }
 
+// openAIBaseURL normalizes an endpoint so callers can pass either
+// http://127.0.0.1:8086 or http://127.0.0.1:8086/v1 without producing /v1/v1.
+func openAIBaseURL(endpoint string) string {
+	return strings.TrimSuffix(strings.TrimRight(endpoint, "/"), "/v1") + "/v1"
+}
+
 // chatRequest is the OpenAI-compatible chat-completions payload.
 type chatRequest struct {
 	Model    string        `json:"model"`

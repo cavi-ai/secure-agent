@@ -776,3 +776,86 @@ func TestAdvisorPromptsEscapeEvidenceBreakout(t *testing.T) {
 		assertTagContainment(t, cr.Messages[1].Content, "<incident>", "</incident>")
 	})
 }
+
+func TestOpenAIBaseURLNormalization(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"http://127.0.0.1:8086", "http://127.0.0.1:8086/v1"},
+		{"http://127.0.0.1:8086/", "http://127.0.0.1:8086/v1"},
+		{"http://127.0.0.1:8086/v1", "http://127.0.0.1:8086/v1"},
+		{"http://127.0.0.1:8086/v1/", "http://127.0.0.1:8086/v1"},
+	}
+	for _, tc := range cases {
+		if got := openAIBaseURL(tc.in); got != tc.want {
+			t.Errorf("openAIBaseURL(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestAdvisorAndClassifierAvoidDoubleV1Path(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"assessment\":\"benign\",\"confidence\":0.9,\"rationale\":\"ok\"}"}}]}`)
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"kev-latest"}]}`)
+		case "/v1/systemone":
+			_, _ = io.WriteString(w, `{"answers":{"context":{"type":"choice","choice":"likely_removable","confidence":0.8,"probabilities":{"likely_removable":0.85,"needs_review":0.05,"deep_discussion":0.05,"unknown":0.05}}}}`)
+		default:
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	sub := New(Config{
+		Enabled:            true,
+		Endpoint:           srv.URL + "/v1",
+		Model:              "test-model",
+		Timeout:            2 * time.Second,
+		ClassifierEndpoint: srv.URL + "/v1",
+		ClassifierModel:    "kev-latest",
+	}, &memSink{rows: map[string]model.AdvisorVerdict{}})
+
+	if _, err := sub.TriageForTest(model.Flag{ID: "dv1", Rule: "r", Severity: 2, PID: 1, Agent: "a"}); err != nil {
+		t.Fatalf("TriageForTest with /v1 endpoint failed: %v", err)
+	}
+	ch := sub.ClassifierStatus(context.Background())
+	if ch.State != "connected" {
+		t.Fatalf("ClassifierStatus with /v1 endpoint = %+v, want connected", ch)
+	}
+	rd := sub.ClassifyDiscussion(context.Background(), "worktree", "state: safe")
+	if !rd.Available {
+		t.Fatalf("ClassifyDiscussion with /v1 endpoint = %+v, want available", rd)
+	}
+	if got := probeEndpoint(srv.URL+"/v1", ""); got == nil || len(got.Models) != 1 || got.Models[0] != "kev-latest" {
+		t.Fatalf("probeEndpoint with /v1 endpoint = %+v, want kev-latest", got)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, p := range paths {
+		if strings.Contains(p, "/v1/v1/") {
+			t.Fatalf("observed double /v1 path: %v", paths)
+		}
+	}
+	for _, want := range []string{"POST /v1/chat/completions", "GET /v1/models", "POST /v1/systemone"} {
+		found := false
+		for _, p := range paths {
+			if p == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("missing expected path %q in %v", want, paths)
+		}
+	}
+}

@@ -541,3 +541,135 @@ func TestReviewBackfillPreservesReportedLegacyClosure(t *testing.T) {
 		t.Fatalf("legacy closure lost or treated as remediation: %+v", r)
 	}
 }
+
+func TestPutFlagPreservesLinkedReviewSessionID(t *testing.T) {
+	s := reviewStore(t)
+	f := reviewFlag("linked")
+	if _, err := s.PutFlag(f); err != nil {
+		t.Fatal(err)
+	}
+	f.SessionID = "other-session"
+	if _, err := s.PutFlag(f); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.GetFlag("linked")
+	if err != nil || !found {
+		t.Fatalf("GetFlag(linked): found=%v err=%v", found, err)
+	}
+	if got.SessionID != "session" {
+		t.Fatalf("PutFlag overwrote linked review session_id: got %q, want %q", got.SessionID, "session")
+	}
+	// Updating a non-session column still preserves the linked session_id.
+	f.Severity = 3
+	if _, err := s.PutFlag(f); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err = s.GetFlag("linked")
+	if err != nil || !found || got.SessionID != "session" || got.Severity != 3 {
+		t.Fatalf("GetFlag(linked) after severity update = %+v found=%v err=%v", got, found, err)
+	}
+	if h := s.WriteHealth(); len(h.Active) > 0 || h.Failures != 0 {
+		t.Fatalf("unexpected write health error: %+v", h)
+	}
+}
+
+func TestReviewBackfillHealsUnreviewedSameProcessDrift(t *testing.T) {
+	s := reviewStore(t)
+	started := "2026-12-17T00:27:44.683471Z"
+	if err := s.UpsertSession(model.Session{ID: "proc-old", Harness: "openclaw", RootStartedAt: started, Confidence: model.ConfProcessTree}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertSession(model.Session{ID: "canon-new", Harness: "openclaw", RootStartedAt: started, Confidence: model.ConfTranscript}); err != nil {
+		t.Fatal(err)
+	}
+	drifted := reviewFlag("drifted")
+	drifted.SessionID = "proc-old"
+	if _, err := s.PutFlag(drifted); err != nil {
+		t.Fatal(err)
+	}
+	sibling := reviewFlag("sibling")
+	sibling.SessionID = "proc-old"
+	if _, err := s.PutFlag(sibling); err != nil {
+		t.Fatal(err)
+	}
+	oldReviewID, err := s.FindingReviewID("drifted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the legacy PutFlag overwrite that changed flags.session_id without RekeySession.
+	if _, err := s.db.Exec(`UPDATE flags SET session_id='canon-new' WHERE id='drifted'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.backfillFindingReviews(); err != nil {
+		t.Fatalf("backfillFindingReviews() = %v, want nil", err)
+	}
+	if h := s.WriteHealth(); h.Failures != 0 || len(h.Active) > 0 {
+		t.Fatalf("unexpected write health after heal: %+v", h)
+	}
+	newReviewID, err := s.FindingReviewID("drifted")
+	if err != nil || newReviewID == "" || newReviewID == oldReviewID {
+		t.Fatalf("healed review link = %q (old=%q) err=%v", newReviewID, oldReviewID, err)
+	}
+	oldRev, ok, err := s.GetFindingReview(oldReviewID)
+	if err != nil || !ok || oldRev.Count != 1 {
+		t.Fatalf("sibling review after heal = %+v ok=%v err=%v, want count=1", oldRev, ok, err)
+	}
+	newRev, ok, err := s.GetFindingReview(newReviewID)
+	if err != nil || !ok || newRev.Context.SessionID != "canon-new" || newRev.Count != 1 {
+		t.Fatalf("healed review = %+v ok=%v err=%v", newRev, ok, err)
+	}
+}
+
+func TestReviewBackfillRejectsDecidedOrDifferentProcessDriftAndContinues(t *testing.T) {
+	s := reviewStore(t)
+	if err := s.UpsertSession(model.Session{ID: "proc-a", Harness: "openclaw", RootStartedAt: "2026-12-17T00:00:00Z", Confidence: model.ConfProcessTree}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertSession(model.Session{ID: "proc-b", Harness: "openclaw", RootStartedAt: "2026-12-17T00:00:00Z", Confidence: model.ConfTranscript}); err != nil {
+		t.Fatal(err)
+	}
+	decided := reviewFlag("decided")
+	decided.SessionID = "proc-a"
+	if _, err := s.PutFlag(decided); err != nil {
+		t.Fatal(err)
+	}
+	decidedID, err := s.FindingReviewID("decided")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decidedRev, _, err := s.GetFindingReview(decidedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DecideFindingReview(model.ReviewDecisionRequest{ID: decidedID, Revision: decidedRev.Revision, Action: "acknowledge"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE flags SET session_id='proc-b' WHERE id='decided'`); err != nil {
+		t.Fatal(err)
+	}
+	// Insert unbackfilled valid flags in both the first page and a second page.
+	for i := range 105 {
+		vf := reviewFlag(fmt.Sprintf("valid-%03d", i))
+		vf.SessionID = "proc-b"
+		vf.Evidence[1].Label = fmt.Sprintf("203.0.113.%d:443", (i%200)+1)
+		insertReviewFlag(t, s, vf)
+	}
+	err = s.backfillFindingReviews()
+	if !errors.Is(err, ErrReviewConflict) {
+		t.Fatalf("backfillFindingReviews() = %v, want ErrReviewConflict", err)
+	}
+	if h := s.WriteHealth(); h.Failures != 1 || len(h.Active) != 1 || h.Active[0] != "finding reviews" {
+		t.Fatalf("WriteHealth() = %+v, want exactly 1 failure on finding reviews", h)
+	}
+	// Decided review must remain untouched.
+	var storedReviewID string
+	if err := s.db.QueryRow(`SELECT review_id FROM finding_review_members WHERE flag_id='decided'`).Scan(&storedReviewID); err != nil || storedReviewID != decidedID {
+		t.Fatalf("decided member moved: %q err=%v", storedReviewID, err)
+	}
+	// Valid flags across both pages must still be backfilled.
+	for _, id := range []string{"valid-000", "valid-104"} {
+		if rid, err := s.FindingReviewID(id); err != nil || rid == "" {
+			t.Fatalf("valid flag %s was not backfilled: rid=%q err=%v", id, rid, err)
+		}
+	}
+}

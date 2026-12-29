@@ -240,7 +240,7 @@ func probeEndpoint(endpoint, hint string) *DiscoveredServer {
 		return nil
 	}
 	client := loopback.Client(400 * time.Millisecond)
-	resp, err := client.Get(endpoint + "/v1/models")
+	resp, err := client.Get(openAIBaseURL(endpoint) + "/models")
 	if err != nil {
 		return nil
 	}

@@ -15,7 +15,12 @@ try:
 except ValueError:
     data = {}
 svc = data.get("es_service") or {}
-print(svc.get("state") or "")
+state = svc.get("state") or ""
+collector_state = (svc.get("collector") or {}).get("state") or ""
+if state.startswith("running ") and collector_state == "collecting":
+    print("running")
+else:
+    print(state)
 ' "${1:-}"
 }
 
