@@ -54,9 +54,13 @@ func (s *Store) PutFlag(fl model.Flag) (result WriteResult, err error) {
 		}
 		procJSON = sql.NullString{String: string(b), Valid: true}
 	}
+	var acknowledgedAt sql.NullString
+	if fl.Rule == "sensitive-read-then-connect" && fl.Acknowledged {
+		acknowledgedAt = sql.NullString{String: time.Now().UTC().Format(time.RFC3339Nano), Valid: true}
+	}
 
 	res, err := s.db.Exec(
-		`INSERT INTO flags (id, rule, severity, ts, pid, agent, session_id, workspace, evidence, process) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO flags (id, rule, severity, ts, pid, agent, session_id, workspace, evidence, process, acknowledged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET rule=excluded.rule, severity=excluded.severity, ts=excluded.ts, pid=excluded.pid, agent=excluded.agent,
 		   session_id=CASE WHEN flags.session_id != '' AND EXISTS(SELECT 1 FROM finding_review_members WHERE flag_id = flags.id) THEN flags.session_id ELSE excluded.session_id END,
 		   workspace=excluded.workspace, evidence=excluded.evidence, process=excluded.process
@@ -64,7 +68,7 @@ func (s *Store) PutFlag(fl model.Flag) (result WriteResult, err error) {
 		   IS NOT (excluded.rule, excluded.severity, excluded.ts, excluded.pid, excluded.agent,
 		     CASE WHEN flags.session_id != '' AND EXISTS(SELECT 1 FROM finding_review_members WHERE flag_id = flags.id) THEN flags.session_id ELSE excluded.session_id END,
 		     excluded.workspace, excluded.evidence, excluded.process)`,
-		fl.ID, fl.Rule, fl.Severity, tsStr, fl.PID, fl.Agent, fl.SessionID, fl.Workspace, string(evJSON), procJSON,
+		fl.ID, fl.Rule, fl.Severity, tsStr, fl.PID, fl.Agent, fl.SessionID, fl.Workspace, string(evJSON), procJSON, acknowledgedAt,
 	)
 	var n int64
 	if err == nil {

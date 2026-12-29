@@ -573,6 +573,28 @@ func TestPutFlagPreservesLinkedReviewSessionID(t *testing.T) {
 	}
 }
 
+func TestPutFlagPreservesPersistedAcknowledgementOnRewrite(t *testing.T) {
+	for _, acknowledged := range []bool{false, true} {
+		t.Run(fmt.Sprint(acknowledged), func(t *testing.T) {
+			s := reviewStore(t)
+			f := reviewFlag("source")
+			f.Acknowledged = acknowledged
+			if _, err := s.PutFlag(f); err != nil {
+				t.Fatal(err)
+			}
+			f.Acknowledged = !acknowledged
+			f.Severity--
+			if result, err := s.PutFlag(f); err != nil || !result.Changed {
+				t.Fatalf("rewrite = %+v, %v", result, err)
+			}
+			stored, found, err := s.GetFlag(f.ID)
+			if err != nil || !found || stored.Acknowledged != acknowledged {
+				t.Fatalf("stored acknowledgement = %v, found=%v, err=%v, want %v", stored.Acknowledged, found, err, acknowledged)
+			}
+		})
+	}
+}
+
 func TestReviewBackfillHealsUnreviewedSameProcessDrift(t *testing.T) {
 	s := reviewStore(t)
 	started := "2026-12-17T00:27:44.683471Z"
