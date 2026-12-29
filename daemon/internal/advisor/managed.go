@@ -186,13 +186,14 @@ func DiscoverServersWith(extraEndpoints []string) []DiscoveredServer {
 		if normalized == "" || !IsLoopbackEndpoint(normalized) {
 			return
 		}
-		if idx, ok := seen[normalized]; ok {
+		baseURL := openAIBaseURL(normalized)
+		if idx, ok := seen[baseURL]; ok {
 			if candidates[idx].hint == "" && hint != "" {
 				candidates[idx].hint = hint
 			}
 			return
 		}
-		seen[normalized] = len(candidates)
+		seen[baseURL] = len(candidates)
 		candidates = append(candidates, candidate{endpoint: normalized, hint: hint})
 	}
 	for _, ep := range extraEndpoints {
@@ -240,7 +241,8 @@ func probeEndpoint(endpoint, hint string) *DiscoveredServer {
 		return nil
 	}
 	client := loopback.Client(400 * time.Millisecond)
-	resp, err := client.Get(openAIBaseURL(endpoint) + "/models")
+	baseURL := openAIBaseURL(endpoint)
+	resp, err := client.Get(baseURL + "/models")
 	if err != nil {
 		return nil
 	}
@@ -276,7 +278,7 @@ func probeEndpoint(endpoint, hint string) *DiscoveredServer {
 	}
 	sort.Strings(models)
 	kind := "openai-compatible"
-	sizes := ollamaSizes(client, endpoint)
+	sizes := ollamaSizes(client, strings.TrimSuffix(baseURL, "/v1"))
 	lowerHint := strings.ToLower(hint)
 	serverHeader := strings.ToLower(resp.Header.Get("Server"))
 	switch {

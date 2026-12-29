@@ -114,9 +114,13 @@ func TestProbeEndpointIdentifiesMLXAgentMLXLMAndCustomBuilds(t *testing.T) {
 	if got := probeEndpoint(ollamaCustomPortSrv.URL, ""); got == nil || got.Kind != "ollama" || got.Sizes["llama3.2:3b"] != 2_019_393_189 {
 		t.Fatalf("custom-port ollama probe = %+v, want kind ollama + size", got)
 	}
+	ollamaEndpoint := ollamaCustomPortSrv.URL + "/v1"
+	if got := probeEndpoint(ollamaEndpoint, ""); got == nil || got.Kind != "ollama" || got.Sizes["llama3.2:3b"] != 2_019_393_189 {
+		t.Fatalf("ollama probe at /v1 = %+v, want kind ollama + size", got)
+	}
 
 	// Non-loopback endpoints are ignored; valid extra loopback endpoints are discovered.
-	found := DiscoverServersWith([]string{"http://192.168.1.10:8080", customBuildSrv.URL, mlxAgentSrv.URL})
+	found := DiscoverServersWith([]string{"http://192.168.1.10:8080", customBuildSrv.URL, mlxAgentSrv.URL, ollamaEndpoint, ollamaCustomPortSrv.URL})
 	kinds := map[string]string{}
 	for _, srv := range found {
 		kinds[srv.Endpoint] = srv.Kind
@@ -126,6 +130,9 @@ func TestProbeEndpointIdentifiesMLXAgentMLXLMAndCustomBuilds(t *testing.T) {
 	}
 	if _, remotePresent := kinds["http://192.168.1.10:8080"]; remotePresent {
 		t.Fatal("non-loopback endpoint must never be dialed or discovered")
+	}
+	if kinds[ollamaEndpoint] != "ollama" || kinds[ollamaCustomPortSrv.URL] != "" {
+		t.Fatalf("discovery returned multiple endpoints or missed Ollama: %+v", kinds)
 	}
 }
 

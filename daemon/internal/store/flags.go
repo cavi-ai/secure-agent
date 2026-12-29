@@ -246,7 +246,9 @@ func (s *Store) AcknowledgeFlag(id string) bool {
 	n, _ := res.RowsAffected()
 	if n > 0 {
 		s.flagsChanged()
-		s.syncLegacyReviewsLocked([]string{id})
+		if wrote, err := s.syncLegacyReviewsLocked([]string{id}); wrote || err != nil {
+			s.noteWrite("finding reviews", err)
+		}
 	}
 	return n > 0
 }
@@ -297,7 +299,9 @@ func (s *Store) AcknowledgeFlagsReason(ids []string, reason string) int {
 	if n > 0 {
 		s.flagsChanged()
 	}
-	s.syncLegacyReviewsLocked(ids)
+	if wrote, err := s.syncLegacyReviewsLocked(ids); wrote || err != nil {
+		s.noteWrite("finding reviews", err)
+	}
 	return n
 }
 
