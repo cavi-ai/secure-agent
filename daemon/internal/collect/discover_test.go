@@ -80,7 +80,11 @@ func buildShapedTree(tb testing.TB, home string) (want []string, dirs int) {
 		}
 	}
 	for br := 0; br < 500; br++ {
-		logs := filepath.Join(home, ".gemini", "antigravity-cli", "brain", fmt.Sprintf("b-%03d", br), ".system_generated", "logs")
+		root := "antigravity-cli"
+		if br%2 == 1 {
+			root = "antigravity"
+		}
+		logs := filepath.Join(home, ".gemini", root, "brain", fmt.Sprintf("b-%03d", br), ".system_generated", "logs")
 		put(filepath.Join(logs, "transcript_full.jsonl"), true)
 		if br < 50 {
 			put(filepath.Join(logs, "transcript.jsonl"), false)

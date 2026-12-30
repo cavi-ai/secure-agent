@@ -47,6 +47,8 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Advisor & classifier endpoints: normalized OpenAI-compatible base URLs so endpoints ending in `/v1` no longer produce `/v1/v1/chat/completions`, `/v1/v1/models`, or `/v1/v1/systemone`.
 - Finding review storage & startup backfill: `PutFlag` preserves an existing linked review's `session_id` on conflict (requiring `RekeySession` for promotion); startup backfill records write health once, isolates conflicts so remaining pages still complete, and heals unreviewed same-process drift automatically.
 - Installer telemetry status: `telemetry_status.sh` reports `File telemetry: running` when launchd carries an earlier nonzero exit note (`running (last exit N)`) alongside an active `collecting` ES collector.
+- Costs: calls to Claude Fable 5.2, Mythos 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5 and to Gemini Neon and Hydrogen are priced.
+- Sessions: Antigravity app transcripts under `~/.gemini/antigravity/brain` are traced, so app sessions carry tool calls and turns.
 
 ## [1.8.0] - 2026-12-01
 

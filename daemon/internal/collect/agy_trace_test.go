@@ -13,25 +13,27 @@ import (
 // Antigravity transcript sessions carry the agent name the config, the
 // tagger and the app use, so coverage and costs join them to the agent.
 func TestAGYSessionsCarryTheAntigravityAgentName(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".gemini", "antigravity-cli", "brain", "b285eea1-3969", ".system_generated", "logs", "transcript_full.jsonl")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(agyToolLine+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	b := bus.New(16)
-	defer b.Close()
-	b.Subscribe()
-	ts := NewTranscriptScanner(b, nil)
-	var harnesses []string
-	ts.OnSessionSeen = func(s TraceSession) { harnesses = append(harnesses, s.Harness) }
-	ts.tailFile(path, map[string]int64{}, nil)
-	if strings.Join(harnesses, ",") != "antigravity" {
-		t.Fatalf("session harness = %v, want [antigravity]", harnesses)
-	}
-	if got := harnessForPath(path); got != "antigravity" {
-		t.Fatalf("harnessForPath = %q, want antigravity", got)
+	for _, root := range []string{"antigravity-cli", "antigravity"} {
+		path := filepath.Join(t.TempDir(), ".gemini", root, "brain", "b285eea1-3969", ".system_generated", "logs", "transcript_full.jsonl")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(agyToolLine+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b := bus.New(16)
+		defer b.Close()
+		b.Subscribe()
+		ts := NewTranscriptScanner(b, nil)
+		var sessions []string
+		ts.OnSessionSeen = func(s TraceSession) { sessions = append(sessions, s.Harness+":"+s.ID) }
+		ts.tailFile(path, map[string]int64{}, nil)
+		if strings.Join(sessions, ",") != "antigravity:b285eea1-3969" {
+			t.Fatalf("%s sessions = %v, want [antigravity:b285eea1-3969]", root, sessions)
+		}
+		if got := harnessForPath(path); got != "antigravity" {
+			t.Fatalf("%s harnessForPath = %q, want antigravity", root, got)
+		}
 	}
 }
 
@@ -93,6 +95,16 @@ func TestAGYPaths(t *testing.T) {
 	chunk := "/Users/x/.gemini/antigravity-cli/brain/abc/.system_generated/logs/chunks/transcript/00000000.jsonl"
 	if !IsAGYChunkPath(chunk) {
 		t.Fatal("agy chunk file not recognized")
+	}
+	app := "/Users/x/.gemini/antigravity/brain/abc/.system_generated/logs/"
+	if !IsAGYTranscriptPath(app + "transcript_full.jsonl") {
+		t.Fatal("app full transcript not recognized")
+	}
+	if IsAGYTranscriptPath(app + "transcript.jsonl") {
+		t.Fatal("app plain transcript variant must not be traced (duplicate)")
+	}
+	if !IsAGYChunkPath(app + "chunks/transcript/00000000.jsonl") {
+		t.Fatal("app chunk file not recognized")
 	}
 }
 

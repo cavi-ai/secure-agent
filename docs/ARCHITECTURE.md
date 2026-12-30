@@ -137,7 +137,7 @@ The app bundle has one identity, `com.cavi-ai.secure-agent`, for Launch Services
    | Claude Code | `~/.claude/projects/**/*.jsonl` | tool calls (with durations), model calls (tokens + cost), turns |
    | Codex | `~/.codex/sessions/**/rollout-*.jsonl` | tool calls (with durations), model calls (tokens; model/cost unknown) |
    | Grok Build | `~/.grok/projects/*/agent-transcripts/*/*.jsonl`, `~/.grok/agent-host-daemon/projects/*/agent-transcripts/*/*.jsonl` (and legacy `~/.cursor/projects/...`) | tool calls, turns (no timestamps/results/usage in the format) |
-   | Antigravity (agy) | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` | tool calls (status, no duration), turns |
+   | Antigravity (agy) | `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl`, `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript_full.jsonl` | tool calls (status, no duration), turns |
    | opencode | `~/.local/share/opencode/opencode.db` (SQLite) | tool calls (with durations), model calls (tokens + cost) |
    | openclaw | `<openclaw_home>/lcm.db` (SQLite) | tool calls (status; durations in whole seconds), turns, model calls (tokens + cost, when openclaw records step tokens) |
    | Hermes Agent | `<hermes_home>/state.db`, `<hermes_home>/profiles/*/state.db` (SQLite) | tool calls (with durations; error only when `finish_reason` says so), turns, model calls (per model per session from `session_model_usage` when present, else per assistant message with `token_count`; cost recorded or priced from the model id) |

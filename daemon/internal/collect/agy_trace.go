@@ -14,8 +14,10 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/event"
 )
 
-// Antigravity (agy) transcript trace parsing
-// (~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl).
+// Antigravity (agy) transcript trace parsing. The CLI and the app write the
+// same layout under their own brain directory:
+// ~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl
+// ~/.gemini/antigravity/brain/<uuid>/.system_generated/logs/transcript_full.jsonl
 //
 // agy writes one step-indexed JSONL per conversation. Each record carries a
 // type, a status, a created_at, optional thinking/content text, and an
@@ -110,17 +112,32 @@ func (t *AGYTracer) Session() (id, workspace string) { return t.sessionID, t.wor
 // reading the same steps.
 func IsAGYTranscriptPath(path string) bool {
 	p := filepath.ToSlash(path)
-	return strings.Contains(p, "/.gemini/antigravity-cli/brain/") &&
+	return inAGYBrain(p) &&
 		strings.HasSuffix(p, "/.system_generated/logs/transcript_full.jsonl")
+}
+
+// agyBrainDirs are the brain directories of the Antigravity CLI and app.
+var agyBrainDirs = []string{"/antigravity-cli/brain/", "/antigravity/brain/"}
+
+// inAGYBrain reports whether a slash-separated path lies in an agy brain
+// directory.
+func inAGYBrain(p string) bool {
+	for _, dir := range agyBrainDirs {
+		if strings.Contains(p, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsAGYChunkPath reports whether a file is an agy transcript chunk — the same
 // steps split into pieces. The scanner skips these entirely so redaction does
 // not re-scan duplicated content.
 func IsAGYChunkPath(path string) bool {
-	return strings.Contains(filepath.ToSlash(path), "/.gemini/antigravity-cli/brain/") &&
-		strings.Contains(filepath.ToSlash(path), "/logs/chunks/") &&
-		strings.HasSuffix(path, ".jsonl")
+	p := filepath.ToSlash(path)
+	return inAGYBrain(p) &&
+		strings.Contains(p, "/logs/chunks/") &&
+		strings.HasSuffix(p, ".jsonl")
 }
 
 // ParseLine consumes one transcript line and returns zero or more trace
