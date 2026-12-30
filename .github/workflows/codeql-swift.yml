@@ -26,7 +26,6 @@ jobs:
     # CodeQL traces Swift builds only up to macOS 26 and Xcode 26, and on
     # Apple Silicon it runs the traced build under Rosetta.
     runs-on: macos-26-intel
-    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
