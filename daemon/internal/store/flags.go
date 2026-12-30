@@ -54,14 +54,21 @@ func (s *Store) PutFlag(fl model.Flag) (result WriteResult, err error) {
 		}
 		procJSON = sql.NullString{String: string(b), Valid: true}
 	}
+	var acknowledgedAt sql.NullString
+	if fl.Rule == "sensitive-read-then-connect" && fl.Acknowledged {
+		acknowledgedAt = sql.NullString{String: time.Now().UTC().Format(time.RFC3339Nano), Valid: true}
+	}
 
 	res, err := s.db.Exec(
-		`INSERT INTO flags (id, rule, severity, ts, pid, agent, session_id, workspace, evidence, process) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO flags (id, rule, severity, ts, pid, agent, session_id, workspace, evidence, process, acknowledged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET rule=excluded.rule, severity=excluded.severity, ts=excluded.ts, pid=excluded.pid, agent=excluded.agent,
-		   session_id=excluded.session_id, workspace=excluded.workspace, evidence=excluded.evidence, process=excluded.process
+		   session_id=CASE WHEN flags.session_id != '' AND EXISTS(SELECT 1 FROM finding_review_members WHERE flag_id = flags.id) THEN flags.session_id ELSE excluded.session_id END,
+		   workspace=excluded.workspace, evidence=excluded.evidence, process=excluded.process
 		 WHERE (flags.rule, flags.severity, flags.ts, flags.pid, flags.agent, flags.session_id, flags.workspace, flags.evidence, flags.process)
-		   IS NOT (excluded.rule, excluded.severity, excluded.ts, excluded.pid, excluded.agent, excluded.session_id, excluded.workspace, excluded.evidence, excluded.process)`,
-		fl.ID, fl.Rule, fl.Severity, tsStr, fl.PID, fl.Agent, fl.SessionID, fl.Workspace, string(evJSON), procJSON,
+		   IS NOT (excluded.rule, excluded.severity, excluded.ts, excluded.pid, excluded.agent,
+		     CASE WHEN flags.session_id != '' AND EXISTS(SELECT 1 FROM finding_review_members WHERE flag_id = flags.id) THEN flags.session_id ELSE excluded.session_id END,
+		     excluded.workspace, excluded.evidence, excluded.process)`,
+		fl.ID, fl.Rule, fl.Severity, tsStr, fl.PID, fl.Agent, fl.SessionID, fl.Workspace, string(evJSON), procJSON, acknowledgedAt,
 	)
 	var n int64
 	if err == nil {
@@ -86,6 +93,9 @@ func (s *Store) PutFlag(fl model.Flag) (result WriteResult, err error) {
 	result.Changed = true
 	s.flagsChanged()
 	if fl.Rule == "sensitive-read-then-connect" {
+		if stored, ok := s.getFlagLocked(fl.ID); ok {
+			fl = stored
+		}
 		_, reviewErr := s.observeFindingReviewLocked(fl, model.AssessFinding(fl))
 		result.HealthChanged = s.noteWrite("finding reviews", reviewErr) || result.HealthChanged
 	}
@@ -240,7 +250,9 @@ func (s *Store) AcknowledgeFlag(id string) bool {
 	n, _ := res.RowsAffected()
 	if n > 0 {
 		s.flagsChanged()
-		s.syncLegacyReviewsLocked([]string{id})
+		if wrote, err := s.syncLegacyReviewsLocked([]string{id}); wrote || err != nil {
+			s.noteWrite("finding reviews", err)
+		}
 	}
 	return n > 0
 }
@@ -291,7 +303,9 @@ func (s *Store) AcknowledgeFlagsReason(ids []string, reason string) int {
 	if n > 0 {
 		s.flagsChanged()
 	}
-	s.syncLegacyReviewsLocked(ids)
+	if wrote, err := s.syncLegacyReviewsLocked(ids); wrote || err != nil {
+		s.noteWrite("finding reviews", err)
+	}
 	return n
 }
 

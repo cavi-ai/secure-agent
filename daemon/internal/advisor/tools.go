@@ -205,7 +205,7 @@ func (s *Subscriber) completeWithTools(ctx context.Context, client *http.Client,
 		s.inputBytes, s.activeTool, s.activeState = len(body), "", "answering"
 		s.mu.Unlock()
 		s.debugf("request bytes=%d round=%d tool_calls=%d", len(body), round+1, calls)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(s.cfg.Endpoint, "/")+"/v1/chat/completions", bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIBaseURL(s.cfg.Endpoint)+"/chat/completions", bytes.NewReader(body))
 		if err != nil {
 			return "", err
 		}

@@ -369,6 +369,14 @@ func TestAdvisorRubricScoringContract(t *testing.T) {
 			reply = "not valid json"
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/chat" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"message":     map[string]any{"role": "assistant", "content": reply},
+				"done":        true,
+				"done_reason": "stop",
+			})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(chatResponse{Choices: []struct {
 			Message      chatMessage `json:"message"`
 			FinishReason string      `json:"finish_reason"`

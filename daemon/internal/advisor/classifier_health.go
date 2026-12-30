@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/loopback"
@@ -49,7 +48,7 @@ func (s *Subscriber) ClassifierStatus(ctx context.Context) ClassifierHealth {
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(s.cfg.ClassifierEndpoint, "/")+"/v1/models", nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", openAIBaseURL(s.cfg.ClassifierEndpoint)+"/models", nil)
 	var resp *http.Response
 	err := localservice.Authorize(req, s.cfg.ClassifierAPIKeyFile)
 	if err == nil {

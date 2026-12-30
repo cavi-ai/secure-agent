@@ -163,7 +163,7 @@ func (s *Subscriber) classifyQuestion(ctx context.Context, evidence, instruction
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(s.cfg.ClassifierEndpoint, "/")+"/v1/systemone", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIBaseURL(s.cfg.ClassifierEndpoint)+"/systemone", bytes.NewReader(body))
 	if err != nil {
 		return rd, decision.Answer{}, nil
 	}

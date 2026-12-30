@@ -263,33 +263,41 @@ func observeReviewTx(tx *sql.Tx, f model.Flag, a model.FindingAssessment) (r mod
 	if err != nil && !fresh {
 		return r, err
 	}
+	if fresh {
+		r = model.ReviewRecord{ID: id, Context: c}
+	}
+	return writeReviewObservationTx(tx, r, f, a, priorCount)
+}
+
+func writeReviewObservationTx(tx *sql.Tx, r model.ReviewRecord, f model.Flag, a model.FindingAssessment, priorCount int) (model.ReviewRecord, error) {
+	var err error
+	id := r.ID
 	seen := f.TS
 	if f.LastSeen != nil && f.LastSeen.After(seen) {
 		seen = *f.LastSeen
 	}
-	if fresh {
+	if r.Revision == 0 {
 		expired := `state='closed_reported' AND ` + timestampOrderExpr("closed_at") + `<?`
 		cutoff := instantArg(time.Now().Add(-30 * 24 * time.Hour))
 		if _, err = tx.Exec(`DELETE FROM finding_review_actions WHERE review_id IN (SELECT id FROM finding_reviews WHERE `+expired+`)`, cutoff); err != nil {
-			return
+			return r, err
 		}
 		if _, err = tx.Exec(`DELETE FROM finding_review_members WHERE review_id IN (SELECT id FROM finding_reviews WHERE `+expired+`)`, cutoff); err != nil {
-			return
+			return r, err
 		}
 		if _, err = tx.Exec(`DELETE FROM finding_reviews WHERE `+expired, cutoff); err != nil {
-			return
+			return r, err
 		}
 		var total int
 		if err = tx.QueryRow(`SELECT COUNT(*) FROM finding_reviews`).Scan(&total); err != nil {
-			return
+			return r, err
 		}
 		if total >= maxFindingReviews {
 			return r, ErrReviewCapacity
 		}
-		a.EvidenceBasis = slices.Clone(a.EvidenceBasis)
-		slices.Sort(a.EvidenceBasis)
-		a.Advice = nil
-		r = model.ReviewRecord{ID: id, Revision: 1, Context: c, Agent: f.Agent, PID: f.PID, Severity: f.Severity, Assessment: a, ReviewState: "unreviewed", FirstSeen: f.TS, LastSeen: seen, LatestFlagID: f.ID, EvidenceFlagID: f.ID}
+		initReviewEvidence(&r, f, a, seen)
+		r.Revision = 1
+		r.ReviewState = "unreviewed"
 		if f.Acknowledged {
 			r.ReviewState = "reviewed"
 			r.ReviewedRevision = 1
@@ -298,27 +306,14 @@ func observeReviewTx(tx *sql.Tx, f model.Flag, a model.FindingAssessment) (r mod
 		if !f.Acknowledged && r.Decision == nil && r.ReviewState == "reviewed" {
 			r.ReviewState = "unreviewed"
 		}
-		merged := model.MergeFindingAssessment(r.Assessment, a)
-		if merged.NextEvidence {
-			r.EvidenceFlagID = f.ID
-		}
-		r.Assessment = merged.Assessment
-		r.Severity = max(r.Severity, f.Severity)
-		if merged.Changed {
+		if mergeReviewEvidence(&r, f, a, seen) {
 			r.Revision++
 			r.ReviewState = "unreviewed"
-		}
-		if f.TS.Before(r.FirstSeen) {
-			r.FirstSeen = f.TS
-		}
-		if seen.After(r.LastSeen) {
-			r.LastSeen = seen
-			r.LatestFlagID = f.ID
 		}
 	}
 	if _, err = tx.Exec(`INSERT INTO finding_review_members(flag_id,review_id,count,last_seen,source_key) VALUES (?,?,?,?,?)
  ON CONFLICT(flag_id) DO UPDATE SET count=MAX(count,excluded.count),last_seen=CASE WHEN `+timestampOrderExpr("last_seen")+`<`+timestampOrderExpr("excluded.last_seen")+` THEN excluded.last_seen ELSE last_seen END,source_key=excluded.source_key`, f.ID, id, 1+max(0, f.Repeats), seen.UTC().Format(time.RFC3339Nano), model.ReviewEvidenceKey(f, a)); err != nil {
-		return
+		return r, err
 	}
 	r.Count += max(0, 1+max(0, f.Repeats)-priorCount)
 	r.Assessment.ReviewState = r.ReviewState
@@ -326,13 +321,40 @@ func observeReviewTx(tx *sql.Tx, f model.Flag, a model.FindingAssessment) (r mod
 		// Identical new observations inherit the review, not a permission.
 		_, err = tx.Exec(`UPDATE flags SET acknowledged=COALESCE(NULLIF(acknowledged,''),?) WHERE id IN (SELECT flag_id FROM finding_review_members WHERE review_id=?)`, time.Now().UTC().Format(time.RFC3339Nano), id)
 		if err != nil {
-			return
+			return r, err
 		}
 	}
 	if err = saveReview(tx, r); err != nil {
-		return
+		return r, err
 	}
 	return r, nil
+}
+
+func initReviewEvidence(r *model.ReviewRecord, f model.Flag, a model.FindingAssessment, seen time.Time) {
+	a.EvidenceBasis = slices.Clone(a.EvidenceBasis)
+	slices.Sort(a.EvidenceBasis)
+	a.Advice = nil
+	r.Agent, r.PID, r.Severity = f.Agent, f.PID, f.Severity
+	r.Assessment = a
+	r.FirstSeen, r.LastSeen = f.TS, seen
+	r.LatestFlagID, r.EvidenceFlagID = f.ID, f.ID
+}
+
+func mergeReviewEvidence(r *model.ReviewRecord, f model.Flag, a model.FindingAssessment, seen time.Time) bool {
+	merged := model.MergeFindingAssessment(r.Assessment, a)
+	if merged.NextEvidence {
+		r.EvidenceFlagID = f.ID
+	}
+	r.Assessment = merged.Assessment
+	r.Severity = max(r.Severity, f.Severity)
+	if f.TS.Before(r.FirstSeen) {
+		r.FirstSeen = f.TS
+	}
+	if seen.After(r.LastSeen) {
+		r.LastSeen = seen
+		r.LatestFlagID = f.ID
+	}
+	return merged.Changed
 }
 
 func (s *Store) GetFindingReview(id string) (r model.ReviewRecord, ok bool, err error) {
@@ -386,7 +408,7 @@ func (s *Store) reviewLinksQuery(q rowQuerier, r *model.ReviewRecord, includeSco
 	}
 	r.EvidenceAvailable = len(r.SourceIDs) > 0
 	var available int
-	if err = q.QueryRow(`SELECT COUNT(*) FROM flags WHERE id=?`, r.EvidenceFlagID).Scan(&available); err != nil {
+	if err = q.QueryRow(`SELECT COUNT(*) FROM finding_review_members m JOIN flags f ON f.id=m.flag_id WHERE m.review_id=? AND m.flag_id=?`, r.ID, r.EvidenceFlagID).Scan(&available); err != nil {
 		return err
 	}
 	r.EvidenceFlagAvailable = available == 1
@@ -709,9 +731,13 @@ func (s *Store) DecideFindingReview(req model.ReviewDecisionRequest) (receipt mo
 func (s *Store) backfillFindingReviews() error {
 	var cursor int64
 	var allIDs []string
+	var firstErr error
 	for {
 		rows, err := s.db.Query(`SELECT rowid,id FROM flags WHERE rule='sensitive-read-then-connect' AND rowid>? ORDER BY rowid LIMIT 100`, cursor)
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		var ids []string
@@ -727,25 +753,39 @@ func (s *Store) backfillFindingReviews() error {
 		}
 		rows.Close()
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		if len(ids) == 0 {
 			s.mu.Lock()
-			s.syncLegacyReviewsLocked(allIDs)
+			_, syncErr := s.syncLegacyReviewsLocked(allIDs)
+			err := errors.Join(firstErr, syncErr)
+			s.noteWrite("finding reviews", err)
 			s.mu.Unlock()
-			return nil
+			return err
 		}
 		allIDs = append(allIDs, ids...)
 		list, err := json.Marshal(ids)
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		rows, err = s.db.Query(flagSelect+` WHERE id IN (SELECT value FROM json_each(?))`, string(list))
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		page, err := scanFlagsResult(rows)
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 		byID := make(map[string]model.Flag, len(page))
@@ -760,108 +800,248 @@ func (s *Store) backfillFindingReviews() error {
 		}
 		s.mu.Lock()
 		_, err = s.observeFindingReviewsLocked(obs)
-		s.noteWrite("finding reviews", err)
+		if errors.Is(err, ErrReviewConflict) {
+			for _, o := range obs {
+				_, itemErr := s.observeFindingReviewsLocked([]reviewObservation{o})
+				if errors.Is(itemErr, ErrReviewConflict) {
+					healed, healErr := s.healUnreviewedSameProcessDriftLocked(o.flag, o.assessment)
+					if healErr != nil {
+						itemErr = healErr
+					} else if healed {
+						itemErr = nil
+					}
+				}
+				if itemErr != nil && firstErr == nil {
+					firstErr = itemErr
+				}
+			}
+			err = nil
+		}
 		s.mu.Unlock()
 		if err != nil {
+			s.mu.Lock()
+			s.noteWrite("finding reviews", err)
+			s.mu.Unlock()
 			return err
 		}
 	}
 }
 
+// healUnreviewedSameProcessDriftLocked repairs a flag whose session_id was
+// previously overwritten by PutFlag without RekeySession when the prior review
+// has no decision or actions and both sessions represent the same OS process.
+func (s *Store) healUnreviewedSameProcessDriftLocked(f model.Flag, a model.FindingAssessment) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	var priorID string
+	if err := tx.QueryRow(`SELECT review_id FROM finding_review_members WHERE flag_id=?`, f.ID).Scan(&priorID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	prior, err := reviewFromRow(tx.QueryRow(`SELECT id,state,record_json FROM finding_reviews WHERE id=?`, priorID))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if prior.ReviewState != "unreviewed" || prior.Decision != nil {
+		return false, nil
+	}
+	var actions int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM finding_review_actions WHERE review_id=?`, priorID).Scan(&actions); err != nil {
+		return false, err
+	}
+	if actions != 0 {
+		return false, nil
+	}
+	if prior.Context.SessionID == "" || f.SessionID == "" || prior.Context.SessionID == f.SessionID {
+		return false, nil
+	}
+	reliable, err := reliableReviewSession(tx, f.SessionID)
+	if err != nil {
+		return false, err
+	}
+	c := model.ContextForReview(f, reliable)
+	if prior.Context.Rule != c.Rule ||
+		prior.Context.Workspace != c.Workspace ||
+		!slices.Equal(prior.Context.Readers, c.Readers) ||
+		!slices.Equal(prior.Context.Resources, c.Resources) ||
+		!slices.Equal(prior.Context.Destinations, c.Destinations) {
+		return false, nil
+	}
+	var oldStarted, newStarted string
+	err = tx.QueryRow(`SELECT COALESCE(src.root_started_at,''),COALESCE(dst.root_started_at,'')
+		FROM sessions src JOIN sessions dst ON dst.root_pid=src.root_pid AND dst.harness=src.harness
+		WHERE src.id=? AND dst.id=? AND src.root_pid>0 AND src.harness!=''`, prior.Context.SessionID, f.SessionID).Scan(&oldStarted, &newStarted)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	oldStart, oldErr := time.Parse(time.RFC3339Nano, oldStarted)
+	newStart, newErr := time.Parse(time.RFC3339Nano, newStarted)
+	if oldErr != nil || newErr != nil || oldStart.IsZero() || !oldStart.Equal(newStart) {
+		return false, nil
+	}
+	if _, err := tx.Exec(`DELETE FROM finding_review_members WHERE flag_id=?`, f.ID); err != nil {
+		return false, err
+	}
+	if err := rebuildReviewEvidenceTx(tx, prior); err != nil {
+		return false, err
+	}
+	dest, err := reviewFromRow(tx.QueryRow(`SELECT id,state,record_json FROM finding_reviews WHERE context_key=?`, c.Key()))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if dest.Decision != nil || (err == nil && dest.ReviewState != "unreviewed") {
+		c.Attribution = "promoted-source"
+		c.SourceID = f.ID
+		id := c.Key()
+		c.SourceID = id
+		_, err = writeReviewObservationTx(tx, model.ReviewRecord{ID: id, Context: c}, f, a, 0)
+	} else {
+		_, err = observeReviewTx(tx, f, a)
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	s.flagsChanged()
+	return true, nil
+}
+
+func rebuildReviewEvidenceTx(tx *sql.Tx, r model.ReviewRecord) error {
+	sources, err := reviewSourcesTx(tx, r.ID)
+	if err != nil {
+		return err
+	}
+	if len(sources) == 0 {
+		if _, err := tx.Exec(`DELETE FROM finding_review_members WHERE review_id=?`, r.ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM finding_reviews WHERE id=?`, r.ID)
+		return err
+	}
+	first := sources[0]
+	initReviewEvidence(&r, first.flag, model.AssessFinding(first.flag), first.lastSeen)
+	r.Count = first.count
+	for _, src := range sources[1:] {
+		mergeReviewEvidence(&r, src.flag, model.AssessFinding(src.flag), src.lastSeen)
+		r.Count += src.count
+	}
+	r.Revision++
+	r.Assessment.ReviewState = r.ReviewState
+	return saveReview(tx, r)
+}
+
 // Legacy clients still acknowledge source flags. Reflect a legacy receipt
 // only when every current member is acknowledged and its projection matches.
-func (s *Store) syncLegacyReviewsLocked(ids []string) {
+func (s *Store) syncLegacyReviewsLocked(ids []string) (wrote bool, firstErr error) {
+	seen := make(map[string]bool)
 	for _, id := range ids {
 		var reviewID string
-		if err := s.db.QueryRow(`SELECT review_id FROM finding_review_members WHERE flag_id=?`, id).Scan(&reviewID); err != nil {
+		err := s.db.QueryRow(`SELECT review_id FROM finding_review_members WHERE flag_id=?`, id).Scan(&reviewID)
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
-		r, err := reviewFromRow(s.db.QueryRow(`SELECT id,state,record_json FROM finding_reviews WHERE id=?`, reviewID))
-		if err != nil || r.Decision != nil {
-			continue
+		if err == nil && !seen[reviewID] {
+			seen[reviewID] = true
+			var saved bool
+			saved, err = s.syncReviewReceiptLocked(reviewID)
+			wrote = wrote || saved
 		}
-		rows, err := s.db.Query(`SELECT m.flag_id,m.source_key,COALESCE(f.acknowledged,'') FROM finding_review_members m JOIN flags f ON f.id=m.flag_id WHERE m.review_id=?`, reviewID)
-		if err != nil {
-			s.noteWrite("finding reviews", err)
-			continue
+		if firstErr == nil {
+			firstErr = err
 		}
-		type source struct{ id, key, at string }
-		var sources []source
-		for rows.Next() {
-			var v source
-			if err = rows.Scan(&v.id, &v.key, &v.at); err != nil {
-				break
-			}
-			sources = append(sources, v)
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		rows.Close()
-		if err != nil {
-			s.noteWrite("finding reviews", err)
-			continue
-		}
-		all := len(sources) > 0
-		var at time.Time
-		var closedAt time.Time
-		closed, undatedClosure := false, false
-		for _, v := range sources {
-			f, ok := s.getFlagLocked(v.id)
-			stamp, e := time.Parse(time.RFC3339Nano, v.at)
-			if !ok || model.ReviewEvidenceKey(f, model.AssessFinding(f)) != v.key {
-				all = false
-				break
-			}
-			var resolved sql.NullString
-			legacyErr := s.db.QueryRow(`SELECT resolved_at FROM incidents WHERE status='resolved' AND (flag_id=? OR (COALESCE(rule,'')=? AND COALESCE(session_id,'')=? AND id IN (`+incidentsForFlagSQL+`))) ORDER BY `+timestampOrderExpr("created_at")+` DESC LIMIT 1`, v.id, r.Context.Rule, r.Context.SessionID, v.id).Scan(&resolved)
-			if legacyErr == nil {
-				closed = true
-				resolvedAt, parseErr := time.Parse(time.RFC3339Nano, resolved.String)
-				if parseErr != nil {
-					undatedClosure = true
-				} else if resolvedAt.After(closedAt) {
-					closedAt = resolvedAt
-				}
-			} else if !errors.Is(legacyErr, sql.ErrNoRows) {
-				s.noteWrite("finding reviews", legacyErr)
-				all = false
-				break
-			} else if e != nil {
-				all = false
-				break
-			}
-			if stamp.After(at) {
-				at = stamp
-			}
-		}
-		if !all {
-			continue
-		}
-		r.ReviewState = "reviewed"
-		r.ReviewedRevision = r.Revision
-		r.Assessment.ReviewState = r.ReviewState
-		r.Decision = &model.ReviewDecisionReceipt{ID: r.ID, Revision: r.Revision, Action: "acknowledge", At: at, Source: "legacy-source-state"}
-		if closed {
-			r.ReviewState = "closed_reported"
-			r.Assessment.ReviewState = r.ReviewState
-			if undatedClosure {
-				r.Decision = nil
-			} else {
-				r.Decision = &model.ReviewDecisionReceipt{ID: r.ID, Revision: r.Revision, Action: "close_reported", At: closedAt, Source: "legacy-incident-status"}
-			}
-		}
-		tx, e := s.db.Begin()
-		if e != nil {
-			s.noteWrite("finding reviews", e)
-			continue
-		}
-		e = saveReview(tx, r)
-		if e == nil {
-			e = tx.Commit()
-		} else {
-			tx.Rollback()
-		}
-		s.noteWrite("finding reviews", e)
 	}
+	return wrote, firstErr
+}
+
+func (s *Store) syncReviewReceiptLocked(reviewID string) (bool, error) {
+	r, err := reviewFromRow(s.db.QueryRow(`SELECT id,state,record_json FROM finding_reviews WHERE id=?`, reviewID))
+	if err != nil || r.Decision != nil {
+		return false, err
+	}
+	rows, err := s.db.Query(`SELECT m.flag_id,m.source_key,COALESCE(f.acknowledged,'') FROM finding_review_members m JOIN flags f ON f.id=m.flag_id WHERE m.review_id=?`, reviewID)
+	if err != nil {
+		return false, err
+	}
+	type source struct{ id, key, at string }
+	var sources []source
+	for rows.Next() {
+		var v source
+		if err = rows.Scan(&v.id, &v.key, &v.at); err != nil {
+			break
+		}
+		sources = append(sources, v)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil || len(sources) == 0 {
+		return false, err
+	}
+	var at, closedAt time.Time
+	closed, undatedClosure := false, false
+	for _, v := range sources {
+		f, ok, err := s.flagResultQuery(s.db, v.id)
+		if err != nil {
+			return false, err
+		}
+		if !ok || model.ReviewEvidenceKey(f, model.AssessFinding(f)) != v.key {
+			return false, nil
+		}
+		stamp, stampErr := time.Parse(time.RFC3339Nano, v.at)
+		var resolved sql.NullString
+		err = s.db.QueryRow(`SELECT resolved_at FROM incidents WHERE status='resolved' AND (flag_id=? OR (COALESCE(rule,'')=? AND COALESCE(session_id,'')=? AND id IN (`+incidentsForFlagSQL+`))) ORDER BY `+timestampOrderExpr("created_at")+` DESC LIMIT 1`, v.id, r.Context.Rule, r.Context.SessionID, v.id).Scan(&resolved)
+		if err == nil {
+			closed = true
+			resolvedAt, parseErr := time.Parse(time.RFC3339Nano, resolved.String)
+			if parseErr != nil {
+				undatedClosure = true
+			} else if resolvedAt.After(closedAt) {
+				closedAt = resolvedAt
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		} else if stampErr != nil {
+			return false, nil
+		}
+		if stamp.After(at) {
+			at = stamp
+		}
+	}
+	r.ReviewState = "reviewed"
+	r.ReviewedRevision = r.Revision
+	r.Decision = &model.ReviewDecisionReceipt{ID: r.ID, Revision: r.Revision, Action: "acknowledge", At: at, Source: "legacy-source-state"}
+	if closed {
+		r.ReviewState = "closed_reported"
+		if undatedClosure {
+			r.Decision = nil
+		} else {
+			r.Decision = &model.ReviewDecisionReceipt{ID: r.ID, Revision: r.Revision, Action: "close_reported", At: closedAt, Source: "legacy-incident-status"}
+		}
+	}
+	r.Assessment.ReviewState = r.ReviewState
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if err := saveReview(tx, r); err != nil {
+		return false, err
+	}
+	err = tx.Commit()
+	return err == nil, err
 }
