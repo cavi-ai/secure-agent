@@ -23,9 +23,10 @@ permissions:
 jobs:
   analyze:
     name: Analyze (swift)
-    # CodeQL cannot trace Swift builds on macOS 27 or with Xcode 27.
-    runs-on: macos-26
-    timeout-minutes: 30
+    # CodeQL traces Swift builds only up to macOS 26 and Xcode 26, and on
+    # Apple Silicon it runs the traced build under Rosetta.
+    runs-on: macos-26-intel
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
