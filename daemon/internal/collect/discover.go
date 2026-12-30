@@ -35,6 +35,7 @@ func HarnessTranscriptGlobs(home string) []string {
 		// Antigravity (agy): only the full transcript — transcript.jsonl and
 		// the chunk files carry the same steps again.
 		filepath.Join(home, ".gemini", "antigravity-cli", "brain", "*", ".system_generated", "logs", "transcript_full.jsonl"),
+		filepath.Join(home, ".gemini", "antigravity", "brain", "*", ".system_generated", "logs", "transcript_full.jsonl"),
 	}
 }
 
@@ -217,13 +218,9 @@ func walkDir(dir string) []found {
 		if err != nil || de.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 			return nil
 		}
-		// agy writes the same steps three ways (transcript.jsonl,
-		// transcript_full.jsonl, and chunk files); trace only the full
-		// one so a step is never emitted — or redaction-scanned — twice.
-		if strings.Contains(filepath.ToSlash(path), "/antigravity-cli/brain/") {
-			if !strings.HasSuffix(path, "/transcript_full.jsonl") {
-				return nil
-			}
+		// The plain transcript and chunks duplicate the full transcript.
+		if logPath := agyLogPath(path); logPath == "transcript.jsonl" || isAGYChunkLog(logPath) {
+			return nil
 		}
 		if f, ok := statFile(path); ok {
 			res = append(res, f)

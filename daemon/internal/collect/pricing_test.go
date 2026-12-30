@@ -16,6 +16,11 @@ func TestBuiltinPricesPerProviderFamily(t *testing.T) {
 		want [2]float64
 		ok   bool
 	}{
+		{"claude-fable-5-2", [2]float64{8, 40}, true},
+		{"claude-mythos-5-2", [2]float64{8, 40}, true},
+		{"claude-opus-5-6", [2]float64{4, 20}, true},
+		{"claude-sonnet-5-6", [2]float64{2, 10}, true},
+		{"claude-haiku-5-5", [2]float64{0.10, 0.50}, true},
 		{"claude-sonnet-4-5", [2]float64{3, 15}, true},
 		{"claude-sonnet-4-5-20250929", [2]float64{3, 15}, true},
 		{"gpt-5", [2]float64{1.25, 10}, true},
@@ -23,6 +28,8 @@ func TestBuiltinPricesPerProviderFamily(t *testing.T) {
 		{"gpt-5-mini-2025-08-07", [2]float64{0.25, 2}, true},
 		{"gpt-4.1-nano-2025-04-14", [2]float64{0.10, 0.40}, true},
 		{"o4-mini-2025-04-16", [2]float64{1.10, 4.40}, true},
+		{"gemini-4-neon", [2]float64{3, 15}, true},
+		{"gemini-4-hydrogen", [2]float64{1.50, 7.50}, true},
 		{"gemini-2.5-flash", [2]float64{0.30, 2.50}, true},
 		{"gemini-2.5-flash-lite-preview-06-17", [2]float64{}, false},
 	}

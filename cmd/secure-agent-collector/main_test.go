@@ -370,6 +370,41 @@ func TestCollectorRejectsMalformedConfigOnStartup(t *testing.T) {
 	}
 }
 
+// An unknown -storage value stops startup before any store is created.
+func TestCollectorRejectsUnknownStorageOnStartup(t *testing.T) {
+	if os.Getenv("SECURE_AGENT_TEST_UNKNOWN_STORAGE") == "1" {
+		flag.CommandLine = flag.NewFlagSet("secure-agent-collector", flag.ExitOnError)
+		os.Args = []string{
+			"secure-agent-collector",
+			"-secrets", "test-node=test-signing-key",
+			"-addr", "127.0.0.1:0",
+			"-store", os.Getenv("SECURE_AGENT_TEST_COLLECTOR_STORE"),
+			"-storage", "postgres",
+		}
+		main()
+		return
+	}
+
+	store := filepath.Join(t.TempDir(), "store")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCollectorRejectsUnknownStorageOnStartup$")
+	cmd.Env = append(os.Environ(),
+		"SECURE_AGENT_TEST_UNKNOWN_STORAGE=1",
+		"SECURE_AGENT_TEST_COLLECTOR_STORE="+store,
+	)
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("collector did not fail startup promptly on an unknown -storage; output=%s", out)
+	}
+	if err == nil || !strings.Contains(string(out), `unknown storage backend "postgres" (want jsonl or sqlite)`) {
+		t.Fatalf("expected startup failure naming the storage backend, got err=%v output=%s", err, out)
+	}
+	if _, statErr := os.Stat(store); !os.IsNotExist(statErr) {
+		t.Fatalf("unknown -storage created store directory: %v", statErr)
+	}
+}
+
 func TestValidateReadAccessAndLoopback(t *testing.T) {
 	for _, tc := range []struct {
 		addr      string

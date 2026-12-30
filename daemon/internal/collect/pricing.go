@@ -19,10 +19,13 @@ import (
 
 // anthropicPrices holds Anthropic list prices.
 var anthropicPrices = map[string][2]float64{
+	"claude-fable-5-2":  {8, 40},
 	"claude-fable-5-1":  {10, 50},
 	"claude-fable-5":    {10, 50},
+	"claude-mythos-5-2": {8, 40},
 	"claude-mythos-5-1": {10, 50},
 	"claude-mythos-5":   {10, 50},
+	"claude-opus-5-6":   {4, 20},
 	"claude-opus-5-5":   {4, 20},
 	"claude-opus-5":     {5, 25},
 	"claude-opus-4-8":   {5, 25},
@@ -32,12 +35,14 @@ var anthropicPrices = map[string][2]float64{
 	"claude-opus-4-1":   {15, 75},
 	"claude-opus-4-0":   {15, 75},
 	"claude-opus-4":     {15, 75},
+	"claude-sonnet-5-6": {2, 10},
 	"claude-sonnet-5-5": {2, 10},
 	"claude-sonnet-5":   {2, 10},
 	"claude-sonnet-4-6": {3, 15},
 	"claude-sonnet-4-5": {3, 15},
 	"claude-sonnet-4-0": {3, 15},
 	"claude-sonnet-4":   {3, 15},
+	"claude-haiku-5-5":  {0.10, 0.50},
 	"claude-haiku-4-5":  {1, 5},
 	"claude-3-7-sonnet": {3, 15},
 	"claude-3-5-sonnet": {3, 15},
@@ -62,6 +67,8 @@ var openAIPrices = map[string][2]float64{
 
 // googlePrices holds Google Gemini list prices.
 var googlePrices = map[string][2]float64{
+	"gemini-4-neon":         {3, 15},
+	"gemini-4-hydrogen":     {1.50, 7.50},
 	"gemini-2.5-pro":        {1.25, 10},
 	"gemini-2.5-flash":      {0.30, 2.50},
 	"gemini-2.5-flash-lite": {0.10, 0.40},
