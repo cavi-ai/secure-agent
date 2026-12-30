@@ -20,7 +20,7 @@ Secure Agent helps you control what coding agents can read and send, and who can
 
 1. Download `SecureAgent-<version>.dmg` from the [latest release](https://github.com/cavi-ai/secure-agent/releases/latest).
 2. Drag **Secure Agent.app** to **Applications** and launch it. Running the app requires **macOS 14 or later**.
-3. Choose your harness in Setup. Register Claude Code, Cursor, Codex, OpenClaw, Antigravity, Hermes or OpenCode v2 hooks, or continue with the selected harness's observation path.
+3. Choose your harness in Setup. Register Claude Code, Grok Build, Codex, OpenClaw, Antigravity, Hermes or OpenCode v2 hooks, or continue with the selected harness's observation path.
 4. Start an agent session and check its observed coverage. Enable file telemetry, guard prompts, traffic routing and local analysis separately as needed.
 
 Follow [Getting started](docs/GETTING_STARTED.md), then [Your first observed session](docs/FIRST_SESSION.md) to see evidence and export a report. For problems, use [Troubleshooting](docs/TROUBLESHOOTING.md). Building from source requires the macOS 27 SDK. See [Development](docs/DEVELOPMENT.md).
@@ -90,7 +90,7 @@ Screenshots use synthetic demonstration data.
 
 In the menu bar app's **Monitoring** settings, choose **Open Monitoring** to review each running session’s file guard, recorded activity, and traffic inspection evidence. Select a session to inspect its observations, or expand **Other detections** for processes without a linked session. **Review issues** explains monitoring gaps. Unsupported capabilities and quiet sessions are shown separately from failures.
 
-File guarding, system observation and payload inspection are separate capabilities. Claude Code, Cursor, Codex, OpenClaw, Antigravity, Hermes and OpenCode v2 have supported guard hooks; other harnesses have varying process and transcript coverage. See the [harness coverage table](docs/ARCHITECTURE.md#collectors).
+File guarding, system observation and payload inspection are separate capabilities. Claude Code, Grok Build, Codex, OpenClaw, Antigravity, Hermes and OpenCode v2 have supported guard hooks; other harnesses have varying process and transcript coverage. See the [harness coverage table](docs/ARCHITECTURE.md#collectors).
 
 Named guard rules and the firewall default to monitoring. Some hook safety checks always deny credential-printing and guard/harness mutations. Guard prompts, firewall blocking and automatic resource interventions require separate configuration. Unrouted or tunneled traffic is not payload-inspected, and a manual hook check does not prove a live session invokes it. Read the [protection guide and limits](docs/PROTECTION.md) before relying on enforcement.
 

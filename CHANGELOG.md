@@ -19,6 +19,10 @@ All notable changes to `secure-agent` are documented here. The format follows
 - CLI: `secure-agent policy export` writes the allowlist, expected connections, firewall modes and configured firewall patterns to one YAML file with a checksum. `secure-agent policy import --dry-run` checks such a file and counts what it would change; it does not apply it.
 - Fleet collector: `-storage sqlite` keeps envelopes in one database, `collector.db`, and the newest 50,000 per node; JSONL files stay the default.
 - Tests: `plugin/hooks/test_injection_eval.py` checks the prompt-injection detector offline against direct, disguised and harmless samples.
+- CLI: `secure-agent run --sandbox -- <cmd>` starts a command in a macOS Seatbelt sandbox that confines file writes, denies credential directories and allows outbound TCP only to the local proxy (`--workspace`, `--proxy-port`).
+- CLI: `secure-agent mcp-proxy --server <name> -- <cmd>` relays a stdio JSON-RPC MCP server. The daemon's `POST /mcp/inspect` checks `tools/call`, `resources/read`, and `prompts/get` requests against egress firewall rules and scans tracked replies for prompt injection. The audit log records monitor and block verdicts with their matched rules, as well as detected response injections.
+- CLI: `secure-agent integrity patterns` compares reported and signed check results across the 20 most recently active ended sessions (`--limit` up to 50, `--json`) and marks a harness, model or project as recurring when two of its sessions have conflicts.
+- Tests: with the `localadvisor` build tag and `SECURE_AGENT_TEST_ADVISOR_ENDPOINT` set, `TestLocalAdvisorRubricLive` grades a running local model on documentation-quoting and attack samples. It fails on an invalid reply, a failed documentation-quoting sample, or a pass rate below the threshold. The default threshold is 85% and can be set with `SECURE_AGENT_TEST_ADVISOR_MIN_PASS_RATE`.
 
 ### Changed
 - Console design system & Live UX: unified type/spacing/radius tokens (`--fs-*`, `--sp-*`, `--r-*`, `--select-chevron`, `--scroll-shadow`) with a cool-neutral light theme, sentence-case badges, WCAG `>= 24px` theme toggle targets, custom select chevrons, `tabular-nums`, and an extended CSS lint guard covering `style.css` and `monitoring.css`. Live decision cards add subject-first headlines, safe-default **Deny `D`** / **Allow once `A`** keyboard shortcuts (key hints hidden below `720px`), scroll-state edge shadows, compact off-Live attention banners, hover-revealed Results chevrons with relative timestamps, and a 2-column Usage / Findings history summary strip.
@@ -39,6 +43,15 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Fleet collector: a node is stale after 3 minutes without an envelope and gone after 10, a node that has sent no status shows **NO STATUS**, and envelopes without `boot` and `seq` are rejected with `400`.
 - Hooks: a forwarding error without a classification is reported with the issue code `unclassified-error`.
 - Console: guard rules are listed under **Standing guard decisions**.
+- Agent: the local classifier can reply to a finding classified as routine or to a single-worktree check at 70% confidence or higher. A worktree verdict must agree with the worktree checker. Repository-wide worktree discussions, escalations, and follow-up questions use the chat model.
+- Local models: discovery probes loopback ports 11434, 8080, 8000, 8799, 8081 and 1234 and known local listeners. It requires a nonempty OpenAI-compatible `/v1/models` list and uses Ollama's `/api/tags` when available for model sizes. Recommendations prefer models of 8 GB or less that fit within a quarter of RAM after adding 20% headroom. Models over 8 GB are marked `heavy for background use` when their fit rating is `fits`.
+- Findings: `monitor-stopped` is severity 1 and is left out of the items that need attention. For OS-observed sensitive reads, correlation excludes connections from known unrelated processes. Model-visible tool reads and pairs with missing process IDs can still produce findings. Assessments of keychain, TCC, launch item, trust, XProtect, monitor state and proxy findings name the agent and what was observed.
+- Console: text, brand, and status color tokens meet WCAG AA contrast (4.5:1) against the three base backgrounds in both themes. Destructive confirmations focus **Cancel** by default, subtabs move with the arrow, Home and End keys, and saved views and the search shortcut restore keyboard focus.
+- Hooks: the guard's daemon socket client and session records moved to `daemon_client.py`. The guard names its companion files in `# secure-agent-hook-dependency:` header lines, and a hook folder counts as complete only when each named file is present.
+- Console: the confirmation dialog, saved views, notification rules and resource policy panels are in their own files (`confirm-dialog.js`, `saved-views.js`, `panel-notify-rules.js`, `panel-resource-policy.js`); behavior is unchanged.
+- Dependencies: `modernc.org/sqlite` 1.63.0.
+- CI: the macOS pull-request workflow runs the Swift tests and the app bundle check and skips console-only changes. The macOS Go suite runs in Release validation, and the live app gate runs on pushes to `main`.
+- CI: CodeQL analyzes Go, JavaScript, Python and workflow files on pull requests and `main`. Swift is analyzed on pushes to `main` that change Swift code, as two parallel jobs on `macos-26-intel` with a manual build.
 
 ### Removed
 - Findings: evidence of kind `text` and evidence written as a plain string are not read.
@@ -62,6 +75,9 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Installer telemetry status: `telemetry_status.sh` reports `File telemetry: running` when launchd carries an earlier nonzero exit note (`running (last exit N)`) alongside an active `collecting` ES collector.
 - Costs: calls to Claude Fable 5.2, Mythos 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5 and to Gemini Neon and Hydrogen are priced.
 - Sessions: Antigravity app transcripts under `~/.gemini/antigravity/brain` are traced, so app sessions carry tool calls and turns.
+- Console: a drawer request that is interrupted shows a reconnect message instead of the browser's abort text, and nothing is drawn after the console session ends.
+- Console: the harness coverage status and its tooltip use the singular for one running harness.
+- Menu bar: **Open Agent review queue** opens the Agent tab's review queue and **Turn on & open Agent** opens its chat; the console accepts `#agent/chat` and `#agent/queue`.
 
 ## [1.8.0] - 2026-12-01
 
