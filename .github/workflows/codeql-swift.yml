@@ -22,10 +22,19 @@ permissions:
 
 jobs:
   analyze:
-    name: Analyze (swift)
-    # CodeQL cannot trace Swift builds on macOS 27 or with Xcode 27.
-    runs-on: macos-26
-    timeout-minutes: 30
+    name: Analyze (${{ matrix.name }})
+    # CodeQL traces Swift builds only up to macOS 26 and Xcode 26, and on
+    # Apple Silicon it runs the traced build under Rosetta.
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: menubar
+            category: /language:swift
+          - name: tools
+            category: /language:swift-tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,10 +43,19 @@ jobs:
         with:
           languages: swift
           build-mode: manual
-      - name: Build the Swift packages
+      - name: Build the menubar app
+        if: matrix.name == 'menubar'
+        # Keep each target's source compilation in one compiler batch.
+        run: >-
+          swift build --package-path menubar --target SecureAgentMenubar
+          --disable-index-store -Xswiftc -driver-batch-count -Xswiftc 1
+      - name: Build the image-text tool and the model filter
+        if: matrix.name == 'tools'
         run: |
-          swift build --package-path menubar
-          swift build --package-path model-filter
+          swift build --package-path menubar --target ImageText \
+            --disable-index-store -Xswiftc -driver-batch-count -Xswiftc 1
+          swift build --package-path model-filter \
+            --disable-index-store -Xswiftc -driver-batch-count -Xswiftc 1
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
-          category: /language:swift
+          category: ${{ matrix.category }}
