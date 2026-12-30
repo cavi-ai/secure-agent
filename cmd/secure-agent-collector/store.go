@@ -284,8 +284,10 @@ func (s *Store) Append(env Envelope) error {
 // Caller must hold mu or be single-threaded. Replay supplies records that are
 // already on disk, so only live delivery writes to the log.
 func (s *Store) applyOnce(env Envelope, receivedAt string, persist bool) error {
-	if !env.hasSequence() {
-		return errors.New("missing sequence")
+	// The webhook validates live deliveries before calling Append. On replay,
+	// skip records without sequence coordinates so they cannot retire a boot.
+	if !persist && !env.hasSequence() {
+		return nil
 	}
 	key, tracked := envelopeDeliveryKey(env)
 	ts := receiptTime(receivedAt)
@@ -1094,7 +1096,7 @@ func (l *jsonlLog) replay(s *Store) error {
 		err = scanLinesForward(f, func(line []byte) {
 			var rec envelopeFile
 			if json.Unmarshal(line, &rec) == nil {
-				_ = s.applyOnce(rec.Envelope, rec.ReceivedAt, false)
+				s.applyOnce(rec.Envelope, rec.ReceivedAt, false)
 			}
 		})
 		f.Close()
