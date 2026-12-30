@@ -79,6 +79,31 @@ func call(t *testing.T, a *API, method, path, body string) *httptest.ResponseRec
 	return w
 }
 
+func TestExpectedListsOnlyActiveDestinations(t *testing.T) {
+	deps := expectedTestDeps(t)
+	path := filepath.Join(t.TempDir(), "expected.json")
+	const content = `[
+		{"agent":"claude","reader":"tool","path":"/work/.env","dest":"Cloudflare"},
+		{"agent":"claude","reader":"tool","path":"/work/.env","dest":"example.com"},
+		{"agent":"claude","reader":"*","path":"/work/test/.env","dest":"*","scope":"file"}
+	]`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deps.Policy.Expected = correlate.NewExpectStore(path)
+	response := call(t, newTestAPI(deps), "GET", "/expected", "")
+	var patterns []correlate.ExpectedPattern
+	if err := json.Unmarshal(response.Body.Bytes(), &patterns); response.Code != 200 || err != nil {
+		t.Fatalf("GET /expected: %d %s, %v", response.Code, response.Body, err)
+	}
+	if len(patterns) != 2 || patterns[0].Scope != "file" || patterns[1].Dest != "example.com" {
+		t.Fatalf("listed patterns = %+v, want the file and exact host exceptions", patterns)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != content {
+		t.Fatalf("listing modified stored policy: %q, %v", got, err)
+	}
+}
+
 // Marking a flag expected stores its pattern, reviews the open flags of that
 // pattern only, writes an ok label and an audit entry; Forget removes it.
 func TestExpectedFlow(t *testing.T) {

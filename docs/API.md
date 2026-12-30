@@ -42,7 +42,7 @@ The [generated route registry](reference/ROUTES.md) lists the current canonical 
 | `/agent/worktree` | `POST` | Ask the chat about one worktree (`{"path"}`): the question carries the checker's facts and the repository data as untrusted evidence; follow-ups keep it in context. |
 | `/agent/recommendations` | `GET`, `POST` | Review queued analysis replies; `POST {"message_id","state":"dismissed"}` dismisses a pending item. |
 | `/agent/actions` | `POST` | Start the exact local command stored on an assistant message: `{"message_id":123}`. The caller cannot supply command text. |
-| `/agent/plans` | `GET`, `POST`, `DELETE` | Plans with whether each can run now; save a recommendation (`{"message_id"}`) or write one. |
+| `/agent/plans` | `GET`, `POST`, `DELETE` | List plans and their readiness, save a recommendation (`{"message_id","harness"}`), or write a plan. |
 | `/agent/dispatch` | `POST` | Run a plan's harness on the local Ollama: `{"plan_id","mode":"headless|terminal"}`. |
 
 Query the owner-scoped Unix socket from a terminal:
@@ -1340,7 +1340,7 @@ The console's Agent tab (see [SYSTEM_AGENT.md](SYSTEM_AGENT.md)). Every route is
 | `/agent/actions` | `POST` | `{"message_id"}` | `202 {"run":{...}}` starts only the stored assistant message's exact local command, once. The caller cannot supply a command, folder or mode. `404` no command; `409` already claimed or another local run active. |
 | `/agent/chat` | `DELETE` | — | Clears the conversation; plans and runs stay. `409` while answering. |
 | `/agent/plans` | `GET` | — | Plans newest first, each with `ready` and `reason` computed now. |
-| `/agent/plans` | `POST` | `{"message_id"}` saves a pending recommendation as a plan; `{"id", …}` edits a plan; otherwise `{"title","harness","mode":"headless|terminal","workdir","task","steps","skills","model"}` creates a separate handoff | `{"plan":{...}}`. Pi plans require terminal mode. `400` unknown harness or mode, relative folder, empty task; `404` unknown `id`; `409` the plan's run is in flight; `422` secret. |
+| `/agent/plans` | `POST` | `{"message_id","harness"}` saves a pending recommendation as a plan; `{"id", …}` edits a plan; otherwise `{"title","harness","mode":"headless\|terminal","workdir","task","steps","skills","model"}` creates a separate handoff | `{"plan":{...}}`. Pi plans require terminal mode. `400` unknown harness or mode, relative folder, empty task; `404` unknown `id`; `409` the plan's run is in flight; `422` secret. |
 | `/agent/plans?id=` | `DELETE` | — | `404` unknown, `409` running. |
 | `/agent/dispatch` | `POST` | `{"plan_id","mode","workdir","model"}` (the last three optional; kept on the plan) | `202 {"run":{...}}` with `status` `running` (headless; poll `/agent/runs`), `opened` (a Terminal window opened) or `manual` (`detail` holds `sh '<script>'` to run). `400` missing folder, `404` unknown plan, `409` off, harness not ready (the plan keeps the reason in `note`) or a headless run already in flight. |
 | `/agent/runs` | `GET` | — | Runs newest first: `{"id","plan_id","ts","finished_at","title","harness","mode","model","workdir","status":"running|done|failed|timeout|opened|manual","exit_code","command","output","detail"}`. |

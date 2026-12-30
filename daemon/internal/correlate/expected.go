@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -157,7 +158,9 @@ func (s *ExpectStore) ListResult() ([]ExpectedPattern, error) {
 	if err := s.loadForOperatorLocked(); err != nil {
 		return nil, err
 	}
-	return s.sortedLocked(), nil
+	return slices.DeleteFunc(s.sortedLocked(), func(p ExpectedPattern) bool {
+		return p.Dest == "" || p.Dest != DestLabel(p.Dest)
+	}), nil
 }
 
 // Add records p (its Key is derived) and returns the stored entry. Adding a

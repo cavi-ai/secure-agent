@@ -39,6 +39,10 @@ type Envelope struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
+func (env Envelope) hasSequence() bool {
+	return env.Boot != "" && env.Seq != 0
+}
+
 // knownKinds bounds accepted kinds — unknown kinds are rejected, so a future
 // node version cannot corrupt rollups. "status" is the heartbeat/posture
 // envelope every node pushes regardless of its event subscriptions. "session"
@@ -354,7 +358,7 @@ func (c *Collector) handleHook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown kind", http.StatusBadRequest)
 		return
 	}
-	if env.Boot == "" || env.Seq == 0 {
+	if !env.hasSequence() {
 		http.Error(w, "missing sequence", http.StatusBadRequest)
 		return
 	}

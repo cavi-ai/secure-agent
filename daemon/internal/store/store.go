@@ -253,17 +253,30 @@ func (s *Store) SetEventRetention(conn, other time.Duration) {
 	s.eventRetention = other
 }
 
-// keepOtherStore renames the database and its sidecars so a new store can
-// begin at dbPath, and returns the kept database's path.
-func keepOtherStore(dbPath string, now time.Time) (string, error) {
+// keepOtherStore closes and archives a standalone database. Switching out of
+// WAL mode checkpoints committed records and requires exclusive SQLite access.
+func keepOtherStore(db *sql.DB, dbPath string, now time.Time) (string, error) {
+	var mode string
+	err := db.QueryRow(`PRAGMA journal_mode = DELETE`).Scan(&mode)
+	closeErr := db.Close()
+	if err != nil {
+		return "", fmt.Errorf("checkpoint database for archive: %w", err)
+	}
+	if mode != "delete" {
+		return "", fmt.Errorf("checkpoint database for archive: journal mode is %q", mode)
+	}
+	if closeErr != nil {
+		return "", fmt.Errorf("close database for archive: %w", closeErr)
+	}
+
 	kept := dbPath + ".schema-" + now.UTC().Format("20060102T150405Z")
 	if _, err := os.Lstat(kept); err == nil {
 		return "", fmt.Errorf("%s already exists", kept)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.Rename(dbPath+suffix, kept+suffix); err != nil && !(suffix != "" && errors.Is(err, os.ErrNotExist)) {
-			return "", err
-		}
+	if err := os.Rename(dbPath, kept); err != nil {
+		return "", err
 	}
 	return kept, nil
 }
@@ -315,8 +328,7 @@ func Open(dbPath, jsonlPath string) (*Store, error) {
 	if errors.Is(err, errSchemaVersion) && dbPath != "" {
 		// A store stamped with another schema version is kept under a new
 		// name and a new store begins.
-		db.Close()
-		kept, keepErr := keepOtherStore(dbPath, time.Now())
+		kept, keepErr := keepOtherStore(db, dbPath, time.Now())
 		if keepErr != nil {
 			return nil, fmt.Errorf("initialize database schema: %w: %v", err, keepErr)
 		}

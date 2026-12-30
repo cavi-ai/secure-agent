@@ -35,6 +35,48 @@ func TestRetiredBootKeepsEvidenceWithoutRollingBackVersion(t *testing.T) {
 	}
 }
 
+func TestReplaySkipsEnvelopesWithoutSequence(t *testing.T) {
+	for _, storage := range []string{"jsonl", "sqlite"} {
+		t.Run(storage, func(t *testing.T) {
+			dir := t.TempDir()
+			original, err := NewStoreWithStorage(dir, storage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { original.Close() })
+			at := time.Now().UTC().Add(-2 * gapGrace).Format(time.RFC3339Nano)
+			for _, env := range []Envelope{
+				seqEnv("n1", "active", 1), seqEnv("n1", "active", 3),
+				seqEnv("n1", "", 4), seqEnv("n1", "invalid", 0),
+			} {
+				if err := original.log.Append(env, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := original.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			replayed, err := NewStoreWithStorage(dir, storage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer replayed.Close()
+			states := replayed.Rollup()
+			if len(states) != 1 {
+				t.Fatalf("replayed nodes = %d, want 1", len(states))
+			}
+			if node := states[0]; node.BootID != "active" || node.Gaps != 1 || node.Flags != 2 {
+				t.Fatalf("replayed node = %+v, want active boot with one gap and two flags", node)
+			}
+			mustAppend(t, replayed, seqEnv("n1", "active", 2))
+			if node := replayed.Rollup()[0]; node.Gaps != 0 || node.Flags != 3 {
+				t.Fatalf("node after late delivery = %+v, want no gaps and three flags", node)
+			}
+		})
+	}
+}
+
 func TestLargeSequenceJumpCountsLossWithoutExpandingEveryHole(t *testing.T) {
 	rt := &nodeRuntime{state: &NodeState{}}
 	old := time.Now().Add(-10 * time.Minute)
