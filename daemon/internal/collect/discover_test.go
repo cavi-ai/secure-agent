@@ -133,6 +133,52 @@ func TestDiscoverShapedFindsOnlyShapedFiles(t *testing.T) {
 	t.Logf("shaped discovery listed %d of %d directories", reads, treeDirs)
 }
 
+func TestDiscoverDirectorySkipsOnlyAntigravityTranscriptDuplicates(t *testing.T) {
+	home := t.TempDir()
+	const logs = "brain/session/.system_generated/logs/"
+	const appLogs = ".gemini/antigravity/" + logs
+	const cliLogs = ".gemini/antigravity-cli/" + logs
+	files := []struct {
+		path    string
+		keep    bool
+		harness string
+	}{
+		{"antigravity/brain/events.jsonl", true, "unknown"},
+		{"antigravity/" + logs + "transcript_full.jsonl", true, "unknown"},
+		{"antigravity-cli/" + logs + "transcript_full.jsonl", true, "unknown"},
+		{appLogs + "events.jsonl", true, "unknown"},
+		{appLogs + "transcript_full.jsonl", true, "antigravity"},
+		{appLogs + "transcript.jsonl", false, "unknown"},
+		{appLogs + "chunks/transcript/00000000.jsonl", false, "unknown"},
+		{cliLogs + "transcript_full.jsonl", true, "antigravity"},
+		{cliLogs + "transcript.jsonl", false, "unknown"},
+		{cliLogs + "chunks/transcript/00000000.jsonl", false, "unknown"},
+		{".gemini/antigravity/brain/project/" + logs + "transcript_full.jsonl", true, "unknown"},
+	}
+	for _, file := range files {
+		p := filepath.Join(home, file.path)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := map[string]bool{}
+	for _, file := range walkDir(home) {
+		seen[file.path] = true
+	}
+	for _, file := range files {
+		p := filepath.Join(home, file.path)
+		if seen[p] != file.keep {
+			t.Errorf("discovered %s = %t, want %t", file.path, seen[p], file.keep)
+		}
+		if got := harnessForPath(p); got != file.harness {
+			t.Errorf("harness for %s = %q, want %q", file.path, got, file.harness)
+		}
+	}
+}
+
 // On shaped glob targets the seed and never-replay rules hold: a
 // pre-existing transcript is seeded to EOF, one created after startup is
 // read from byte 0, and an idle transcript that grows is read from its saved

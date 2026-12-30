@@ -218,13 +218,9 @@ func walkDir(dir string) []found {
 		if err != nil || de.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 			return nil
 		}
-		// agy writes the same steps three ways (transcript.jsonl,
-		// transcript_full.jsonl, and chunk files); trace only the full
-		// one so a step is never emitted — or redaction-scanned — twice.
-		if inAGYBrain(filepath.ToSlash(path)) {
-			if !strings.HasSuffix(path, "/transcript_full.jsonl") {
-				return nil
-			}
+		// The plain transcript and chunks duplicate the full transcript.
+		if logPath := agyLogPath(path); logPath == "transcript.jsonl" || isAGYChunkLog(logPath) {
+			return nil
 		}
 		if f, ok := statFile(path); ok {
 			res = append(res, f)

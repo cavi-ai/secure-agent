@@ -111,33 +111,34 @@ func (t *AGYTracer) Session() (id, workspace string) { return t.sessionID, t.wor
 // Chunk files and the plain transcript variant are excluded to avoid triple
 // reading the same steps.
 func IsAGYTranscriptPath(path string) bool {
-	p := filepath.ToSlash(path)
-	return inAGYBrain(p) &&
-		strings.HasSuffix(p, "/.system_generated/logs/transcript_full.jsonl")
+	return agyLogPath(path) == "transcript_full.jsonl"
 }
 
-// agyBrainDirs are the brain directories of the Antigravity CLI and app.
-var agyBrainDirs = []string{"/antigravity-cli/brain/", "/antigravity/brain/"}
-
-// inAGYBrain reports whether a slash-separated path lies in an agy brain
-// directory.
-func inAGYBrain(p string) bool {
-	for _, dir := range agyBrainDirs {
-		if strings.Contains(p, dir) {
-			return true
+// agyLogPath returns the path relative to a session's generated logs directory.
+func agyLogPath(path string) string {
+	p := "/" + filepath.ToSlash(filepath.Clean(path))
+	for _, brain := range []string{"/.gemini/antigravity-cli/brain/", "/.gemini/antigravity/brain/"} {
+		i := strings.LastIndex(p, brain)
+		if i == -1 {
+			continue
+		}
+		_, rest, _ := strings.Cut(p[i+len(brain):], "/")
+		if logPath, ok := strings.CutPrefix(rest, ".system_generated/logs/"); ok {
+			return logPath
 		}
 	}
-	return false
+	return ""
 }
 
 // IsAGYChunkPath reports whether a file is an agy transcript chunk — the same
 // steps split into pieces. The scanner skips these entirely so redaction does
 // not re-scan duplicated content.
 func IsAGYChunkPath(path string) bool {
-	p := filepath.ToSlash(path)
-	return inAGYBrain(p) &&
-		strings.Contains(p, "/logs/chunks/") &&
-		strings.HasSuffix(p, ".jsonl")
+	return isAGYChunkLog(agyLogPath(path))
+}
+
+func isAGYChunkLog(logPath string) bool {
+	return strings.HasPrefix(logPath, "chunks/") && strings.HasSuffix(logPath, ".jsonl")
 }
 
 // ParseLine consumes one transcript line and returns zero or more trace
