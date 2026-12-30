@@ -20,8 +20,7 @@ var trimFlagsSQL = `DELETE FROM flags WHERE rowid IN (
 	SELECT rowid FROM flags ORDER BY ` + timestampOrderExpr("ts") + `, id
 	LIMIT max(0, (SELECT COUNT(*) FROM flags) - ?))`
 
-var flagTimeIndexSQL = `CREATE INDEX IF NOT EXISTS idx_flags_instant_time ON flags(` + timestampOrderExpr("ts") + `, id);
-	DROP INDEX IF EXISTS idx_flags_time;`
+var flagTimeIndexSQL = `CREATE INDEX IF NOT EXISTS idx_flags_instant_time ON flags(` + timestampOrderExpr("ts") + `, id);`
 
 // FlagGeneration changes after every write to flags or advisor verdicts, so
 // a caller can reuse a flag read until it does.
@@ -200,17 +199,6 @@ func evidenceCitesHost(evidenceJSON, host string) bool {
 		// must not determine whether an operator's destination mute applies.
 		h := item.Label
 		if item.Kind != "connect" || h == "" {
-			line := item.String()
-			idx := strings.Index(line, "connected to ")
-			if idx < 0 {
-				continue
-			}
-			h = line[idx+len("connected to "):]
-			if at := strings.Index(h, " at "); at >= 0 {
-				h = h[:at]
-			}
-		}
-		if h == "" {
 			continue
 		}
 		// Strip port (IPv6-bracket aware).
@@ -250,7 +238,7 @@ func (s *Store) AcknowledgeFlag(id string) bool {
 	n, _ := res.RowsAffected()
 	if n > 0 {
 		s.flagsChanged()
-		if wrote, err := s.syncLegacyReviewsLocked([]string{id}); wrote || err != nil {
+		if wrote, err := s.syncAcknowledgedReviewsLocked([]string{id}); wrote || err != nil {
 			s.noteWrite("finding reviews", err)
 		}
 	}
@@ -303,7 +291,7 @@ func (s *Store) AcknowledgeFlagsReason(ids []string, reason string) int {
 	if n > 0 {
 		s.flagsChanged()
 	}
-	if wrote, err := s.syncLegacyReviewsLocked(ids); wrote || err != nil {
+	if wrote, err := s.syncAcknowledgedReviewsLocked(ids); wrote || err != nil {
 		s.noteWrite("finding reviews", err)
 	}
 	return n
@@ -523,7 +511,7 @@ func flagLimit(limit int) int {
 }
 
 // CriticalFlagsMissingAdvisor rejects failed reads without returning a
-// partial backfill. Nullable legacy metadata is decoded like other flag reads.
+// partial backfill. Nullable metadata is decoded like other flag reads.
 func (s *Store) CriticalFlagsMissingAdvisor(since time.Time, limit int) (flags []model.Flag, readErr error) {
 	defer func() { s.noteRead("advisor backfill", readErr) }()
 	// Invalid dates must reach the decoder rather than disappear from the

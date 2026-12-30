@@ -18,7 +18,7 @@ func TestPosturePreservesFindingAssessment(t *testing.T) {
 		name, risk, control, residual, reason string
 		flag                                  model.Flag
 	}{
-		{"unknown", "unknown", "unknown", "unknown", "Unverified proxy-secret-leak finding (legacy evidence only; inspect recorded details).", model.Flag{ID: "unknown", Rule: "proxy-secret-leak", Severity: 3, Evidence: model.EvidenceFromStrings("blocked")}},
+		{"unknown", "unknown", "unknown", "unknown", "Unverified proxy-secret-leak finding (unsupported evidence; inspect recorded details).", model.Flag{ID: "unknown", Rule: "proxy-secret-leak", Severity: 3, Evidence: []model.EvidenceItem{{Kind: "violation", Label: "blocked"}}}},
 		{"model visible", "critical", "unknown", "model-exposure", "A sensitive file was read through an agent tool and became model-visible.", read},
 		{"monitor", "critical", "observed-only", "transmission-attempt", "A registered secret fingerprint matched an inspected outbound request body. The local proxy observed this attempt without blocking it.", payloadFlag(t, "fingerprint", "would-block", "would-block")},
 		{"blocked", "critical", "blocked", "transmission-attempt", "A registered secret fingerprint matched an inspected outbound request body. The local proxy rejected this request before forwarding.", payloadFlag(t, "fingerprint", "block", "block")},

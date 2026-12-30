@@ -80,7 +80,7 @@ final class NotificationReconcileTests: XCTestCase {
             ts: "",
             pid: 4242,
             agent: "opencode",
-            evidence: [.legacy("secret sent to evil.example.com")],
+            evidence: [EvidenceItemModel(kind: "violation", label: "secret sent to evil.example.com")],
             title: "Secret leaving in agent traffic"
         )
         let text = NotificationManager.notificationText(for: served)
@@ -95,8 +95,8 @@ final class NotificationReconcileTests: XCTestCase {
         XCTAssertEqual(clawText.body, "keychain access")
         XCTAssertEqual(clawText.subtitle, "OpenClaw · PID 99")
 
-        let legacyInfo = ["pid": 99, "started_at": "2026-12-21T10:00:00Z", "agent": "openclaw"] as [String: Any]
-        XCTAssertNil(NotificationManager.terminateTarget(from: legacyInfo))
+        let unverifiedInfo = ["pid": 99, "started_at": "2026-12-21T10:00:00Z", "agent": "openclaw"] as [String: Any]
+        XCTAssertNil(NotificationManager.terminateTarget(from: unverifiedInfo))
         let target = NotificationManager.terminateTarget(from: ["pid": 99, "verified_started_at": "2026-12-21T10:00:00Z", "agent": "openclaw"])
         XCTAssertEqual(target?.title, "OpenClaw")
     }

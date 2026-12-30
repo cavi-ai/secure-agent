@@ -67,21 +67,21 @@ func TestFlagReadQueryFailure(t *testing.T) {
 	}
 }
 
-func TestFlagReadAcceptsLegacyNullableFields(t *testing.T) {
+func TestFlagReadAcceptsNullableFields(t *testing.T) {
 	s, err := Open("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.db.Exec("INSERT INTO flags (id,severity,ts,pid) VALUES ('legacy',3,?,1)", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+	if _, err := s.db.Exec("INSERT INTO flags (id,severity,ts,pid) VALUES ('sparse',3,?,1)", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.QueryFlags(FlagFilter{})
-	if err != nil || len(got) != 1 || got[0].ID != "legacy" || got[0].Process != nil || got[0].LastSeen != nil {
+	if err != nil || len(got) != 1 || got[0].ID != "sparse" || got[0].Process != nil || got[0].LastSeen != nil {
 		t.Fatalf("nullable flag read: %+v, %v", got, err)
 	}
-	flag, found, err := s.GetFlag("legacy")
-	if err != nil || !found || flag.ID != "legacy" || flag.Process != nil || flag.LastSeen != nil {
+	flag, found, err := s.GetFlag("sparse")
+	if err != nil || !found || flag.ID != "sparse" || flag.Process != nil || flag.LastSeen != nil {
 		t.Fatalf("nullable flag detail: %+v, %v, %v", flag, found, err)
 	}
 }

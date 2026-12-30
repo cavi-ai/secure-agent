@@ -376,8 +376,7 @@
               <div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>No agents running yet — start Claude Code, Grok Build, or Codex and they'll appear here</span></div>
             </div>
           </div>
-          <!-- Legacy fallback: daemons without the sessions spine render the
-               process-tree board here. -->
+          <!-- The process-tree board renders here while the session list is unavailable. -->
           <p class="report-health" data-reports="snapshot" role="status" hidden></p>
           <div class="panel-body" id="session-board" hidden></div>
         </section>
@@ -465,7 +464,7 @@
         <button type="button" class="subtab-btn" id="protection-tab-audit" data-action="goto-protection" data-protection-view="audit" role="tab" aria-selected="false" aria-controls="protection-audit">Audit</button>
       </nav>
 
-      <!-- Protection retains the existing renderer targets and legacy routes. -->
+      <!-- Protection retains the existing renderer targets and short routes. -->
       <div class="tabpanel" id="tab-egress" role="tabpanel" hidden>
         <div class="protection-view" id="protection-traffic" data-protection-section="traffic" role="tabpanel" aria-labelledby="protection-tab-traffic" hidden>
           <section class="panel" id="recurring-egress-panel">
@@ -628,7 +627,7 @@
             </section>
             <section class="panel" id="policy-guard-panel">
               <div class="panel-head">
-                <h2><svg class="icon"><use href="#i-shield"/></svg>Legacy guard decisions</h2>
+                <h2><svg class="icon"><use href="#i-shield"/></svg>Standing guard decisions</h2>
                 <span class="badge" id="badge-guard-rules">0</span>
                 <button type="button" class="btn btn-ghost btn-sm" data-action="policy-refresh" title="Reload the policy lists"><svg class="icon"><use href="#i-refresh"/></svg><span>Refresh</span></button>
               </div>

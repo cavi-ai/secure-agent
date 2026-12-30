@@ -1709,7 +1709,7 @@ public final class AppState: ObservableObject {
             ])
         s.flags = [FlagModel(id: "f1", rule: "proxy-secret-leak", severity: 3, ts: "",
                              pid: 6033, agent: "grok-build",
-                             evidence: [.legacy("anthropic-key detected in request body to logs.example.com")])]
+                             evidence: [EvidenceItemModel(kind: "violation", label: "anthropic-key", text: "anthropic-key detected in request body to logs.example.com")])]
         s.pendingGuard = GuardPending(id: "g1", agent: "claude", tool: "Read",
                                       path: "/Users/dev/workspace/api-service/.env",
                                       ruleID: "env-files", ts: "", scopeText: nil, advisor: nil)
@@ -1742,7 +1742,7 @@ public final class AppState: ObservableObject {
             ])
         s.flags = [FlagModel(id: "f9", rule: "keychain-access", severity: 2, ts: "",
                              pid: 901, agent: "grok-build",
-                             evidence: [.legacy("grok-build (pid 901) accessed keychain file login.keychain-db at 2026-09-08T09:00:00Z")])]
+                             evidence: [EvidenceItemModel(kind: "keychain", label: "login.keychain-db", text: "grok-build (pid 901) accessed keychain file login.keychain-db at 2026-09-08T09:00:00Z")])]
         s.connected = true
         return s
     }

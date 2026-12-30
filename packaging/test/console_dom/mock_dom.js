@@ -198,13 +198,10 @@
       return { status: 'ok' };
     }
     if (p === '/agent/plans') {
-      const m = chat.messages.find(x => x.id === body.message_id);
-      const src = m ? m.proposal : body;
-      const plan = { id: ++agentSeq, created_at: iso(0), source: m ? 'agent' : 'operator', message_id: body.message_id || 0,
-        title: src.title || String(src.task).split('\n')[0], harness: src.harness, mode: src.mode, workdir: src.workdir, task: src.task,
-        steps: src.steps || [], skills: src.skills || [], status: 'saved', ready: true };
+      const plan = { id: ++agentSeq, created_at: iso(0), source: 'operator', message_id: body.message_id || 0,
+        title: body.title || String(body.task).split('\n')[0], harness: body.harness, mode: body.mode, workdir: body.workdir, task: body.task,
+        steps: body.steps || [], skills: body.skills || [], status: 'saved', ready: true };
       data['/agent/plans'].unshift(plan);
-      if (m) m.plan_id = plan.id;
       return { plan };
     }
     if (p === '/agent/dispatch') {
@@ -259,7 +256,7 @@
     }, 5500);
   }
   // agentdispatch: Run headless on the ready plan, confirmed; the run
-  // finishes 1.5s later. Then Save plan on the first proposal.
+  // finishes 1.5s later.
   if (scenarios.has('agentdispatch')) {
     setTimeout(() => {
       document.querySelector('#agent-plans [data-plan="1"] [data-action="agent-dispatch"][data-mode="headless"]').click();
@@ -268,7 +265,6 @@
         if (ok) ok.click();
       }, 300);
     }, 3000);
-    setTimeout(() => document.querySelector('#agent-thread [data-action="agent-save-proposal"][data-message="2"]').click(), 5000);
   }
 
   // Stateful POST handling: mutations change the fixture so the DOM tests

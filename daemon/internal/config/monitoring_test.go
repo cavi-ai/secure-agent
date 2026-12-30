@@ -10,7 +10,7 @@ func TestFileTelemetryChoicePreservesDiscoveryUntilExplicitlyConfigured(t *testi
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	cfg, err := LoadStrict(path)
 	if err != nil || !cfg.FileTelemetryOn() {
-		t.Fatalf("legacy discovery changed: %v", err)
+		t.Fatalf("default discovery changed: %v", err)
 	}
 	for _, enabled := range []bool{false, true} {
 		value := "false"

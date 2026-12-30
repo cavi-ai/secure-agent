@@ -26,7 +26,7 @@ test('measurement sorts keep unknown after measured zero and preserve partial sa
   const rows=[row('unknown'),row('zero',{duration_samples:3,char_samples:3}),row('partial',{total_ms:50,duration_samples:1,chars:20,char_samples:1}),row('largest',{total_ms:100,duration_samples:3,chars:200,char_samples:3})];
   for(const sort of ['total_ms','chars']) assert.deepEqual(scripts(ctx.selectHookHistory(rows,{sort})),['largest','partial','zero','unknown']);
   assert.deepEqual(scripts(ctx.selectHookHistory([row('b'),row('a')],{sort:'runs'})),['a','b']);
-  assert.deepEqual(scripts(ctx.selectHookHistory([row('legacy',{total_ms:10,duration_samples:undefined}),row('unknown')],{sort:'total_ms'})),['legacy','unknown']);
+  assert.deepEqual(scripts(ctx.selectHookHistory([row('unsampled',{total_ms:10,duration_samples:undefined}),row('unknown')],{sort:'total_ms'})),['unsampled','unknown']);
 });
 
 test('filtered empty history retains totals, controls and stale-read notice', () => {

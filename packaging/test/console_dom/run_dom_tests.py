@@ -127,7 +127,7 @@ def serve_with_csp(tmp):
 
 
 def write_fixture(tmp, query_string, fixture=None):
-    # Legacy interaction probes select named scenarios. Payloads and scripted
+    # Interaction probes select named scenarios. Payloads and scripted
     # responses are test-owned and can be declared without a driver edit.
     scenarios = []
     for key, value in parse_qsl(query_string.split('#', 1)[0].lstrip('?'), keep_blank_values=True):

@@ -22,7 +22,7 @@ func TestAnalyzer_Analyze(t *testing.T) {
 		PID:      1234,
 		Agent:    "cursor",
 		TS:       time.Now(),
-		Evidence: model.EvidenceFromStrings("file:/Users/test/.env", "net:1.2.3.4:443"),
+		Evidence: []model.EvidenceItem{{Kind: "read", Label: "/Users/test/.env"}, {Kind: "connect", Label: "1.2.3.4:443"}},
 	}
 
 	events := []event.Event{
@@ -169,17 +169,16 @@ func TestAnalyzerFollowsTheSharedPathRules(t *testing.T) {
 func TestSubjectForFlag(t *testing.T) {
 	cases := []struct {
 		name     string
-		evidence []string
+		evidence []model.EvidenceItem
 		want     string
 	}{
-		{"conn prefix", []string{"conn:evil.example.com:443"}, "evil.example.com:443"},
-		{"file prefix", []string{"file:/Users/x/.aws/credentials"}, "/Users/x/.aws/credentials"},
-		{"prose conn", []string{"codex (pid 1) read /x at t, then connected to evil.example.com:443 at t2"}, "evil.example.com:443"},
-		{"prose file", []string{"codex (pid 1) read /Users/x/.env at t"}, "/Users/x/.env"},
-		{"none", []string{"something happened"}, ""},
+		{"connection", []model.EvidenceItem{{Kind: "read", Label: "/x"}, {Kind: "connect", Label: "evil.example.com:443"}}, "evil.example.com:443"},
+		{"file", []model.EvidenceItem{{Kind: "read", Label: "/Users/x/.aws/credentials"}}, "/Users/x/.aws/credentials"},
+		{"keychain", []model.EvidenceItem{{Kind: "keychain", Label: "/Users/x/Library/Keychains/login.keychain-db"}}, "/Users/x/Library/Keychains/login.keychain-db"},
+		{"display text only", []model.EvidenceItem{{Kind: "violation", Text: "codex (pid 1) read /Users/x/.env at t, then connected to evil.example.com:443 at t2"}}, ""},
 	}
 	for _, c := range cases {
-		if got := SubjectForFlag(model.Flag{Evidence: model.EvidenceFromStrings(c.evidence...)}); got != c.want {
+		if got := SubjectForFlag(model.Flag{Evidence: c.evidence}); got != c.want {
 			t.Errorf("%s: subject = %q, want %q", c.name, got, c.want)
 		}
 	}

@@ -61,7 +61,7 @@ func TestFleetCriticalCountsFollowIntegerSeverityAfterReplay(t *testing.T) {
 			}
 			c, srv := testCollector(t, map[string]string{"n1": "[REDACTED]"})
 			payload := json.RawMessage(`{"rule":"read-then-connect","severity":` + tc.severity + `}`)
-			body, err := json.Marshal(Envelope{NodeID: "n1", Kind: "flag", Version: "v1", TS: time.Now().UTC().Format(time.RFC3339Nano), Payload: payload})
+			body, err := json.Marshal(Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Boot: "b", Seq: 1, TS: time.Now().UTC().Format(time.RFC3339Nano), Payload: payload})
 			if err != nil {
 				t.Fatal(err)
 			}

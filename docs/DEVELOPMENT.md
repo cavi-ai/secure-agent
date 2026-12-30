@@ -235,7 +235,7 @@ secure-agent/
 │   ├── devid_export.sh  # Developer ID signing and notarization through Xcode
 │   ├── make_icon.sh     # AppIcon.icns generation
 │   ├── install.sh       # Build, install to /Applications, launch
-│   ├── uninstall.sh     # Legacy installation cleanup
+│   ├── uninstall.sh     # Removes the CLI link and hooks
 │   └── test/            # Go/live smoke, packaging and console checks
 ├── docs/                 # User guides and technical references
 ├── CONTRIBUTING.md

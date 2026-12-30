@@ -39,8 +39,7 @@ const countWindow = 24 * time.Hour
 type NodeState struct {
 	NodeID  string `json:"node_id"`
 	Version string `json:"version"`
-	// Hostname/Labels arrive in status envelopes; empty on legacy nodes that
-	// only push events.
+	// Hostname/Labels arrive in status envelopes; empty until the first one.
 	Hostname string            `json:"hostname,omitempty"`
 	Labels   map[string]string `json:"labels,omitempty"`
 	// LastSeen is liveness (any accepted envelope — heartbeats included).
@@ -62,8 +61,7 @@ type NodeState struct {
 	PostureSummary string `json:"posture_summary,omitempty"`
 	NeedsYou       int    `json:"needs_you,omitempty"`
 	Agents         int    `json:"agents,omitempty"`
-	// HasStatus distinguishes heartbeat-capable nodes (tight liveness
-	// thresholds) from legacy event-only nodes (lenient ones).
+	// HasStatus reports that a status envelope has arrived.
 	HasStatus      bool   `json:"has_status"`
 	LatestIncident string `json:"latest_incident,omitempty"`
 	LatestFlag     string `json:"latest_flag,omitempty"`
@@ -72,7 +70,7 @@ type NodeState struct {
 	// best-effort by design; gaps make the loss honest instead of silent.
 	Gaps int `json:"gaps"`
 	// Budget is the node's resource-budget posture from its latest heartbeat
-	// (nil on legacy nodes). Lets the cross-node view rank by budget pressure.
+	// (nil until one reports it). Lets the cross-node view rank by budget pressure.
 	Budget *BudgetState `json:"budget,omitempty"`
 	BootID string       `json:"boot_id,omitempty"`
 }
@@ -286,6 +284,11 @@ func (s *Store) Append(env Envelope) error {
 // Caller must hold mu or be single-threaded. Replay supplies records that are
 // already on disk, so only live delivery writes to the log.
 func (s *Store) applyOnce(env Envelope, receivedAt string, persist bool) error {
+	// The webhook validates live deliveries before calling Append. On replay,
+	// skip records without sequence coordinates so they cannot retire a boot.
+	if !persist && !env.hasSequence() {
+		return nil
+	}
 	key, tracked := envelopeDeliveryKey(env)
 	ts := receiptTime(receivedAt)
 	cutoff := ts.Add(-redeliveryWindow)
@@ -323,11 +326,8 @@ func (s *Store) runtime(nodeID string) *nodeRuntime {
 
 // Separate publisher sinks can share a boot ID and use independent sequence
 // counters. Hash the full envelope using the log's JSON encoding so the same
-// delivery has the same key after replay. Legacy envelopes are untracked.
+// delivery has the same key after replay.
 func envelopeDeliveryKey(env Envelope) (deliveryKey, bool) {
-	if env.Boot == "" || env.Seq == 0 {
-		return deliveryKey{}, false
-	}
 	body, err := json.Marshal(env)
 	if err != nil {
 		return deliveryKey{}, false // Persistence handles invalid envelopes.
@@ -366,7 +366,7 @@ func (s *Store) apply(env Envelope, receivedAt string) {
 	rt := s.runtime(env.NodeID)
 	st := rt.state
 	ts := receiptTime(receivedAt)
-	currentBoot := env.Boot == "" || rt.trackSeq(env.Boot, env.Seq, ts)
+	currentBoot := rt.trackSeq(env.Boot, env.Seq, ts)
 	// Delayed deliveries still carry useful evidence, but cannot reset the
 	// active stream's sequence health or roll back its reported version.
 	if currentBoot && env.Version != "" {
@@ -767,7 +767,7 @@ func nodeRank(st *NodeState, now time.Time) int {
 	case st.HasStatus:
 		return 3 // heartbeat says all-clear
 	default:
-		return 4 // legacy event-only node, nothing actionable
+		return 4 // no status yet, nothing actionable
 	}
 }
 
@@ -841,23 +841,16 @@ func (s *Store) Query(nodeID string, kinds map[string]bool, limit int) []envelop
 	return s.log.Query(nodeID, kinds, limit)
 }
 
-// liveness thresholds. Heartbeat nodes report every ~60s by default, so
-// three missed intervals is genuinely suspicious; legacy event-only nodes
-// keep the old lenient thresholds (a quiet node might genuinely be idle).
+// liveness thresholds. Nodes report every ~60s by default, so three missed
+// intervals is genuinely suspicious.
 const (
-	statusStaleAfter = 3 * time.Minute
-	statusGoneAfter  = 10 * time.Minute
-	legacyStaleAfter = 10 * time.Minute
-	legacyGoneAfter  = 20 * time.Minute
+	staleAfter = 3 * time.Minute
+	goneAfter  = 10 * time.Minute
 )
 
-// livenessState classifies a node as "", "stale", or "gone" from its
-// heartbeat (or, for legacy nodes, event) cadence.
+// livenessState classifies a node as "", "stale", or "gone" from when it was
+// last heard.
 func livenessState(st *NodeState, now time.Time) string {
-	staleAfter, goneAfter := legacyStaleAfter, legacyGoneAfter
-	if st.HasStatus {
-		staleAfter, goneAfter = statusStaleAfter, statusGoneAfter
-	}
 	switch age := now.Sub(st.LastSeen); {
 	case age > goneAfter:
 		return "gone"

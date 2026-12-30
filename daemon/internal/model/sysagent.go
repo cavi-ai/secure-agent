@@ -28,22 +28,18 @@ type SysAgentMessage struct {
 	FlagIDs           []string `json:"flag_ids,omitempty"`
 	ReviewState       string   `json:"review_state,omitempty"` // pending | saved | dismissed
 	ClassifierTriaged bool     `json:"classifier_triaged,omitempty"`
-	// Harness is retained for older stored messages; new chat never routes to
-	// one. Workdir is the folder for a possible local command.
-	Harness string `json:"harness,omitempty"`
+	// Workdir is the folder for a possible local command.
 	Workdir string `json:"workdir,omitempty"`
 	// Skills the reply was written with (assistant).
 	Skills []string `json:"skills,omitempty"`
 	// Usage comes from the local model response. Rates are present only when
 	// the server supplies separate prompt and generation durations.
 	Usage *SysAgentUsage `json:"usage,omitempty"`
-	// Proposal is work the reply hands to a harness (assistant).
-	Proposal *SysAgentProposal `json:"proposal,omitempty"`
 	// LocalCommand is an exact shell command proposed by the local model.
 	// It cannot run until the operator confirms this message's id.
 	LocalCommand *SysAgentLocalCommand `json:"local_command,omitempty"`
 	LocalRunID   int64                 `json:"local_run_id,omitempty"`
-	// PlanID is the plan saved from Proposal, 0 until one is.
+	// PlanID is the plan saved from this recommendation, 0 until one is.
 	PlanID int64 `json:"plan_id,omitempty"`
 }
 
@@ -89,25 +85,11 @@ type SysAgentLocalCommand struct {
 	Mode    string `json:"mode"`
 }
 
-// SysAgentProposal is a legacy stored harness proposal. New chat replies
-// propose local commands; existing proposals remain dispatchable.
-type SysAgentProposal struct {
-	Title   string `json:"title"`
-	Harness string `json:"harness"` // claude | codex | openclaw | hermes
-	Mode    string `json:"mode"`    // headless | terminal
-	Workdir string `json:"workdir"`
-	// Task is the instruction the harness receives.
-	Task string `json:"task"`
-	// Steps are what the harness should do, for the operator to read.
-	Steps  []string `json:"steps"`
-	Skills []string `json:"skills"`
-}
-
-// SysAgentPlan is a proposal saved for dispatch now or later.
+// SysAgentPlan is harness work saved for dispatch now or later.
 type SysAgentPlan struct {
 	ID        int64     `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
-	// Source is agent (from a reply) or operator (written in the composer).
+	// Source is agent (from a recommendation) or operator (written in the composer).
 	Source    string   `json:"source"`
 	MessageID int64    `json:"message_id,omitempty"`
 	Title     string   `json:"title"`

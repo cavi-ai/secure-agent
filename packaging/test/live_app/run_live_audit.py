@@ -296,14 +296,14 @@ def run_checks(console_url: str, *, db_path: Path, harness: LiveAppHarness, dumm
           const tccCard = cards.find(c => c.id === 'flag-tcc-tamper' || c.text.toLowerCase().includes('privacy permissions') || c.text.toLowerCase().includes('tcc'));
           return {
             hasMonitorStoppedText: bodyText.includes('Monitor run pid') || cards.some(c => c.id.includes('monitor-stopped') || c.text.toLowerCase().includes('ended with no ending recorded')),
-            hasLegacyBoilerplate: bodyText.includes('The detector reported this finding'),
+            hasDetectorBoilerplate: bodyText.includes('The detector reported this finding'),
             keychainOk: !!keychainCard && !keychainCard.text.toLowerCase().includes('risk unknown') && keychainCard.text.toLowerCase().includes('keychain'),
             tccOk: !!tccCard && !tccCard.text.toLowerCase().includes('risk unknown') && (tccCard.text.toLowerCase().includes('tcc') || tccCard.text.toLowerCase().includes('privacy permissions')),
             cardCount: cards.length
           };
         })()""")
         assert not signal_state["hasMonitorStoppedText"], f"monitor-stopped leaked into UI banner/attention queue: {signal_state}"
-        assert not signal_state["hasLegacyBoilerplate"], f"Legacy boilerplate appeared on Home: {signal_state}"
+        assert not signal_state["hasDetectorBoilerplate"], f"Detector boilerplate appeared on Home: {signal_state}"
         assert signal_state["keychainOk"] and signal_state["tccOk"], f"Structured rule cards lacked concrete risk or factual copy: {signal_state}"
         results.append(f"PASS  Signal clarity verified across {signal_state['cardCount']} Home alerts (zero monitor-stopped banner, zero boilerplate)")
 
@@ -326,7 +326,7 @@ def run_checks(console_url: str, *, db_path: Path, harness: LiveAppHarness, dumm
         assert [t["tab"] for t in nav_info["tabs"]] == ["home", "sessions", "protection", "models", "system"], f"Expected 5 primary tabs, got: {nav_info}"
         assert [t["label"] for t in nav_info["tabs"]] == ["Live", "Sessions", "Rules & Secrets", "Local Models", "Clean"], f"Unexpected tab labels: {nav_info}"
         assert nav_info["hasSessionsNav"], f"Sessions nav button missing: {nav_info}"
-        assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"]), f"Legacy nav buttons remained: {nav_info}"
+        assert not (nav_info["hasMonitoringNav"] or nav_info["hasAgentNav"]), f"Removed nav buttons remained: {nav_info}"
         assert not (nav_info["hasAttentionSummary"] or nav_info["hasTrends"]), f"Cut Home widgets remained: {nav_info}"
         assert nav_info["postureBannerHiddenOnLive"], f"Redundant posture banner was visible on Live: {nav_info}"
         assert not nav_info["spendOpen"], f"Usage group should start collapsed: {nav_info}"

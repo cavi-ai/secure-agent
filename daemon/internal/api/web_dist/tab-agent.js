@@ -167,37 +167,6 @@ function agentHarnessBlock(status, id) {
   return h.ready ? '' : (h.reason || 'Not available now');
 }
 
-// agentProposalHTML: work a reply hands to a harness. Saved → the plan id
-// and its dispatch button; not saved → Save plan and a dispatch in the
-// proposed mode (app.js saves it first). A harness that cannot run now
-// keeps its dispatch disabled with the reason.
-function agentProposalHTML(m, status) {
-  const p = m.proposal;
-  if (!p) return '';
-  const steps = (p.steps || []).length
-    ? html`<ol class="agent-steps">${p.steps.map(s => raw(html`<li>${s}</li>`))}</ol>` : '';
-  const mode = p.mode === 'headless' ? 'Headless' : 'Terminal';
-  const verb = p.mode === 'headless' ? 'Run headless' : 'Open in terminal';
-  const block = agentHarnessBlock(status, p.harness);
-  const dis = block ? html` disabled title="${block}"` : '';
-  let actions;
-  if (m.plan_id) {
-    actions = html`<span class="agent-saved">Saved as plan #${Number(m.plan_id)}</span>
-      <button type="button" class="btn btn-primary btn-sm" data-action="agent-dispatch" data-plan="${Number(m.plan_id)}" data-mode="${p.mode}"${raw(dis)}>${verb}</button>`;
-  } else {
-    actions = html`<button type="button" class="btn btn-ghost btn-sm" data-action="agent-save-proposal" data-message="${Number(m.id)}">Save plan</button>
-      <button type="button" class="btn btn-primary btn-sm" data-action="agent-dispatch-proposal" data-message="${Number(m.id)}" data-mode="${p.mode}"${raw(dis)}>${verb}</button>`;
-  }
-  return html`<div class="agent-proposal">
-    <div class="agent-proposal-head">${raw(harnessChipHTML(p.harness, { label: false }))}<b>${p.title}</b><span class="badge">${mode}</span></div>
-    <div class="agent-plan-meta">${agentHarnessLabel(status, p.harness)} · <code>${p.workdir}</code></div>
-    ${block ? raw(html`<div class="agent-plan-reason">${block}</div>`) : ''}
-    ${raw(steps)}
-    <details class="agent-task"><summary>Task the harness receives</summary><pre>${p.task}</pre></details>
-    <div class="agent-actions">${raw(actions)}</div>
-  </div>`;
-}
-
 // agentWorktreeCardHTML: the question Discuss sent about one worktree, as a
 // compact card: the ask, the branch, and every fact the model was given
 // under a disclosure.
@@ -219,7 +188,7 @@ function agentMessageHTML(m, status, runs, activity) {
   }
   if (m.role === 'user' && m.origin === 'worktree') return agentWorktreeCardHTML(m);
   if (m.role === 'user') {
-    const route = [m.harness ? 'legacy harness selection (chat stayed on Ollama)' : '', m.workdir || ''].filter(Boolean).join(' · ');
+    const route = m.workdir || '';
     return html`<div class="agent-msg user">${raw(agentTextHTML(m.content))}${route ? raw(html`<div class="agent-msg-meta">${route}</div>`) : ''}</div>`;
   }
   const skills = (m.skills || []).length
@@ -235,7 +204,7 @@ function agentMessageHTML(m, status, runs, activity) {
     u.read_tool_calls ? `${Number(u.read_tool_calls)} read tool calls`
       : u.tool_calls ? `${Number(u.tool_calls)} tool requests (not executed)` : 'no model tool calls',
   ].filter(Boolean).join(' · ') : '';
-  return html`<div class="agent-msg assistant">${raw(agentTextHTML(m.content, true))}${stats ? raw(html`<div class="agent-msg-meta">${stats}</div>`) : ''}${raw(skills)}${raw(agentLocalCommandHTML(m, (runs || []).find(r => r.id === m.local_run_id), activity))}${raw(agentProposalHTML(m, status))}</div>`;
+  return html`<div class="agent-msg assistant">${raw(agentTextHTML(m.content, true))}${stats ? raw(html`<div class="agent-msg-meta">${stats}</div>`) : ''}${raw(skills)}${raw(agentLocalCommandHTML(m, (runs || []).find(r => r.id === m.local_run_id), activity))}</div>`;
 }
 
 // agentThreadItems: the chat as patchList items, with a pending line while

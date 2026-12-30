@@ -59,16 +59,6 @@ func TestGapDetectionBootResetIsNotLoss(t *testing.T) {
 	}
 }
 
-func TestGapDetectionIgnoresLegacyEnvelopes(t *testing.T) {
-	s := openTestStore(t, t.TempDir())
-	old := time.Now().Add(-10 * time.Minute)
-	applyAt(s, Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{}`)}, old)
-	applyAt(s, Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{}`)}, old)
-	if got := s.Rollup()[0].Gaps; got != 0 {
-		t.Fatalf("legacy node gaps = %d, want 0 (no boot/seq = no gap tracking)", got)
-	}
-}
-
 // A hole younger than gapGrace is a retry in flight, not a confirmed loss.
 func TestGapGracePeriod(t *testing.T) {
 	s := openTestStore(t, t.TempDir())
@@ -92,7 +82,7 @@ func TestRuleAggregatesCrossNode(t *testing.T) {
 		mk("n2", "sensitive-read-then-connect", 3),
 		mk("n1", "keychain-access", 1),
 	} {
-		if err := s.Append(env); err != nil {
+		if err := s.Append(sequenced(s, env)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -118,7 +108,7 @@ func TestRuleAggregatesCrossNode(t *testing.T) {
 func TestFleetRulesEndpoint(t *testing.T) {
 	_, srv := testCollector(t, map[string]string{"n1": "s3cret", "n2": "s3cret2"})
 	for node, secret := range map[string]string{"n1": "s3cret", "n2": "s3cret2"} {
-		body, _ := json.Marshal(Envelope{NodeID: node, Kind: "flag", Version: "v1",
+		body, _ := json.Marshal(Envelope{NodeID: node, Kind: "flag", Version: "v1", Boot: "b", Seq: 1,
 			TS:      time.Now().UTC().Format(time.RFC3339Nano),
 			Payload: json.RawMessage(`{"rule":"aws-key","severity":3}`)})
 		resp := post(t, srv, secret, body, node)

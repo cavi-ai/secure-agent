@@ -24,7 +24,7 @@ func TestMuteLoadFailureDoesNotAcknowledgeFlags(t *testing.T) {
 				t.Fatal(err)
 			}
 			st := testStore(t)
-			if _, err := st.PutFlag(flagFor("open-flag", "sensitive-read-then-connect", "then connected to api.example.com:443 at T")); err != nil {
+			if _, err := st.PutFlag(flagFor("open-flag", "sensitive-read-then-connect", "api.example.com:443")); err != nil {
 				t.Fatal(err)
 			}
 
@@ -60,9 +60,9 @@ func TestMuteFlowAcknowledgesExistingFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.PutFlag(flagFor("f1", "sensitive-read-then-connect", "then connected to localhost:62381 at T"))
-	st.PutFlag(flagFor("f2", "sensitive-read-then-connect", "then connected to 127.0.0.1:777 at T"))
-	st.PutFlag(flagFor("f3", "sensitive-read-then-connect", "then connected to api.example.com:443 at T"))
+	st.PutFlag(flagFor("f1", "sensitive-read-then-connect", "localhost:62381"))
+	st.PutFlag(flagFor("f2", "sensitive-read-then-connect", "127.0.0.1:777"))
+	st.PutFlag(flagFor("f3", "sensitive-read-then-connect", "api.example.com:443"))
 
 	mutes := correlate.NewMuteStore(dir + "/muted.json")
 
@@ -140,8 +140,8 @@ func TestMuteAgentRoundTrip(t *testing.T) {
 	}
 }
 
-func flagFor(id, rule, evidence string) model.Flag {
-	return model.Flag{ID: id, Rule: rule, Severity: 3, PID: 7, Agent: "cursor", Evidence: model.EvidenceFromStrings(evidence)}
+func flagFor(id, rule, host string) model.Flag {
+	return model.Flag{ID: id, Rule: rule, Severity: 3, PID: 7, Agent: "cursor", Evidence: []model.EvidenceItem{{Kind: "connect", Label: host, Sub: "egress"}}}
 }
 
 // Acknowledge is idempotent and validated at the API layer: a second ack
@@ -155,7 +155,7 @@ func TestFlagAcknowledgeEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	st.PutFlag(flagFor("valid-id.1", "sensitive-read-then-connect", "then connected to localhost:80 at T"))
+	st.PutFlag(flagFor("valid-id.1", "sensitive-read-then-connect", "localhost:80"))
 
 	a := newTestAPI(Deps{SocketPath: dir + "/d.sock", Store: st, Killer: nil, Status: nil})
 	h := a.buildMux()

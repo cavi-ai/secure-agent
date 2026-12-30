@@ -692,8 +692,6 @@ func sanitizeEvidenceLine(s string) string {
 	return evidenceLineSanitizer.Replace(s)
 }
 
-var evidenceHostRE = regexp.MustCompile(`connected to ([^:\s]+):\d+`)
-
 // reasoningSafeMaxTokens: budgeted for REASONING models (qwen3 et al spend
 // hundreds of tokens thinking before the JSON appears). Small models that
 // answer directly simply use less; the budget is a ceiling, not a target.
@@ -707,14 +705,6 @@ func evidenceHost(fl model.Flag) string {
 		if item.Kind == "connect" && item.Label != "" {
 			host, _, _ := strings.Cut(item.Label, ":")
 			return host
-		}
-	}
-	for _, item := range fl.Evidence {
-		if item.Kind != "text" {
-			continue
-		}
-		if m := evidenceHostRE.FindStringSubmatch(item.Text); m != nil {
-			return m[1]
 		}
 	}
 	return ""

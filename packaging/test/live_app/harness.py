@@ -289,8 +289,8 @@ worktrees:
                 (fid, rule, sev, ts, pid, agent, sid, ws, json.dumps(evidence), proc, ts),
             )
 
-        add_flag("flag-legacy-unknown", "proxy-secret-leak", 3, 2, 91001, "claude", "sess-claude-01", str(self.repos_dir / "repo-alpha"),
-                 [{"kind": "text", "label": "proxy payload pattern matched api.example.com", "text": "proxy payload pattern matched api.example.com"}])
+        add_flag("flag-unknown-payload", "proxy-secret-leak", 3, 2, 91001, "claude", "sess-claude-01", str(self.repos_dir / "repo-alpha"),
+                 [{"kind": "violation", "label": "api.example.com:443", "sub": "payload inspection", "ts": _iso(now - timedelta(minutes=2))}])
         add_flag("flag-proxy-blocked", "proxy-secret-leak", 3, 5, 91002, "codex", "sess-codex-02", "/tmp/demo-api-service",
                  [{"kind": "violation", "label": "api.openai.com:443", "sub": "payload inspection", "ts": _iso(now - timedelta(minutes=5)),
                    "payload": {"layer": "fingerprint", "field": "auth-header", "verdict": "leak", "request_action": "block", "finding_action": "block"}}])
@@ -306,7 +306,7 @@ worktrees:
                  [{"kind": "keychain", "label": "security find-generic-password", "sub": "cli", "ts": _iso(now - timedelta(minutes=25)), "pid": 91002}])
         add_flag("flag-tcc-tamper", "tcc-tamper", 3, 20, 91001, "claude", "sess-claude-01", str(self.repos_dir / "repo-alpha"),
                  [{"kind": "tcc", "label": "kTCCServiceSystemPolicyAllFiles", "sub": "tcc write", "ts": _iso(now - timedelta(minutes=20)), "pid": 91001}])
-        add_flag("flag-monitor-stopped-legacy", "monitor-stopped", 3, 15, 0, "secure-agentd", "", "",
+        add_flag("flag-monitor-stopped-no-record", "monitor-stopped", 3, 15, 0, "secure-agentd", "", "",
                  [{"kind": "monitor-run", "label": "no-record", "sub": "no ending recorded", "ts": _iso(now - timedelta(minutes=15)),
                    "text": f"Monitor run pid 23120 started at {_iso(now - timedelta(minutes=30))} and ended with no ending recorded."}])
 
@@ -331,7 +331,7 @@ worktrees:
             """INSERT INTO incidents (id, flag_id, pid, risk, report_json, created_at, status, rule, session_id, subject, aggregate_count, last_flag_at, flag_ids)
                VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)""",
             ("inc-audit-01", "flag-proxy-blocked", 91002, "CRITICAL", json.dumps(inc_report), _iso(now - timedelta(minutes=5)),
-             "proxy-secret-leak", "sess-codex-02", "api.openai.com:443", 2, _iso(now - timedelta(minutes=2)), json.dumps(["flag-proxy-blocked", "flag-legacy-unknown"])),
+             "proxy-secret-leak", "sess-codex-02", "api.openai.com:443", 2, _iso(now - timedelta(minutes=2)), json.dumps(["flag-proxy-blocked", "flag-unknown-payload"])),
         )
 
         ev_rows = [

@@ -107,7 +107,7 @@ else
 fi
 
 # No id-less tool rows from the LIVE build: agy/Cursor mint synthetic ids now.
-# Scoped to the daemon's current uptime — legacy id-less rows predate the fix
+# Scoped to the daemon's current uptime — earlier id-less rows predate the fix
 # and cannot be re-paired retroactively (their real tool ids are unrecoverable).
 # uptime_s is known-good here (parsed above, before the boot-grace branch).
 idless="$(q "select count(*) from events where kind = 12 and datetime(ts) > datetime('now', '-' || $uptime_s || ' seconds') and (call_id is null or call_id = '');")"

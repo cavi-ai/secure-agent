@@ -55,7 +55,7 @@ extension SetupManager {
                 return false
             }
         }
-        // The legacy OpenCode hook directory has no registration left.
+        // The OpenCode script copies have no registration to clear first.
         var cleared: Set<String> = [home + "/.config/opencode/hooks"]
         func unregister(_ harness: String, _ body: () throws -> Void) {
             if step(harness, body) { cleared.insert(HookRegistry.hookDirectory(harness: harness, home: home)) }
@@ -72,9 +72,7 @@ extension SetupManager {
         unregister("codex") { try HookRegistry.Codex.unregister(at: home + "/.codex/hooks.json", command: HookRegistry.selectedHookCommand(harness: "codex", home: home)) }
         unregister("antigravity") {
             try HookRegistry.Antigravity.unregister(at: home + "/.gemini/config/hooks.json",
-                command: HookRegistry.selectedHookCommand(harness: "antigravity", home: home),
-                legacyCommand: HookRegistry.legacyAntigravityCommand(home: home))
-            cleared.insert(home + "/.gemini/secure-agent/hooks")
+                command: HookRegistry.selectedHookCommand(harness: "antigravity", home: home))
         }
         for harness in ["hermes", "opencode"] {
             _ = step(harness) { try HookRegistry.uninstallAdditionalPlugin(harness: harness, home: home) }
@@ -101,12 +99,6 @@ extension SetupManager {
         // Unregister the in-bundle ES collector daemon (best-effort: a
         // collector that was never registered has nothing to remove).
         try? uninstallESCollector()
-        // Tear down any legacy LaunchAgent from an older install.
-        let uid = getuid()
-        Self.run(["/bin/launchctl", "bootout", "gui/\(uid)/\(Self.daemonLabel)"])
-        _ = step("legacy launch agent") {
-            if fm.fileExists(atPath: daemonPlistPath) { try fm.removeItem(atPath: daemonPlistPath) }
-        }
         if SMAppService.mainApp.status == .enabled {
             try? SMAppService.mainApp.unregister()
         }

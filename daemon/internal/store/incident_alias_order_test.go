@@ -32,7 +32,7 @@ func TestIncidentFlagAliasesSelectNewestInstant(t *testing.T) {
 				if _, ok := s.AggregateIntoIncident(row.id, "repeat", ts); !ok {
 					t.Fatal("could not aggregate repeat flag")
 				}
-				// Retain legacy offsets and variable fractional widths in storage.
+				// Retain offsets and variable fractional widths in storage.
 				if _, err := s.db.Exec(`UPDATE incidents SET created_at=? WHERE id=?`, row.ts, row.id); err != nil {
 					t.Fatal(err)
 				}

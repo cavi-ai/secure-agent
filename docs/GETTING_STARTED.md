@@ -80,10 +80,9 @@ Endpoint Security telemetry via `eslogger` runs in a collector daemon that ships
 
 - **Enable:** new first-use setup waits for **Enable file telemetry** in Optional capabilities or Settings → Telemetry. After that choice, the app retains its automatic registration and repair path: registration once per launch and permission guidance once per build. Existing installations retain their telemetry choices.
 - **Your two switches:** **Secure Agent** in **System Settings → General → Login Items & Extensions**, then **Secure Agent** in **Privacy & Security → Full Disk Access**; the File Telemetry card in **Settings → Telemetry** turns green on its own.
-- **Doctor:** **Run Doctor…** in the menu bar menu, or **Run Doctor** on the card, checks signing, the service in the bundle, registration, Login Items, the launchd job, Full Disk Access, spool health, an old helper under `/Library`, and the daemon's `/doctor`.
+- **Doctor:** **Run Doctor…** in the menu bar menu, or **Run Doctor** on the card, checks signing, the service in the bundle, registration, Login Items, the launchd job, Full Disk Access, spool health, and the daemon's `/doctor`.
 - **Fixes:** each failing check has a Fix button; **Fix all** runs them in check order and waits up to 5 minutes on each System Settings switch.
 - **Off:** Remove on the card keeps file telemetry off until Enable.
-- **Old helper:** a collector installed by an earlier version under `/Library` is removed from the same card (one admin prompt).
 
 ## Updates
 
@@ -118,7 +117,7 @@ The CLI's `secure-agent telemetry repair` asks the running menu bar app to re-re
 
 ## Uninstall
 
-Use **Uninstall…** in the menu bar to review removal choices. For source installations and legacy LaunchAgents, binaries and hooks, see `packaging/uninstall.sh` (`make uninstall`). To remove only the optional headless service, use `secure-agent service uninstall`.
+Use **Uninstall…** in the menu bar to review removal choices. To remove the CLI link and hooks of a source installation, see `packaging/uninstall.sh` (`make uninstall`). To remove only the optional headless service, use `secure-agent service uninstall`.
 
 ## Linux and headless nodes
 

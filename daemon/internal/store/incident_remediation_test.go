@@ -199,8 +199,8 @@ func TestIncidentRemediationSurvivesReopenAndDoesNotTransferToChangedStep(t *tes
 	if _, err := st.db.Exec(`UPDATE incidents SET report_json=? WHERE id=?`, mustJSONForRemediationTest(t, inc), inc.ID); err != nil {
 		t.Fatal(err)
 	}
-	if legacy, err := st.GetIncident(inc.ID); err != nil || len(legacy.Remediation.Steps) != 0 {
-		t.Fatalf("incomplete advice became actionable: %+v %v", legacy, err)
+	if stored, err := st.GetIncident(inc.ID); err != nil || len(stored.Remediation.Steps) != 0 {
+		t.Fatalf("incomplete advice became actionable: %+v %v", stored, err)
 	}
 	if _, err := st.db.Exec(`UPDATE incidents SET remediation_json='null' WHERE id=?`, inc.ID); err != nil {
 		t.Fatal(err)

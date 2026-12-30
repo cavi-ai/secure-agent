@@ -907,22 +907,22 @@ public struct AdvisorVerdictModel: Codable, Sendable, Equatable {
     }
 }
 
-/// One piece of flag evidence; older daemons send bare strings (kind "text").
+/// One piece of flag evidence.
 public struct EvidenceItemModel: Codable, Sendable {
-    public let kind: String // read | connect | keychain | exec | tcc | violation | text
+    public let kind: String // read | connect | keychain | exec | tcc | violation
     public let label: String
     public let sub: String?
     public let ts: String?
     public let text: String?
 
-    /// The legacy display string.
+    /// The display string.
     public var displayText: String {
         if let text, !text.isEmpty { return text }
         if let sub, !sub.isEmpty { return "\(label) (\(sub))" }
         return label
     }
 
-    public init(kind: String = "text", label: String, sub: String? = nil, ts: String? = nil, text: String? = nil) {
+    public init(kind: String, label: String, sub: String? = nil, ts: String? = nil, text: String? = nil) {
         self.kind = kind
         self.label = label
         self.sub = sub
@@ -930,19 +930,9 @@ public struct EvidenceItemModel: Codable, Sendable {
         self.text = text
     }
 
-    /// Test helper: a legacy text line.
-    public static func legacy(_ s: String) -> EvidenceItemModel {
-        EvidenceItemModel(kind: "text", label: s, text: s)
-    }
-
     public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let s = try? container.decode(String.self) {
-            kind = "text"; label = s; sub = nil; ts = nil; text = s
-            return
-        }
         let obj = try decoder.container(keyedBy: CodingKeys.self)
-        kind = try obj.decodeIfPresent(String.self, forKey: .kind) ?? "text"
+        kind = try obj.decodeIfPresent(String.self, forKey: .kind) ?? ""
         label = try obj.decodeIfPresent(String.self, forKey: .label) ?? ""
         sub = try obj.decodeIfPresent(String.self, forKey: .sub)
         ts = try obj.decodeIfPresent(String.self, forKey: .ts)
@@ -1104,7 +1094,7 @@ extension FlagModel {
     }
 }
 
-/// Legacy combined verdict, retained for compatibility with older daemons.
+/// Combined verdict.
 public struct FlagDisposition: Codable, Sendable, Equatable {
     /// acknowledged | benign-likely | warning | critical
     public let state: String

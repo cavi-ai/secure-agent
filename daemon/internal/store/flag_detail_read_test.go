@@ -44,9 +44,9 @@ func TestFlagDetailRejectsMalformedReadsAndRecovers(t *testing.T) {
 	}
 }
 
-func TestFlagDetailPreservesNullableLegacyFields(t *testing.T) {
+func TestFlagDetailPreservesNullableFields(t *testing.T) {
 	s := reviewStore(t)
-	f := model.Flag{ID: "legacy-detail", Rule: "keychain-access", Severity: 2, PID: 42, TS: time.Now().UTC()}
+	f := model.Flag{ID: "sparse-detail", Rule: "keychain-access", Severity: 2, PID: 42, TS: time.Now().UTC()}
 	if _, err := s.PutFlag(f); err != nil {
 		t.Fatal(err)
 	}
@@ -54,10 +54,10 @@ func TestFlagDetailPreservesNullableLegacyFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, found := testutil.Lookup[model.Flag](t)(s.GetFlag(f.ID)); !found || got.ID != f.ID || got.Rule != "" || got.Agent != "" || got.Process != nil || got.Repeats != 0 || got.LastSeen != nil {
-		t.Errorf("valid nullable legacy detail rejected: found=%v %+v", found, got)
+		t.Errorf("valid nullable detail rejected: found=%v %+v", found, got)
 	}
 	if h := s.WriteHealth(); h.ReadFailures != 0 {
-		t.Errorf("legacy fields counted as corruption: %+v", h)
+		t.Errorf("nullable fields counted as corruption: %+v", h)
 	}
 }
 
@@ -66,7 +66,7 @@ func TestFlagDetailPreservesNullableLegacyFields(t *testing.T) {
 // a changed one updates only the finding's columns.
 func TestPutFlagKeepsAcknowledgementAndRepeats(t *testing.T) {
 	s := reviewStore(t)
-	f := model.Flag{ID: "kept", Rule: "keychain-access", Severity: 3, PID: 42, TS: time.Now().UTC(), Evidence: model.EvidenceFromStrings("a")}
+	f := model.Flag{ID: "kept", Rule: "keychain-access", Severity: 3, PID: 42, TS: time.Now().UTC(), Evidence: []model.EvidenceItem{{Kind: "keychain", Label: "a"}}}
 	if r, err := s.PutFlag(f); err != nil || !r.Changed {
 		t.Fatalf("first write: %+v %v", r, err)
 	}
@@ -76,12 +76,12 @@ func TestPutFlagKeepsAcknowledgementAndRepeats(t *testing.T) {
 	if r, err := s.PutFlag(f); err != nil || r.Changed {
 		t.Fatalf("identical rewrite: %+v %v, want unchanged", r, err)
 	}
-	f.Evidence = model.EvidenceFromStrings("b")
+	f.Evidence = []model.EvidenceItem{{Kind: "keychain", Label: "b"}}
 	if r, err := s.PutFlag(f); err != nil || !r.Changed {
 		t.Fatalf("changed rewrite: %+v %v, want changed", r, err)
 	}
 	got := testutil.Lookup[model.Flag](t)
-	if fl, found := got(s.GetFlag(f.ID)); !found || !fl.Acknowledged || fl.Repeats != 1 || fl.LastSeen == nil || len(fl.Evidence) != 1 || fl.Evidence[0].Text != "b" {
+	if fl, found := got(s.GetFlag(f.ID)); !found || !fl.Acknowledged || fl.Repeats != 1 || fl.LastSeen == nil || len(fl.Evidence) != 1 || fl.Evidence[0].Label != "b" {
 		t.Fatalf("after rewrites: found=%v %+v", found, fl)
 	}
 }

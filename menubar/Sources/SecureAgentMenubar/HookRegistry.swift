@@ -173,10 +173,6 @@ enum HookRegistry {
         return command + (adapter ? " " + harness : "")
     }
 
-    static func legacyAntigravityCommand(home: String) -> String {
-        "python3 '" + (home + "/.gemini/secure-agent/hooks/harness_guard.py").replacingOccurrences(of: "'", with: "'\"'\"'") + "' antigravity"
-    }
-
     static func selectedHooksInstalled(harness: String, home: String) -> Bool {
         guard FirstUseSetupState.supportsHook(harness) else { return false }
         let fm = FileManager.default
@@ -206,10 +202,10 @@ enum HookRegistry {
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               (root["disableAllHooks"] == nil || root["disableAllHooks"] as? Bool == false),
               let hooks = root["hooks"] as? [String: Any] else { return false }
-        // Existing installations used the unquoted canonical command. Accept
-        // that spelling only when the path contains no shell metacharacters.
-        let legacySafe = home.rangeOfCharacter(from: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_-." ).inverted) == nil
-        let commands = legacySafe ? [command, "python3 \(dir)/secret_guard.py"] : [command]
+        // registerClaudeHooks writes the unquoted command. Accept that
+        // spelling only when the path contains no shell metacharacters.
+        let plainPath = home.rangeOfCharacter(from: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_-." ).inverted) == nil
+        let commands = plainPath ? [command, "python3 \(dir)/secret_guard.py"] : [command]
         return ["PreToolUse", "PostToolUse"].allSatisfy { event in
             commands.contains { Claude.groupsContainGuard(hooks[event] as? [[String: Any]] ?? [], command: $0) }
         }

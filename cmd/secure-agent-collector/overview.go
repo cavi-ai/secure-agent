@@ -15,7 +15,7 @@ import (
 // fleetHeadline is the one-glance fleet answer, counted from posture state
 // and liveness — the same shape as the daemon's posture banner.
 type fleetHeadline struct {
-	critical, attention, stale, allClear, legacy int
+	critical, attention, stale, allClear, noStatus int
 }
 
 func summarizeFleet(nodes []*NodeState, now time.Time) fleetHeadline {
@@ -31,7 +31,7 @@ func summarizeFleet(nodes []*NodeState, now time.Time) fleetHeadline {
 		case st.HasStatus:
 			h.allClear++
 		default:
-			h.legacy++
+			h.noStatus++
 		}
 	}
 	return h
@@ -51,8 +51,8 @@ func (h fleetHeadline) html() string {
 	if h.allClear > 0 {
 		parts = append(parts, fmt.Sprintf(`<b class="ok">%d all-clear</b>`, h.allClear))
 	}
-	if h.legacy > 0 {
-		parts = append(parts, fmt.Sprintf(`%d legacy`, h.legacy))
+	if h.noStatus > 0 {
+		parts = append(parts, fmt.Sprintf(`%d no status`, h.noStatus))
 	}
 	if len(parts) == 0 {
 		return ""
@@ -70,7 +70,7 @@ func postureChip(state string) string {
 	case "all-clear":
 		return `<span class="chip ok">ALL CLEAR</span>`
 	default:
-		return `<span class="chip legacy">LEGACY</span>`
+		return `<span class="chip nostatus">NO STATUS</span>`
 	}
 }
 
@@ -146,7 +146,7 @@ func (c *Collector) handleOverview(w http.ResponseWriter, r *http.Request) {
   .chip.crit { background:rgba(248,81,73,.15); color:#f85149; }
   .chip.att { background:rgba(210,153,34,.15); color:#d29922; }
   .chip.ok { background:rgba(63,185,80,.15); color:#3fb950; }
-  .chip.legacy { background:rgba(139,148,158,.15); color:#8b949e; }
+  .chip.nostatus { background:rgba(139,148,158,.15); color:#8b949e; }
   b.crit { color:#f85149; } b.att { color:#d29922; } b.ok { color:#3fb950; }
   .label { display:inline-block; background:#21262d; color:#8b949e; border-radius:6px; padding:0 6px; font-size:10.5px; margin-right:4px; font-family:ui-monospace,monospace; }
   .summary { color:#c9d1d9; font-size:12.5px; margin:6px 0; min-height:16px; }

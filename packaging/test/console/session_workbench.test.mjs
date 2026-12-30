@@ -298,7 +298,7 @@ test('Clear filter preserves Live only and resets shared controls before returni
   const app = readFileSync(path.join(web, 'app.js'), 'utf8');
   const start = app.indexOf("  const HARNESS_FILTER_KEY = 'sa.harness-filter';");
   const end = app.indexOf('\n  syncHarnessFilterControls();', start);
-  for (const liveOnly of [true, false]) for (const originKind of ['detail', 'rail', 'legacy', 'agents', 'unrelated']) {
+  for (const liveOnly of [true, false]) for (const originKind of ['detail', 'rail', 'board', 'agents', 'unrelated']) {
     const saved = {harnesses: {claude: false}, text: 'missing-project', liveOnly};
     const storage = new Map([['sa.harness-filter', JSON.stringify(saved)]]), calls = [];
     const panel = {dataset: {pane: originKind === 'rail' ? 'list' : 'detail'}};
@@ -312,7 +312,7 @@ test('Clear filter preserves Live only and resets shared controls before returni
       sessionWorkbench: {filterChanged: () => calls.push('reconcile'), render: () => calls.push('sessions-render'),
         showList: () => {calls.push('list'); panel.dataset.pane = 'list';}}, renderAgents: () => calls.push('agents-render')};
     vm.createContext(context); vm.runInContext(app.slice(start, end), context);
-    const fromSessions = ['detail', 'rail', 'legacy'].includes(originKind);
+    const fromSessions = ['detail', 'rail', 'board'].includes(originKind);
     let rendered = false;
     context.sessionWorkbench.render = () => {calls.push('sessions-render'); rendered = true;};
     context.clearHarnessFilter({closest(selector) {

@@ -98,8 +98,8 @@ local command that needs its own confirmation.
 ## Local chat and commands
 
 1. Send a message to Ollama. You may name the folder for a possible command.
-   Chat rejects a `harness` field from older clients, so a chat send cannot
-   silently become a handoff.
+   Chat rejects a `harness` field, so a chat send cannot silently become a
+   handoff.
 2. The model answers or includes one `local-command` block with `command`,
    `mode` (`headless` or `terminal`) and `workdir`. A malformed or multiple
    block is shown as text and cannot be run. It is never auto-executed.
@@ -260,8 +260,7 @@ with any history backup: losing it makes encrypted content unreadable.
 
 Write a separate task, choose a harness and folder, then **Save handoff plan**.
 The plan waits for **Run headless** or **Open in terminal** and a dispatch
-confirmation. A harness that is unavailable stays in Plans with its reason.
-Previously saved model proposals remain visible for compatibility. The
+confirmation. A harness that is unavailable stays in Plans with its reason. The
 `system_agent.harness_model` selects the Ollama model for handoff; no chat
 message is passed to a harness unless you explicitly place its content into
 a handoff plan.

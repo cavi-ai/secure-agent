@@ -40,7 +40,7 @@ func TestCoverageProbeIncludesSplitGuardDependency(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := coverageProbeFingerprint("claude"); err != nil {
-		t.Fatalf("legacy guard must work without split rules: %v", err)
+		t.Fatalf("a guard with no rules module must fingerprint: %v", err)
 	}
 	write("secret_guard.py", hookconfig.SplitGuardHeader)
 	if _, _, err := coverageProbeFingerprint("claude"); !os.IsNotExist(err) {

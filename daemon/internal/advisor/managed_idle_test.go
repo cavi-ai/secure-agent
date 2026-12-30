@@ -59,12 +59,12 @@ func TestManagedModelStartsOnDemandAndReapsOnIdle(t *testing.T) {
 	}
 }
 
-func TestManagedTransportRefusesLegacyProtocol(t *testing.T) {
+func TestManagedTransportRefusesTCPProtocol(t *testing.T) {
 	bin := t.TempDir() + "/mlx-agent"
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s' '{\"protocol\":\"legacy-tcp\"}'\n"), 0700); err != nil {
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s' '{\"protocol\":\"tcp\"}'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := NewManagedTransport(ManagedSpec{Model: "fixture", Bin: bin}); err == nil {
-		t.Fatal("legacy TCP fallback accepted")
+		t.Fatal("TCP protocol accepted")
 	}
 }

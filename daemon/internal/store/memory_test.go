@@ -60,7 +60,7 @@ func TestSessionMemorySources(t *testing.T) {
 		}
 	}
 	if got := s.SessionIDForFamilyKey(fmt.Sprintf("100:%d", root.Add(time.Nanosecond).UnixNano())); got != "" {
-		t.Fatalf("inexact legacy family resolved %q", got)
+		t.Fatalf("inexact family resolved %q", got)
 	}
 }
 

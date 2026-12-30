@@ -49,7 +49,7 @@ func (s *Store) sessionIDForRoot(rootPID int32, rootStartedAt time.Time) string 
 	return match
 }
 
-// SessionIDForFamilyKey resolves an older episode's stored process-family
+// SessionIDForFamilyKey resolves an episode's stored process-family
 // key, never a workspace or time-proximity guess. Its exact PID/start lookup
 // rejects missing and ambiguous durable sessions.
 func (s *Store) SessionIDForFamilyKey(key string) string {

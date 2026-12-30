@@ -435,7 +435,7 @@ def run_attention_summary(page):
                        fixture={'script': 'cases_attention_summary.js'})
         receipt = re.search(r'data-attention-summary-probe="([^"]+)"', dom)
         state = json.loads(html.unescape(receipt.group(1))) if receipt else {}
-        for name in ('categories', 'counts', 'identity', 'monitoring', 'stale', 'recovery', 'invalid', 'legacy', 'focus', 'fits'):
+        for name in ('categories', 'counts', 'identity', 'monitoring', 'stale', 'recovery', 'invalid', 'missing', 'focus', 'fits'):
             page.check(f'attention summary ({label}): {name}', state.get(name) is True, str(state))
 def run_hook_diagnostics(page):
     for label, size in [('desktop', (1280, 800)), ('narrow', (375, 800))]:

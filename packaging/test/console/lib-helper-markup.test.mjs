@@ -179,15 +179,15 @@ const cases = {
   'policyListHTML guard': [() => ctx.policyListHTML('guard', [{ decision: 'deny', rule_id: H, agent: H, source: H, created_at: T0 }, { decision: H }], { error: H, lastSuccessAt: Date.parse(T0) }),
     `<div class="policy-read-status" role="status"><p>Guard decisions: Refresh failed. Showing last known records; current status is unavailable. Last successful refresh: ${stamp('2026-07-12T12:00:00.000Z')}. ${E}</p>`
       + '<button type="button" class="btn btn-ghost btn-sm" data-action="policy-refresh-report" data-kind="guard">Refresh guard decisions</button></div>'
-      + policyList('guard', group(unknownChip, policyRow(`<span class="policy-decision deny">deny</span> <b>${E}</b> for ${E}`, `Legacy policy · no expiry · ${E}`, stamp(T0)))
-        + group('All harnesses', policyRow(`<span class="policy-decision allow">${E}</span> <b></b> for `, 'Legacy policy · no expiry · ')))],
+      + policyList('guard', group(unknownChip, policyRow(`<span class="policy-decision deny">deny</span> <b>${E}</b> for ${E}`, `Standing policy · no expiry · ${E}`, stamp(T0)))
+        + group('All harnesses', policyRow(`<span class="policy-decision allow">${E}</span> <b></b> for `, 'Standing policy · no expiry · ')))],
   'policyListHTML path': [() => ctx.policyListHTML('path', [{ path: H, rule_id: H, agent: 'cursor' }], { loading: true }),
     '<p class="policy-read-status" role="status">Refreshing file exceptions…</p>'
-      + policyList('path', group(cursorChip, policyRow(`<code>${E}</code>`, `Legacy policy · includes descendants · no expiry · ${E} for cursor`)))],
+      + policyList('path', group(cursorChip, policyRow(`<code>${E}</code>`, `Standing policy · includes descendants · no expiry · ${E} for cursor`)))],
   'policyListHTML mute': [() => ctx.policyListHTML('mute', [{ host: '*', title: H }, { host: H, agent: H, rule: H }], {}),
     policyList('mute', group(unknownChip, policyRow(`<b>${E}</b>`, `${E} · ${E}`)) + group('All harnesses', policyRow(`<b>${E}</b>`, 'all hosts · all agents')))],
   'policyListHTML expected': [() => ctx.policyListHTML('expected', [
-    { key: H, agent: H, reader: 'tool', path: H, dest: 'Example.com', hits: 3 },
+    { key: H, agent: H, reader: 'tool', path: H, dest: 'example.com', hits: 3 },
     { key: 'k2', agent: H, reader: H, path: H, dest: H, scope: 'file', hits: H },
     { key: 'k3', agent: H, reader: H, path: H, dest: 'a.example', hits: 2 },
     { key: 'k4', agent: H, reader: H, path: H, dest: 'b.example' },
@@ -196,10 +196,10 @@ const cases = {
   `<p role="status">Exception removal saved for <code>${E}</code> (${E}). Remaining exceptions and policies still apply; past activity is unchanged.</p>`
     + '<p class="policy-read-status" role="status">Refreshing expected secret reads…</p>'
     + policyList('expected', group(unknownChip,
-      policyRow(`<b>an agent tool</b> reads <code>${E}</code>, then reaches <b>Example.com</b>`, `${E} · legacy policy · no expiry · Legacy provider exception is inactive; review an exact host`, ` ${forget(E)}`)
+      policyRow(`<b>an agent tool</b> reads <code>${E}</code>, then reaches <b>example.com</b>`, `${E} · standing policy · no expiry · 3 since the daemon started`, ` ${forget(E)}`)
       + policyRow(`<b>Non-secret file</b> <code>${E}</code>`, `${E} only · all readers and destinations · 0 matches<p role="status">Removal not confirmed. Refresh exceptions before trying again.</p><button type="button" class="link-btn" data-action="policy-refresh">Refresh exceptions</button>`, ' ')
-      + policyRow(`<b>${E}</b> reads <code>${E}</code>, then reaches <b>a.example</b>`, `${E} · legacy policy · no expiry · 2 since the daemon started<p role="status">Saving exception removal…</p>`, ` ${forget('k3')}`)
-      + policyRow(`<b>${E}</b> reads <code>${E}</code>, then reaches <b>b.example</b>`, `${E} · legacy policy · no expiry · 0 since the daemon started`, ` ${forget('k4')}`)))],
+      + policyRow(`<b>${E}</b> reads <code>${E}</code>, then reaches <b>a.example</b>`, `${E} · standing policy · no expiry · 2 since the daemon started<p role="status">Saving exception removal…</p>`, ` ${forget('k3')}`)
+      + policyRow(`<b>${E}</b> reads <code>${E}</code>, then reaches <b>b.example</b>`, `${E} · standing policy · no expiry · 0 since the daemon started`, ` ${forget('k4')}`)))],
   'policyListHTML scope': [() => ctx.policyListHTML('scope', [
     { id: H, agent: H, operation: 'guard:' + H, resource_path: H, destination: H, workspace: H, reader_exe: H, kind: 'session', session_id: H,
       created_at: T0, applicability: { label: H, revoke: true } },

@@ -120,7 +120,7 @@ func TestMuteStoreAgentScope(t *testing.T) {
 		t.Fatalf("keychain-access entries = %+v", got)
 	}
 	if got := m["proxy-prompt-injection"]; len(got) != 1 || got[0] != (Mute{Host: "blog.example.com"}) {
-		t.Fatalf("legacy entry = %+v", got)
+		t.Fatalf("host entry = %+v", got)
 	}
 	// An every-agent mute stays a bare string on disk.
 	data, _ := os.ReadFile(path)

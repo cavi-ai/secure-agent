@@ -39,7 +39,7 @@ func TestAdvisorReadRejectsCorruptionAndRecovers(t *testing.T) {
 	}
 }
 
-func TestAdvisorCheckedReadMissingUnavailableAndLegacyFields(t *testing.T) {
+func TestAdvisorCheckedReadMissingUnavailableAndNullableFields(t *testing.T) {
 	s := reviewStore(t)
 	if _, err := s.db.Exec("ALTER TABLE advisor_verdicts RENAME TO unavailable_advice"); err != nil {
 		t.Fatal(err)
@@ -56,13 +56,13 @@ func TestAdvisorCheckedReadMissingUnavailableAndLegacyFields(t *testing.T) {
 	if h := s.WriteHealth(); h.ReadFailures != 1 || len(h.ReadActive) != 0 {
 		t.Errorf("missing-row recovery: %+v", h)
 	}
-	if err := s.PutAdvisorVerdict("legacy", "flag", model.AdvisorVerdict{Rationale: "stored", CreatedAt: time.Now()}); err != nil {
+	if err := s.PutAdvisorVerdict("sparse", "flag", model.AdvisorVerdict{Rationale: "stored", CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec("UPDATE advisor_verdicts SET confidence=NULL,assessment=NULL,suggested_action=NULL,model=NULL,created_at=NULL"); err != nil {
 		t.Fatal(err)
 	}
-	if v, found, err := s.AdvisorVerdictResultFor("legacy", "flag"); err != nil || !found || v.Rationale != "stored" || !v.CreatedAt.IsZero() {
+	if v, found, err := s.AdvisorVerdictResultFor("sparse", "flag"); err != nil || !found || v.Rationale != "stored" || !v.CreatedAt.IsZero() {
 		t.Errorf("supported null fields rejected: %+v %v %v", v, found, err)
 	}
 }

@@ -1,10 +1,6 @@
 package model
 
-import (
-	"bytes"
-	"encoding/json"
-	"time"
-)
+import "time"
 
 // EvidenceKindMonitorRun identifies the daemon's previous-run evidence.
 const EvidenceKindMonitorRun = "monitor-run"
@@ -12,10 +8,9 @@ const EvidenceKindMonitorRun = "monitor-run"
 // EvidenceSubStrippedResponseHeader identifies a header removed by the proxy.
 const EvidenceSubStrippedResponseHeader = "stripped response header"
 
-// EvidenceItem: structured flag evidence. Text carries legacy pre-structure
-// rows; Kind "text" marks those.
+// EvidenceItem is structured flag evidence. Text is its display string.
 type EvidenceItem struct {
-	Kind  string `json:"kind"` // read | connect | keychain | exec | tcc | violation | text
+	Kind  string `json:"kind"` // read | connect | keychain | exec | tcc | violation
 	Label string `json:"label"`
 	Sub   string `json:"sub,omitempty"`
 	Rule  string `json:"rule,omitempty"` // read items: the classifier rule or glob that matched
@@ -31,28 +26,12 @@ type EvidenceItem struct {
 	// Owners: read items, the orgs credential_owners names for the file;
 	// empty when none is on record.
 	Owners []string `json:"owners,omitempty"`
-	// Payload is producer-owned local request-gate evidence. Legacy prose
-	// cannot supply it; it never contains matched values.
+	// Payload is producer-owned local request-gate evidence; it never
+	// contains matched values.
 	Payload *PayloadEvidence `json:"payload,omitempty"`
 }
 
-// UnmarshalJSON accepts the legacy bare-string form too. The first byte picks
-// the form, so an object never pays for a failed string decode.
-func (e *EvidenceItem) UnmarshalJSON(data []byte) error {
-	if t := bytes.TrimLeft(data, " \t\r\n"); len(t) > 0 && (t[0] == '"' || t[0] == 'n') {
-		var s string
-		if err := json.Unmarshal(data, &s); err != nil {
-			return err
-		}
-		// Text cannot inherit producer-owned metadata from a reused item.
-		*e = EvidenceItem{Kind: "text", Label: s, Text: s}
-		return nil
-	}
-	type alias EvidenceItem
-	return json.Unmarshal(data, (*alias)(e))
-}
-
-// String renders the legacy display string.
+// String renders the display string.
 func (e EvidenceItem) String() string {
 	if e.Text != "" {
 		return e.Text
@@ -72,15 +51,6 @@ func (f Flag) EvidenceStrings() []string {
 	return out
 }
 
-// EvidenceFromStrings builds text-kind items (tests, legacy call sites).
-func EvidenceFromStrings(strs ...string) []EvidenceItem {
-	out := make([]EvidenceItem, 0, len(strs))
-	for _, s := range strs {
-		out = append(out, EvidenceItem{Kind: "text", Label: s, Text: s})
-	}
-	return out
-}
-
 type Flag struct {
 	ID       string    `json:"id"`
 	Rule     string    `json:"rule"`
@@ -96,7 +66,6 @@ type Flag struct {
 	// the prod repo, stay quiet in my scratch clones".
 	Workspace string `json:"workspace,omitempty"`
 	// Evidence is structured: producers set Kind/Label/Sub at detection time.
-	// Rows written by older daemons decode as {kind:"text"} items.
 	Evidence []EvidenceItem `json:"evidence"`
 	// Title is the operator-facing rule name, stamped at serve time from the
 	// daemon's single rule-title table. Not persisted; empty in stored rows.

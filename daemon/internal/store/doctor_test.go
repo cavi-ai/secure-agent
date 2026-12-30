@@ -45,7 +45,7 @@ func seedDoctorStore(t *testing.T, now time.Time) *Store {
 	put(event.Event{Kind: event.KindToolCall, SessionID: "a", ToolName: "Read"}, 5*time.Minute)
 	put(event.Event{Kind: event.KindToolCall, SessionID: "a", ToolName: "Read"}, 2*time.Hour)
 	// A duplicate (session_id, call_id) pair: rows with a NULL session id are
-	// distinct under the unique call index, so a legacy writer could store it.
+	// distinct under the unique call index, so a writer can store it.
 	for i := 0; i < 2; i++ {
 		if _, err := s.db.Exec(`INSERT INTO events (kind, ts, session_id, call_id) VALUES (?, ?, NULL, 'dup')`,
 			int(event.KindToolCall), now.Add(-3*time.Hour).Format(time.RFC3339Nano)); err != nil {

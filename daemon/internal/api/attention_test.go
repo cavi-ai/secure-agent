@@ -156,7 +156,7 @@ func TestAttentionGroupsAcknowledgedFlagsExcluded(t *testing.T) {
 	}
 }
 
-// Legacy advice remains readable without lowering a detector's priority.
+// Advice remains readable without lowering a detector's priority.
 func TestAttentionGroupsFlagDisposition(t *testing.T) {
 	a := attentionAPI(t, []resource.Session{mkResourceSession(1, "claude", "/w")})
 	a.store.PutFlag(model.Flag{ID: "fp", Rule: "sensitive-read-then-connect", Severity: 3, TS: time.Now(), PID: 1, Agent: "claude"})

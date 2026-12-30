@@ -311,7 +311,7 @@ func TestSendProposesLocalCommandWithoutRoutingToHarness(t *testing.T) {
 		t.Fatalf("messages = %+v", msgs)
 	}
 	reply := msgs[1]
-	if reply.Proposal != nil || reply.LocalCommand.Mode != ModeTerminal || reply.LocalCommand.Workdir != "/tmp" || !slices.Contains(reply.Skills, "signing") {
+	if reply.LocalCommand.Mode != ModeTerminal || reply.LocalCommand.Workdir != "/tmp" || !slices.Contains(reply.Skills, "signing") {
 		t.Fatalf("reply = %+v", reply)
 	}
 	if len(st.SysAgentPlans(10)) != 0 || len(st.SysAgentRuns(10)) != 0 {

@@ -140,7 +140,7 @@ func TestDoctorToolPairingFailsOnDuplicatePair(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	// Rows with a NULL session id are distinct under the unique call index,
-	// so a legacy writer could store the same call twice.
+	// so the same call can be stored twice.
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)

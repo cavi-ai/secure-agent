@@ -533,7 +533,7 @@ receipt=answer.get("receipt",{})
 assert answer.get("resolved") is True
 assert receipt.get("id")==sys.argv[2] and receipt.get("verdict")=="allow" and receipt.get("scope")=="always"
 assert receipt.get("rule_id")==sys.argv[3] and receipt.get("at")
-assert not receipt.get("scope_ids"), "legacy rule must not invent a scoped permission"
+assert not receipt.get("scope_ids"), "a rule-wide answer must not invent a scoped permission"
 print("Guard receipt: submitted answer matches the live request.")
 ' "$tmp/guard-resolution.json" "$PENDING_ID" "$GUARD_RULE_ID"
 
@@ -669,18 +669,9 @@ import json,sys
 d=json.load(sys.stdin)
 f=[x for x in d if x['id']=='$FLAG_ID'][0]
 for item in f.get('evidence',[]):
-    # Structured evidence (kind 'connect') carries host:port in label;
-    # legacy rows are bare strings or {kind:'text', text:...}.
-    if isinstance(item, dict):
-        if item.get('kind') == 'connect' and item.get('label'):
-            print(item['label'].split(':')[0]); break
-        line = item.get('text') or item.get('label') or ''
-    else:
-        line = item
-    i=line.find('connected to ')
-    if i>=0:
-        h=line[i+13:].split(' ')[0].split(':')[0]
-        print(h); break
+    # A connect item carries host:port in its label.
+    if item.get('kind') == 'connect' and item.get('label'):
+        print(item['label'].split(':')[0]); break
 " 2>/dev/null | head -1)
   RULE=$(echo "$FLAGS_RESP" | python3 -c "
 import json,sys

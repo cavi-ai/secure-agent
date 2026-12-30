@@ -144,9 +144,6 @@ func resolveSessionPrefix(client *http.Client, prefix string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("session prefix lookup unavailable: %w", err)
 	}
-	if code == http.StatusNotFound {
-		return "", fmt.Errorf("daemon does not support session prefix lookup; use a full session ID or update daemon")
-	}
 	if code != http.StatusOK {
 		return "", fmt.Errorf("session prefix lookup unavailable (%d)", code)
 	}

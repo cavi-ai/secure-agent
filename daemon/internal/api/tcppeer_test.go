@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-func TestParseNetstatClientPIDsLegacy(t *testing.T) {
-	// Apple's legacy netstat format has separate pid and epid columns.
+func TestParseNetstatClientPIDsWithEpidColumn(t *testing.T) {
+	// One netstat format has separate pid and epid columns.
 	for _, layout := range []struct{ name, byteHeaders, byteValues string }{
 		{"with bytes", "rxbytes txbytes ", "2199 4606 "},
 		{"without bytes", "", ""},

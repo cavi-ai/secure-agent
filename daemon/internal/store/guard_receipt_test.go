@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -48,27 +47,18 @@ func TestGuardResultsRetainExactPermissionAndReadFailures(t *testing.T) {
 	}
 }
 
-func TestGuardReceiptMigrationPreservesLegacyUnknowns(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(guardDecisionsSchema); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO guard_decisions VALUES ('old','session','env','allow','always',?)`, time.Now().UTC().Format(guardDecisionTimeLayout)); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	s, err := Open(path, "")
+func TestGuardReceiptUnreadableSourceIsUnavailable(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "e.db"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if _, err := s.db.Exec(`INSERT INTO guard_decisions(id,session_id,rule_id,verdict,scope,at) VALUES ('d','session','env','allow','always',?)`, time.Now().UTC().Format(guardDecisionTimeLayout)); err != nil {
+		t.Fatal(err)
+	}
 	rows, err := s.GuardDecisionHistory("session", 200)
-	if err != nil || len(rows) != 1 || rows[0].ID != "old" || rows[0].ResolutionID != "" || len(rows[0].ScopeIDs) != 0 {
-		t.Fatalf("legacy metadata invented: %+v %v", rows, err)
+	if err != nil || len(rows) != 1 || rows[0].ID != "d" || rows[0].ResolutionID != "" || len(rows[0].ScopeIDs) != 0 {
+		t.Fatalf("empty receipt gained metadata: %+v %v", rows, err)
 	}
 	for _, raw := range []string{`{broken`, `{"scope_ids":"wrong-type"}`} {
 		if _, err := s.db.Exec(`UPDATE guard_decisions SET receipt_json=?`, raw); err != nil {

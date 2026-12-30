@@ -117,6 +117,22 @@ final class FirstUseSetupTests: XCTestCase {
         XCTAssertThrowsError(try HookRegistry.installSelectedHooks(harness: "buzz", bundledDir: source.path, home: home.path))
     }
 
+    func testUnquotedClaudeCommandCountsOnlyForAPlainHomePath() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (name, counts) in [("plain", true), ("home with spaces", false)] {
+            let home = root.appendingPathComponent(name)
+            let hooks = home.appendingPathComponent(".claude/hooks")
+            try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
+            for file in ["secret_guard.py", "guard_rules.py", "daemon_client.py", "capability_policy.py", "instruction_scanner.py", "activity_log.py", "injection_scan.py", "guard-rules.json"] {
+                try "inert fixture".write(to: hooks.appendingPathComponent(file), atomically: true, encoding: .utf8)
+            }
+            try HookRegistry.Claude.register(at: home.appendingPathComponent(".claude/settings.json").path,
+                                             command: "python3 \(home.path)/.claude/hooks/secret_guard.py")
+            XCTAssertEqual(HookRegistry.selectedHooksInstalled(harness: "claude", home: home.path), counts, name)
+        }
+    }
+
     func testUnrelatedOrDisabledHookRegistrationCannotCountAsSelectedInstallation() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

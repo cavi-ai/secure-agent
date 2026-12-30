@@ -13,15 +13,15 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 )
 
-func TestReviewSchemaIsAtomicVersionThree(t *testing.T) {
+func TestReviewSchemaIsAtomicAtTheCurrentVersion(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "reviews.db"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
 	var version, tables int
-	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 3 {
-		t.Fatalf("review schema version = %d, %v; want 3", version, err)
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != schemaVersion {
+		t.Fatalf("review schema version = %d, %v; want %d", version, err, schemaVersion)
 	}
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('finding_reviews','finding_review_members','finding_review_actions')`).Scan(&tables); err != nil || tables != 3 {
 		t.Fatalf("review tables = %d, %v; want 3", tables, err)
@@ -462,20 +462,20 @@ func TestReviewSourceWriteWithoutProjectionRejectsOldRevision(t *testing.T) {
 	}
 }
 
-func TestReviewLegacyAcknowledgmentPersistsAndDoesNotChangeRisk(t *testing.T) {
+func TestReviewFlagAcknowledgmentPersistsAndDoesNotChangeRisk(t *testing.T) {
 	s := reviewStore(t)
 	s.PutFlag(reviewFlag("source"))
 	if !s.AcknowledgeFlag("source") {
-		t.Fatal("legacy acknowledgment failed")
+		t.Fatal("flag acknowledgment failed")
 	}
 	r := onlyReview(t, s)
-	if r.ReviewState != "reviewed" || r.Assessment.Risk != "high" || r.Decision == nil || r.Decision.Source != "legacy-source-state" {
-		t.Fatalf("legacy state lost: %+v", r)
+	if r.ReviewState != "reviewed" || r.Assessment.Risk != "high" || r.Decision == nil || r.Decision.Source != "source-flag-state" {
+		t.Fatalf("acknowledged state lost: %+v", r)
 	}
 	s.PutFlag(reviewFlag("identical"))
 	r = onlyReview(t, s)
 	if r.ReviewState != "reviewed" || r.Count != 2 {
-		t.Fatalf("legacy review recreated chore: %+v", r)
+		t.Fatalf("acknowledged review recreated chore: %+v", r)
 	}
 }
 
@@ -526,7 +526,7 @@ func TestReviewBackfillObservesEachPageInOneTransaction(t *testing.T) {
 	}
 }
 
-func TestReviewBackfillPreservesReportedLegacyClosure(t *testing.T) {
+func TestReviewBackfillPreservesReportedClosure(t *testing.T) {
 	s := reviewStore(t)
 	f := reviewFlag("source")
 	s.PutFlag(f)
@@ -537,8 +537,8 @@ func TestReviewBackfillPreservesReportedLegacyClosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := onlyReview(t, s)
-	if r.ReviewState != "closed_reported" || r.Assessment.Risk != "high" || r.Decision == nil || r.Decision.Source != "legacy-incident-status" {
-		t.Fatalf("legacy closure lost or treated as remediation: %+v", r)
+	if r.ReviewState != "closed_reported" || r.Assessment.Risk != "high" || r.Decision == nil || r.Decision.Source != "incident-status" {
+		t.Fatalf("reported closure lost or treated as remediation: %+v", r)
 	}
 }
 
@@ -625,7 +625,7 @@ func TestReviewBackfillHealsUnreviewedSameProcessDrift(t *testing.T) {
 	if err != nil || !ok || before.EvidenceFlagID != drifted.ID || before.LatestFlagID != drifted.ID {
 		t.Fatalf("review before drift = %+v, found=%v, err=%v", before, ok, err)
 	}
-	// Simulate the legacy PutFlag overwrite that changed flags.session_id without RekeySession.
+	// Simulate a PutFlag overwrite that changed flags.session_id without RekeySession.
 	if _, err := s.db.Exec(`UPDATE flags SET session_id='canon-new' WHERE id='drifted'`); err != nil {
 		t.Fatal(err)
 	}

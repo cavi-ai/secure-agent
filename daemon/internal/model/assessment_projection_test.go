@@ -116,7 +116,7 @@ func TestAssessFindingStructuredRulesAndMonitorStopped(t *testing.T) {
 				t.Fatalf("%s reason = %q, want %q", tc.rule, a.Reason, tc.wantSubstr)
 			}
 			if strings.Contains(a.Reason, "The detector reported this finding") {
-				t.Fatalf("%s still emitted legacy boilerplate: %q", tc.rule, a.Reason)
+				t.Fatalf("%s still emitted the fallback reason: %q", tc.rule, a.Reason)
 			}
 		})
 	}

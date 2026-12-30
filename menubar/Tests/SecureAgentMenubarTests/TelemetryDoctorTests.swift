@@ -173,7 +173,6 @@ final class TelemetryDoctorTests: XCTestCase {
             spoolMtime: now.addingTimeInterval(-5),
             esService: ESServiceSnapshotModel(state: "running", spoolSize: 4096, spoolMtime: iso(now.addingTimeInterval(-5)),
                                               flooding: false, unparsedShare: 0.01),
-            legacyInstalled: false,
             daemonChecks: [DaemonDoctorCheckModel(id: "hooks", title: "Hooks", state: "pass")])
         change(&f)
         return f
@@ -195,7 +194,7 @@ final class TelemetryDoctorTests: XCTestCase {
     func testActiveInstallPassesEveryCheckInOrder() {
         let checks = TelemetryDoctor.evaluate(facts())
         XCTAssertEqual(checks.map(\.id),
-                       ["location", "signature", "plist", "registration", "login-items", "launchd", "full-disk-access", "spool", "legacy"])
+                       ["location", "signature", "plist", "registration", "login-items", "launchd", "full-disk-access", "spool"])
         XCTAssertEqual(checks.filter { $0.state != .pass }.map(\.id), [])
         XCTAssertTrue(check(checks, "launchd")?.cause.contains("pid 812") == true)
         XCTAssertTrue(check(checks, "launchd")?.cause.contains("last exit code (never exited)") == true)
@@ -393,11 +392,6 @@ final class TelemetryDoctorTests: XCTestCase {
     func testUnreadableSignatureWarns() {
         let checks = TelemetryDoctor.evaluate(facts { $0.helperSignature = CodeSignature.parse(Self.codesignUnsigned) })
         assertCheck(checks, "signature", .warn, nil)
-    }
-
-    func testLegacyPresent() {
-        let checks = TelemetryDoctor.evaluate(facts { $0.legacyInstalled = true })
-        assertCheck(checks, "legacy", .fail, .removeLegacy)
     }
 
     func testSpoolLossFailsOnlyWhileGrowing() throws {

@@ -74,7 +74,7 @@ func (l delayedQueryLog) Query(nodeID string, kinds map[string]bool, limit int) 
 func TestServerServesNodeEventsAfterSlowQuery(t *testing.T) {
 	dir := t.TempDir()
 	store := openTestStore(t, dir)
-	if err := store.Append(Envelope{NodeID: "n1", Kind: "flag", Payload: json.RawMessage(`{"rule":"test-rule"}`)}); err != nil {
+	if err := store.Append(sequenced(store, Envelope{NodeID: "n1", Kind: "flag", Payload: json.RawMessage(`{"rule":"test-rule"}`)})); err != nil {
 		t.Fatal(err)
 	}
 	timeouts := defaultServerTimeouts
@@ -108,7 +108,7 @@ func TestServerAcceptsLargeSignedEnvelope(t *testing.T) {
 	payload, _ := json.Marshal(map[string]string{"pad": strings.Repeat("a", 1536<<10)})
 	body, _ := json.Marshal(Envelope{
 		NodeID: "n1", Kind: "flag", TS: time.Now().UTC().Format(time.RFC3339Nano),
-		Version: "v0.9.0", Payload: payload,
+		Version: "v0.9.0", Boot: "b", Seq: 1, Payload: payload,
 	})
 	req, _ := http.NewRequest("POST", "http://"+addr+"/hooks/secure-agent", bytes.NewReader(body))
 	req.Header.Set("X-SecureAgent-Node", "n1")

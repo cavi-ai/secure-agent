@@ -276,8 +276,8 @@ const detailFrame = (home, id, workspace, chipHTML, title, view, body) => `<div 
 const workspacePermissions = id => `<button type="button" class="btn btn-sm btn-ghost" data-action="workspace-permissions" data-session="${id}">Workspace permissions</button>`;
 const withRecentWork = render => () => { ctx.window.SA.recentWorkReturn = true; try { return render(); } finally { delete ctx.window.SA.recentWorkReturn; } };
 
-// The legacy process-tree board's empty states, written by the workbench's render.
-function legacyBoard(harnessFilter) {
+// The process-tree board's empty states, written by the workbench's render.
+function processBoard(harnessFilter) {
   const board = {};
   const context = load({ Date: FixedDate, window: { SA: { t: {}, harnessFilter, setTabBadge() {} }, addEventListener() {}, matchMedia: () => ({ matches: false }) },
     document: { getElementById: id => id === 'session-rail' ? { dataset: {} } : id === 'session-board' ? board : null, querySelectorAll: () => [] } },
@@ -405,8 +405,8 @@ const cases = {
     detailFrame('', 's2', workspacePermissions('s2'), chip('claude', 'Claude Code'), 's2', 'results', detailContext('s2', 'Claude Code', noDetails) + outcomesHead(`Results unavailable. ${retryResults}`))],
   'detail trace view': [() => ctx.sessionDetailHTML({ id: 's3', harness: 'claude' }, [], [], { sessionView: 'trace', sessionOverview: null, sessionOverviewState: { loading: true }, sessionTimelineState: { loaded: true } }),
     detailFrame('', 's3', '', chip('claude', 'Claude Code'), 's3', 'trace', overviewHead('Loading current session status…') + detailContext('s3', 'Claude Code', noDetails) + traceEmpty)],
-  'legacy board quiet': [() => legacyBoard({ harnesses: {} }), '<div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>All quiet. Nothing is running.</span></div>'],
-  'legacy board without matches': [() => legacyBoard({ text: H, harnesses: {} }),
+  'process board quiet': [() => processBoard({ harnesses: {} }), '<div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>All quiet. Nothing is running.</span></div>'],
+  'process board without matches': [() => processBoard({ text: H, harnesses: {} }),
     '<div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>No sessions match — <button type="button" class="link-btn" data-action="clear-harness-filter">clear the filter</button></span></div>'],
 };
 

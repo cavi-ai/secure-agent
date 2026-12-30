@@ -18,7 +18,6 @@ def hook_dirs(home):
         f"{home}/.cursor/hooks",
         f"{home}/.codex/hooks",
         f"{home}/.config/secure-agent/hooks/antigravity",
-        f"{home}/.gemini/secure-agent/hooks",
     ]
 
 

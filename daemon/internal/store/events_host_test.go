@@ -11,42 +11,6 @@ import (
 	"github.com/cavi-ai/secure-agent/daemon/internal/event"
 )
 
-// A store whose idx_events_host an earlier build created on (remote_host, ts)
-// gets it rebuilt, so the host list stops sorting.
-func TestOpenRebuildsAnEarlierHostIndex(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "e.db")
-	s, err := Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{
-		`DROP INDEX idx_events_host`,
-		`CREATE INDEX idx_events_host ON events(remote_host, ts) WHERE remote_host != ''`,
-	} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	s.Close()
-
-	s, err = Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var ddl string
-	if err := s.db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'idx_events_host'`).Scan(&ddl); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(ddl, "remote_host, id, ts") {
-		t.Fatalf("idx_events_host after reopen = %q, want (remote_host, id, ts)", ddl)
-	}
-	q, args := eventQuery(EventFilter{RemoteHost: "api.example.com", Limit: 50})
-	if plan := queryPlan(t, s, q, args...); strings.Contains(plan, "TEMP B-TREE") {
-		t.Fatalf("host list plan after reopen = %q, want no sort", plan)
-	}
-}
-
 // Host lookups seek idx_events_host instead of scanning every event, and the
 // host filter reads newest first from the index without sorting the host's
 // rows.

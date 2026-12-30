@@ -524,8 +524,8 @@ func (s *buildState) buildStatus() {
 	if collect.SpoolAvailable() {
 		spool.Store(newSpoolTailer(b, cfg))
 	}
-	// Retain the legacy acknowledgment endpoint; current producer health
-	// determines recovery independently of whether history was acknowledged.
+	// Producer health determines recovery independently of whether the
+	// operator acknowledged the loss.
 	lossSeen := new(collect.LossSeen)
 	esServiceProbe := func() (collect.ESServiceSnapshot, error) {
 		t := spool.Load()

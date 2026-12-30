@@ -51,7 +51,7 @@ func TestSnapshotFailureAndCacheLimits(t *testing.T) {
 
 func TestExplicitNonToolModelsRetainOrdinaryChat(t *testing.T) {
 	info := ollamaInfo{Capabilities: map[string][]string{"plain:latest": {"completion"}, "tools:latest": {"completion", "tools"}}}
-	if info.supportsTools("plain") || !info.supportsTools("tools") || !info.supportsTools("legacy") {
+	if info.supportsTools("plain") || !info.supportsTools("tools") || !info.supportsTools("unlisted") {
 		t.Fatal("incorrect capability selection")
 	}
 }

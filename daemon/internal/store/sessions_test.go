@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"fmt"
 	"github.com/cavi-ai/secure-agent/daemon/internal/testutil"
 	"path/filepath"
@@ -92,7 +91,7 @@ func TestSessionIDForRootUnreadableRowFailsClosed(t *testing.T) {
 	}
 	defer s.Close()
 	start := time.Now().UTC().Add(-time.Minute)
-	// SQLite's legacy TEXT PRIMARY KEY accepts NULL. A corrupt matching row
+	// SQLite's TEXT PRIMARY KEY accepts NULL. A corrupt matching row
 	// must not be skipped in favor of the readable one.
 	if _, err := s.db.Exec(`INSERT INTO sessions(id,root_pid,root_started_at) VALUES (NULL,?,?)`, 100, start.Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
@@ -301,48 +300,6 @@ func TestUpsertSessionPreservesHarness(t *testing.T) {
 	}
 	if got.Harness != "claude" || got.Workspace != "/repo" {
 		t.Fatalf("harness clobbered: %+v", got)
-	}
-}
-
-// An older database (events without call_id) must OPEN — the call index has to
-// be created after the column migration, not inside the initial schema batch.
-// Regression: "SQL logic error: no such column: call_id" on daemon start.
-func TestOpenMigratesOldEventsTableForCallIndex(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "old.db")
-	// Hand-build a pre-trace events table.
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, kind INT, ts TEXT, pid INT, exe_path TEXT, session_id TEXT, path TEXT, remote_host TEXT, remote_port INT, detail TEXT)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO events (kind, ts, pid, path) VALUES (0, ?, 1, '/Users/x/.ssh/id_rsa')`, time.Now().Format(time.RFC3339Nano)); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-
-	st, err := Open(path, "")
-	if err != nil {
-		t.Fatalf("Open on an old DB failed: %v", err)
-	}
-	defer st.Close()
-	// Rows written before the record column existed are bulk rows.
-	var record int
-	if err := st.db.QueryRow(`SELECT record FROM events WHERE kind = 0`).Scan(&record); err != nil || record != 0 {
-		t.Fatalf("legacy row record = %d (%v), want 0", record, err)
-	}
-	// And the upsert works end to end on the migrated table.
-	st.PutEvent(event.Event{Kind: event.KindToolCall, TS: time.Now(), SessionID: "s", CallID: "c1", ToolStatus: "running"})
-	st.PutEvent(event.Event{Kind: event.KindToolCall, TS: time.Now(), SessionID: "s", CallID: "c1", ToolStatus: "ok"})
-	kind := int(event.KindToolCall)
-	if n := len(testutil.Read[[]event.Event](t)(st.QueryEvents(EventFilter{Kind: &kind}))); n != 1 {
-		t.Fatalf("events=%d want 1 after upsert on migrated table", n)
-	}
-	rows, err := st.QueryEvents(EventFilter{})
-	if err != nil || len(rows) != 2 || rows[1].Path != "/Users/x/.ssh/id_rsa" {
-		t.Fatalf("legacy nullable event lost: %+v, %v", rows, err)
 	}
 }
 
@@ -598,38 +555,6 @@ func TestRekeySessionKeepsOrigin(t *testing.T) {
 	st.RekeySession("old", "new")
 	if got, _ := testutil.Lookup[model.Session](t)(st.GetSession("new")); got.Origin != "fennel (openclaw)" {
 		t.Fatalf("merged origin = %q, want fennel (openclaw)", got.Origin)
-	}
-}
-
-// A sessions table from before origin opens, reads its rows with an empty
-// origin, and stores one afterwards.
-func TestOpenMigratesSessionsOrigin(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, harness TEXT, workspace TEXT, repo TEXT, branch TEXT,
-		root_pid INTEGER, root_started_at TEXT, parent_id TEXT, started_at TEXT, ended_at TEXT, last_seen_at TEXT, status TEXT, confidence TEXT)`); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := db.Exec(`INSERT INTO sessions VALUES ('pre', 'codex', '', '', '', 0, '', '', ?, NULL, ?, 'active', 'transcript')`, now, now); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-
-	st, err := Open(path, "")
-	if err != nil {
-		t.Fatalf("Open on a pre-origin DB failed: %v", err)
-	}
-	defer st.Close()
-	if got, ok := testutil.Lookup[model.Session](t)(st.GetSession("pre")); !ok || got.Origin != "" {
-		t.Fatalf("pre-origin row: ok=%v origin=%q", ok, got.Origin)
-	}
-	st.UpsertSession(model.Session{ID: "pre", Origin: "x (openclaw)", StartedAt: time.Now(), LastSeenAt: time.Now()})
-	if got, _ := testutil.Lookup[model.Session](t)(st.GetSession("pre")); got.Origin != "x (openclaw)" {
-		t.Fatalf("origin after migration = %q", got.Origin)
 	}
 }
 

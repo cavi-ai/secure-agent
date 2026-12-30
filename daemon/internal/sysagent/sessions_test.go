@@ -85,7 +85,7 @@ func TestIdleSessionRotatesAndDoesNotRememberChatNoise(t *testing.T) {
 func TestCapturedFindingRetainsOnlyScopedDetectorMetadata(t *testing.T) {
 	a, st := testAgent(t, "http://localhost", nil)
 	_, err := st.PutFlag(model.Flag{ID: "retained-finding", Workspace: "/project/one", Rule: "credential-read", Severity: 3,
-		TS: time.Now(), Evidence: model.EvidenceFromStrings("raw-evidence-sentinel")})
+		TS: time.Now(), Evidence: []model.EvidenceItem{{Kind: "read", Label: "raw-evidence-sentinel"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

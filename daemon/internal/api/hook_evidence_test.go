@@ -24,7 +24,7 @@ func TestHookEvidenceEndpointBoundsScopeAndMeasurements(t *testing.T) {
 	for _, e := range []event.Event{
 		{Kind: event.KindHookRun, SessionID: "other", CallID: "foreign-session", TS: now, HookHarness: "hermes", ToolName: "pre_tool_call", ToolStatus: "ok", HookEvidence: &hookrun.Evidence{HandlerID: "h", ConfigID: "c"}},
 		{Kind: event.KindHookRun, SessionID: "s", CallID: "foreign-config", TS: now, HookHarness: "hermes", ToolName: "pre_tool_call", ToolStatus: "ok", HookEvidence: &hookrun.Evidence{HandlerID: "h", ConfigID: "other"}},
-		{Kind: event.KindHookRun, SessionID: "s", CallID: "legacy", TS: now, HookHarness: "claude", ToolName: "PreToolUse:Bash", Detail: "guard.py", ToolStatus: "cancelled"},
+		{Kind: event.KindHookRun, SessionID: "s", CallID: "unmeasured", TS: now, HookHarness: "claude", ToolName: "PreToolUse:Bash", Detail: "guard.py", ToolStatus: "cancelled"},
 	} {
 		if _, err := st.PutEvent(e); err != nil {
 			t.Fatal(err)
@@ -64,8 +64,8 @@ func TestHookEvidenceEndpointBoundsScopeAndMeasurements(t *testing.T) {
 	}
 	page.Rows = nil
 	decodeInto(t, resp, &page)
-	if page.Truncated || len(page.Rows) != 1 || page.Rows[0].ID != "legacy" || page.Rows[0].Status != "cancelled" || page.Rows[0].DurationMs != nil || page.Rows[0].Chars != nil {
-		t.Fatalf("legacy zero became a measurement: %+v", page)
+	if page.Truncated || len(page.Rows) != 1 || page.Rows[0].ID != "unmeasured" || page.Rows[0].Status != "cancelled" || page.Rows[0].DurationMs != nil || page.Rows[0].Chars != nil {
+		t.Fatalf("unmeasured zero became a measurement: %+v", page)
 	}
 	if _, err := st.PutEvent(event.Event{Kind: event.KindHookRun, SessionID: "s", CallID: "tool-specific", TS: now.Add(-time.Second), HookHarness: "hermes", ToolName: "pre_tool_call:Read", ToolStatus: "cancelled", HookEvidence: &hookrun.Evidence{HandlerID: "h", ConfigID: "c"}}); err != nil {
 		t.Fatal(err)

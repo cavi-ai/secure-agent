@@ -231,7 +231,7 @@ func (s *Store) ListDecisionScopes() ([]model.DecisionScope, error) {
 }
 
 // ExplainDecisionScope describes the latest permission for the same agent,
-// rule and exact resource. Legacy policy semantics remain in their own stores.
+// rule and exact resource. Other policy stores keep their own semantics.
 func (s *Store) ExplainDecisionScope(q model.DecisionScope) string {
 	if q.IdentityBasis == "" {
 		return "Live session or executable identity is incomplete; choose once."

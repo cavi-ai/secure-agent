@@ -133,11 +133,11 @@ test('an unavailable source preserves last-known follow-up rows and suppresses s
   assert.match(ctx.sessionFollowUpHTML(data), /follow-up:control:process-two/);
 });
 
-test('Results includes guard outcomes, unknown legacy permissions, and independent guard read failures', () => {
+test('Results includes guard outcomes, unknown rule-wide permissions, and independent guard read failures', () => {
  const html = ctx.sessionOutcomesHTML({session_id:'own',history:{evidence:{...evidence,guards:{available:true,at_limit:false,limit:200}},reviews:[],interventions:[],incidents:[],guards:[
   {id:'new',session_id:'own',rule_id:'credentials',verdict:'allow',scope:'session',at,scope_ids:['permission']},
   {id:'old',session_id:'own',rule_id:'credentials',verdict:'deny',scope:'once',at,reason:'timeout'},
-  {id:'legacy',session_id:'own',rule_id:'credentials',verdict:'allow',scope:'always',at},
+  {id:'rule-wide',session_id:'own',rule_id:'credentials',verdict:'allow',scope:'always',at},
  ]}},{});
  for(const text of ['Guard allowed','Guard denied','timeout','Permission linkage unavailable','session-guard-permissions']) assert.ok(html.includes(text),text);
  const unavailable=ctx.sessionOutcomesHTML({history:{evidence:{...evidence,guards:{available:false,limit:200}},guards:[],reviews:[],interventions:[],incidents:[]}},{});

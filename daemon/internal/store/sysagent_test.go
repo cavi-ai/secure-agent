@@ -105,15 +105,15 @@ func TestSysAgentMessagesPlansRuns(t *testing.T) {
 	defer s.Close()
 	now := time.Now()
 
-	u := s.PutSysAgentMessage(model.SysAgentMessage{TS: now, Role: "user", Content: "set up signing", Harness: "codex"})
+	u := s.PutSysAgentMessage(model.SysAgentMessage{TS: now, Role: "user", Content: "set up signing"})
 	a := s.PutSysAgentMessage(model.SysAgentMessage{TS: now, Role: "assistant", Content: "ok",
-		Proposal: &model.SysAgentProposal{Title: "Sign commits", Harness: "codex", Mode: "terminal", Task: "t"}})
+		LocalCommand: &model.SysAgentLocalCommand{Command: "git config commit.gpgsign true", Workdir: "/tmp", Mode: "terminal"}})
 	if u == 0 || a <= u {
 		t.Fatalf("ids = %d, %d", u, a)
 	}
 	msgs := s.SysAgentMessages(10)
-	if len(msgs) != 2 || msgs[0].ID != u || msgs[1].Proposal == nil || msgs[1].Proposal.Title != "Sign commits" {
-		t.Fatalf("messages not in chat order with their proposal: %+v", msgs)
+	if len(msgs) != 2 || msgs[0].ID != u || msgs[1].LocalCommand == nil || msgs[1].LocalCommand.Command != "git config commit.gpgsign true" {
+		t.Fatalf("messages not in chat order with their command: %+v", msgs)
 	}
 
 	p := model.SysAgentPlan{CreatedAt: now, Source: "agent", MessageID: a, Title: "Sign commits", Harness: "codex",
@@ -126,7 +126,7 @@ func TestSysAgentMessagesPlansRuns(t *testing.T) {
 	m, _ := s.GetSysAgentMessage(a)
 	m.PlanID = pid
 	s.PutSysAgentMessage(m)
-	if m, _ = s.GetSysAgentMessage(a); m.PlanID != pid || m.Proposal == nil {
+	if m, _ = s.GetSysAgentMessage(a); m.PlanID != pid || m.LocalCommand == nil {
 		t.Fatalf("message update lost fields: %+v", m)
 	}
 

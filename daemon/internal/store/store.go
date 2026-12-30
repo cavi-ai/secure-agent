@@ -63,8 +63,7 @@ var trimIncidentsSQL = `DELETE FROM incidents WHERE rowid IN (
 	SELECT rowid FROM incidents ORDER BY ` + timestampOrderExpr("created_at") + `, id
 	LIMIT max(0, (SELECT COUNT(*) FROM incidents) - ?))`
 
-var incidentRetentionIndexSQL = `CREATE INDEX IF NOT EXISTS idx_incidents_instant_time ON incidents(` + timestampOrderExpr("created_at") + `, id);
-	DROP INDEX IF EXISTS idx_incidents_time;`
+var incidentRetentionIndexSQL = `CREATE INDEX IF NOT EXISTS idx_incidents_instant_time ON incidents(` + timestampOrderExpr("created_at") + `, id);`
 
 // findOpenIncidentSQL seeks idx_incidents_open_key; it runs for every new flag.
 // Preserve nanoseconds and normalize offsets before choosing the newest target.
@@ -80,8 +79,7 @@ var (
 	traceActivityKinds = fmt.Sprintf("%d, %d, %d, %d",
 		event.KindPluginAction, event.KindToolCall, event.KindTurn, event.KindModelCall)
 	traceActivityIndexSQL = `CREATE INDEX IF NOT EXISTS idx_events_trace_activity ON events(kind, ` + timestampOrderExpr("ts") + `, session_id, ts)
-		WHERE kind IN (` + traceActivityKinds + `);
-		DROP INDEX IF EXISTS idx_events_trace_ts;`
+		WHERE kind IN (` + traceActivityKinds + `);`
 	// Session coverage reads each live session's newest hook, payload and
 	// trace event with one seek per kind. Its statements spell out the same
 	// kind list, which the partial index needs.
@@ -255,6 +253,34 @@ func (s *Store) SetEventRetention(conn, other time.Duration) {
 	s.eventRetention = other
 }
 
+// keepOtherStore closes and archives a standalone database. Switching out of
+// WAL mode checkpoints committed records and requires exclusive SQLite access.
+func keepOtherStore(db *sql.DB, dbPath string, now time.Time) (string, error) {
+	var mode string
+	err := db.QueryRow(`PRAGMA journal_mode = DELETE`).Scan(&mode)
+	closeErr := db.Close()
+	if err != nil {
+		return "", fmt.Errorf("checkpoint database for archive: %w", err)
+	}
+	if mode != "delete" {
+		return "", fmt.Errorf("checkpoint database for archive: journal mode is %q", mode)
+	}
+	if closeErr != nil {
+		return "", fmt.Errorf("close database for archive: %w", closeErr)
+	}
+
+	kept := dbPath + ".schema-" + now.UTC().Format("20060102T150405Z")
+	if _, err := os.Lstat(kept); err == nil {
+		return "", fmt.Errorf("%s already exists", kept)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := os.Rename(dbPath, kept); err != nil {
+		return "", err
+	}
+	return kept, nil
+}
+
 func Open(dbPath, jsonlPath string) (*Store, error) {
 	// State dirs are user-private: the db carries agent activity, evidence
 	// chains, and guard decisions — nothing here needs group/other access.
@@ -298,7 +324,22 @@ func Open(dbPath, jsonlPath string) (*Store, error) {
 		db.SetMaxOpenConns(1)
 	}
 
-	if err := initializeSchema(db); err != nil {
+	err = initializeSchema(db)
+	if errors.Is(err, errSchemaVersion) && dbPath != "" {
+		// A store stamped with another schema version is kept under a new
+		// name and a new store begins.
+		kept, keepErr := keepOtherStore(db, dbPath, time.Now())
+		if keepErr != nil {
+			return nil, fmt.Errorf("initialize database schema: %w: %v", err, keepErr)
+		}
+		log.Printf("store: %v; kept as %s, a new store begins", err, kept)
+		counters = &dbCounters{}
+		if db, err = openCounted(dsn, counters); err != nil {
+			return nil, fmt.Errorf("failed to open sqlite: %w", err)
+		}
+		err = initializeSchema(db)
+	}
+	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize database schema: %w", err)
 	}
@@ -516,7 +557,7 @@ const (
 // scans, kind list and budget cutoffs read without mu; only each delete takes
 // it, so event persistence never waits on a scan of the events table.
 func (s *Store) PruneEvents() {
-	// Time-based per kind first (instantBeforeSQL normalizes any legacy
+	// Time-based per kind first (instantBeforeSQL normalizes any
 	// local-offset ts values), then per-kind row budgets as a pure backstop.
 	// Every kind present in the table is capped on its own budget (kindBudgets, else
 	// defaultKindBudget), so one kind's volume never evicts another kind's

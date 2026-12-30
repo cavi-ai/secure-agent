@@ -12,7 +12,7 @@ import sys
 
 
 def app_running(socket_connected: bool = False) -> bool:
-    """Check desktop and standalone leases, then legacy socket compatibility."""
+    """Check desktop and standalone leases, then the socket when neither lease exists."""
     try:
         import fcntl
         import stat
@@ -130,7 +130,7 @@ def session_id(payload: dict | None = None) -> str:
     ``session_id`` (and exposes ``CLAUDE_SESSION_ID`` only to the agent's own
     environment, NOT to hook subprocesses). Reading it from the payload is what
     makes the handshake id match the transcript's ``sessionId`` — the join the
-    session resolver depends on. The env vars are kept as a legacy fallback.
+    session resolver depends on. The env vars are the fallback when the payload has no id.
 
     The sentinel file is keyed on this id, so a stable id means exactly one
     handshake per session (hooks spawn once per tool call). Without a stable

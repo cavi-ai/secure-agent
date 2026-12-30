@@ -594,13 +594,13 @@ func TestAcknowledgeRuleHost(t *testing.T) {
 
 	// Two flags of the same rule, different hosts; one acknowledged already.
 	s.PutFlag(model.Flag{ID: "f1", Rule: "sensitive-read-then-connect", Severity: 3, PID: 7, Agent: "cursor",
-		Evidence: model.EvidenceFromStrings("cursor (pid 7) read /a at 2026-09-11T12:00:00Z", "then connected to localhost:62381 at 2026-09-11T12:00:01Z")})
+		Evidence: []model.EvidenceItem{{Kind: "read", Label: "/a", Sub: "sensitive read", PID: 7}, {Kind: "connect", Label: "localhost:62381", Sub: "egress"}}})
 	s.PutFlag(model.Flag{ID: "f2", Rule: "sensitive-read-then-connect", Severity: 3, PID: 7, Agent: "cursor",
-		Evidence: model.EvidenceFromStrings("then connected to api.example.com:443 at 2026-09-11T12:00:02Z")})
+		Evidence: []model.EvidenceItem{{Kind: "connect", Label: "api.example.com:443", Sub: "egress"}}})
 	s.PutFlag(model.Flag{ID: "f3", Rule: "sensitive-read-then-connect", Severity: 3, PID: 7, Agent: "cursor",
-		Evidence: model.EvidenceFromStrings("then connected to 127.0.0.1:9999 at 2026-09-11T12:00:03Z")})
+		Evidence: []model.EvidenceItem{{Kind: "connect", Label: "127.0.0.1:9999", Sub: "egress"}}})
 	s.PutFlag(model.Flag{ID: "f4", Rule: "proxy-secret-leak", Severity: 3, PID: 7, Agent: "cursor",
-		Evidence: model.EvidenceFromStrings("then connected to localhost:1234 at 2026-09-11T12:00:04Z")})
+		Evidence: []model.EvidenceItem{{Kind: "connect", Label: "localhost:1234", Sub: "egress"}}})
 
 	n := s.AcknowledgeRuleHost("sensitive-read-then-connect", "localhost", "")
 	// f1 (localhost) + f3 (127.0.0.1 — localhost alias) ack'd; f2 (other host) + f4 (other rule) untouched.
@@ -636,11 +636,11 @@ func TestAcknowledgeRuleHostWildcard(t *testing.T) {
 	defer s.Close()
 
 	s.PutFlag(model.Flag{ID: "k1", Rule: "keychain-access", Severity: 1, PID: 7, Agent: "codex",
-		Evidence: model.EvidenceFromStrings("codex (pid 7) accessed keychain file /Users/x/Library/Keychains/login.keychain-db at 2026-09-15T10:00:00Z")})
+		Evidence: []model.EvidenceItem{{Kind: "keychain", Label: "/Users/x/Library/Keychains/login.keychain-db", PID: 7}}})
 	s.PutFlag(model.Flag{ID: "k2", Rule: "keychain-access", Severity: 1, PID: 9, Agent: "cursor",
-		Evidence: model.EvidenceFromStrings("cursor (pid 9) accessed keychain file /Users/x/Library/Keychains/login.keychain-db at 2026-09-15T10:01:00Z")})
+		Evidence: []model.EvidenceItem{{Kind: "keychain", Label: "/Users/x/Library/Keychains/login.keychain-db", PID: 9}}})
 	s.PutFlag(model.Flag{ID: "o1", Rule: "proxy-secret-leak", Severity: 3, PID: 7, Agent: "codex",
-		Evidence: model.EvidenceFromStrings("anthropic-key in request body to api.example.com")})
+		Evidence: []model.EvidenceItem{{Kind: "violation", Label: "anthropic-key in request body to api.example.com"}}})
 
 	if n := s.AcknowledgeRuleHost("keychain-access", "*", ""); n != 2 {
 		t.Fatalf("wildcard ack = %d, want 2", n)
@@ -738,32 +738,6 @@ func TestCallIndexHoldsOnlyRowsWithACallID(t *testing.T) {
 	}
 	if entries := strings.Fields(stat)[0]; entries != "1" {
 		t.Fatalf("idx_events_call holds %s entries for 1 call among 201 events", entries)
-	}
-}
-
-// A store opened over an earlier build's idx_events_call on every row
-// rebuilds it over the rows with a call id.
-func TestOpenRebuildsAFullCallIndex(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "e.db")
-	s, err := Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DROP INDEX idx_events_call; CREATE UNIQUE INDEX idx_events_call ON events(session_id, call_id)`); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var def string
-	if err := s.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_events_call'`).Scan(&def); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(def, "WHERE call_id IS NOT NULL") {
-		t.Fatalf("idx_events_call after reopen: %s", def)
 	}
 }
 
@@ -1345,9 +1319,10 @@ func TestModelCallUpsertsOnMessageID(t *testing.T) {
 	}
 }
 
-// Legacy model observations lack trustworthy call identity. Nearby timestamps
-// and equal usage are insufficient evidence for destructive deduplication.
-func TestOpenPreservesLegacyClaudeModelCalls(t *testing.T) {
+// Model calls without a call id lack trustworthy call identity. Nearby
+// timestamps and equal usage are insufficient evidence for destructive
+// deduplication.
+func TestOpenPreservesModelCallsWithoutCallIDs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "e.db")
 	s, err := Open(path, "")
 	if err != nil {

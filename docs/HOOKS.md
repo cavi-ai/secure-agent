@@ -539,7 +539,7 @@ errors cannot change hook behavior.
 
 | Adapter | Native results interpreted |
 | --- | --- |
-| OpenClaw | `before_tool_call` and `before_message_write`: `block` and `blockReason`; `before_prompt_build` and legacy `before_agent_start`: system prompt and prepend/append context fields; message-sending hooks: `cancel`; `before_agent_finalize`: `action: revise` and `retry.instruction` |
+| OpenClaw | `before_tool_call` and `before_message_write`: `block` and `blockReason`; `before_prompt_build` and `before_agent_start`: system prompt and prepend/append context fields; message-sending hooks: `cancel`; `before_agent_finalize`: `action: revise` and `retry.instruction` |
 | Hermes | `pre_tool_call`: canonical `action: block` with a nonempty `message`; `pre_llm_call`: string or `context`; `pre_verify`: `action: continue` or `decision: block` with a message/reason prevents finalization |
 | OpenCode v2 | `permission.evaluate`: changes to `effect: deny`; session context, compaction, generation and title hooks: added or replaced system text parts |
 
@@ -661,8 +661,8 @@ Do not include diagnostic text. Omitted fields remain unknown.
 
 `duration_known` and `chars_known` distinguish measured zero from unknown.
 Optional `context_chars` counts only model context contributed by this handler,
-excluding decision feedback and diagnostics; omit it when not measured. Legacy
-positive counts remain visible, but legacy zeros cannot prove a measurement.
+excluding decision feedback and diagnostics; omit it when not measured. Without
+these flags, positive counts remain visible, but zeros cannot prove a measurement.
 
 OpenClaw, Hermes and OpenCode forwarding envelopes also accept version 2 with
 `evidence`. Codex wrappers accept the same optional `evidence` object alongside

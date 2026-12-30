@@ -33,10 +33,14 @@ type Envelope struct {
 	TS      string `json:"ts"`
 	Version string `json:"version"`
 	// Boot+Seq are the node's gap-detection coordinates: Boot identifies one
-	// daemon run, Seq is a per-boot monotonic counter. Absent on legacy nodes.
+	// daemon run, Seq is a per-boot monotonic counter.
 	Boot    string          `json:"boot,omitempty"`
 	Seq     uint64          `json:"seq,omitempty"`
 	Payload json.RawMessage `json:"payload"`
+}
+
+func (env Envelope) hasSequence() bool {
+	return env.Boot != "" && env.Seq != 0
 }
 
 // knownKinds bounds accepted kinds — unknown kinds are rejected, so a future
@@ -354,6 +358,10 @@ func (c *Collector) handleHook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown kind", http.StatusBadRequest)
 		return
 	}
+	if !env.hasSequence() {
+		http.Error(w, "missing sequence", http.StatusBadRequest)
+		return
+	}
 	if env.Kind == "integrity" {
 		env.Payload, err = project.NormalizeNotice(env.Payload)
 		if err != nil {
@@ -373,7 +381,7 @@ func (c *Collector) handleHook(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleFleet serves the merged multi-node rollup, ordered by operator
-// priority (critical → attention → stale → all-clear → legacy).
+// priority (critical → attention → stale → all-clear → no status).
 func (c *Collector) handleFleet(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

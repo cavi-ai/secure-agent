@@ -27,7 +27,8 @@ const guardDecisionsSchema = `CREATE TABLE IF NOT EXISTS guard_decisions (
 	rule_id TEXT NOT NULL,
 	verdict TEXT NOT NULL,
 	scope TEXT NOT NULL,
-	at TEXT NOT NULL
+	at TEXT NOT NULL,
+	receipt_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_guard_decisions_session_at ON guard_decisions(session_id, at, id);`
 

@@ -171,21 +171,15 @@ func TestGuardPathAllowCleansPathsAndMatchesRoot(t *testing.T) {
 	}
 }
 
-func TestDeleteGuardPathAllowRevokesLegacyAliases(t *testing.T) {
+func TestDeleteGuardPathAllowRevokesOneException(t *testing.T) {
 	s, err := Open("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	const agent, rule, path = "codex", "ssh-keys", "/project/.ssh"
-	// Older versions stored the operator's spelling verbatim.
-	if _, err := s.db.Exec(`INSERT INTO guard_path_allows (agent, rule_id, path, created_at) VALUES
-		('codex', 'ssh-keys', '/project//.ssh/', '2025-01-01T00:00:00Z'),
-		('codex', 'ssh-keys', '/project/sub/../.ssh', '2025-01-01T00:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
 	for _, allow := range []GuardPathAllow{
-		{Agent: agent, RuleID: rule, Path: path},
+		{Agent: agent, RuleID: rule, Path: "/project//.ssh/"},
 		{Agent: agent, RuleID: rule, Path: "/project/.ssh-other"},
 		{Agent: "claude", RuleID: rule, Path: path},
 	} {
@@ -193,11 +187,11 @@ func TestDeleteGuardPathAllowRevokesLegacyAliases(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if removed, err := s.DeleteGuardPathAllow(agent, rule, path); err != nil || !removed {
-		t.Fatalf("revoke canonical path: removed=%t err=%v", removed, err)
+	if removed, err := s.DeleteGuardPathAllow(agent, rule, "/project/sub/../.ssh"); err != nil || !removed {
+		t.Fatalf("revoke by another spelling: removed=%t err=%v", removed, err)
 	}
 	if s.GuardPathAllowed(agent, rule, "/project/.ssh/config") {
-		t.Fatal("a revoked exception still allows access through a legacy alias")
+		t.Fatal("a revoked exception still allows access")
 	}
 	if !s.GuardPathAllowed(agent, rule, "/project/.ssh-other/config") ||
 		!s.GuardPathAllowed("claude", rule, "/project/.ssh/config") {

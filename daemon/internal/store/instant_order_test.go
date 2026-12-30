@@ -11,7 +11,7 @@ import (
 )
 
 // subsecond is a cutoff with a fractional second; offsetStamp stores an
-// instant the way a legacy local-offset writer did.
+// instant the way a local-offset writer does.
 var subsecond = time.Date(2026, 10, 11, 12, 0, 0, 500_000_000, time.UTC)
 
 func offsetStamp(at time.Time) string {

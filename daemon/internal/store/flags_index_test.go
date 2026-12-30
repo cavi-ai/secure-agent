@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -10,54 +9,6 @@ import (
 
 	"github.com/cavi-ai/secure-agent/daemon/internal/model"
 )
-
-// Malformed legacy stamps do not prevent opening or retaining evidence.
-// Flag reads still reject malformed timestamps.
-func TestOpenSurvivesStampsTheTimeIndexesRefuse(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "e.db")
-	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{
-		`CREATE TABLE flags (id TEXT PRIMARY KEY, rule TEXT, severity INT, ts TEXT, pid INT, agent TEXT, session_id TEXT, workspace TEXT, evidence TEXT)`,
-		`CREATE TABLE incidents (id TEXT PRIMARY KEY, flag_id TEXT, pid INT, risk TEXT, report_json TEXT, created_at TEXT, status TEXT DEFAULT 'open', acknowledged_at TEXT, resolved_at TEXT, resolution_note TEXT)`,
-		`INSERT INTO flags (id, rule, severity, ts, pid, agent, evidence) VALUES
-			('f-now', 'r', 2, 'now', 0, 'claude', '[]'), ('f-bad', 'r', 2, 'garbage', 0, 'claude', '[]'),
-			('f-ok', 'r', 2, '2026-10-07T12:00:00Z', 0, 'claude', '[]')`,
-		`INSERT INTO incidents (id, created_at) VALUES ('i-now', 'NOW'), ('i-ok', '2026-10-07T12:00:00Z')`,
-	} {
-		if _, err := raw.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	raw.Close()
-
-	s, err := Open(path, "")
-	if err != nil {
-		t.Fatalf("Open with a 'now' stamp: %v", err)
-	}
-	defer s.Close()
-	if _, err := s.PutFlag(model.Flag{ID: "f-new", Rule: "r", Severity: 2, Agent: "claude", TS: time.Date(2026, 10, 7, 13, 0, 0, 0, time.UTC)}); err != nil {
-		t.Fatal(err)
-	}
-	var count int
-	if err := s.db.QueryRow("SELECT count(*) FROM flags").Scan(&count); err != nil || count != 4 {
-		t.Fatalf("flags retained after open: count=%d err=%v", count, err)
-	}
-	if got, err := s.QueryFlags(FlagFilter{Limit: 10}); err == nil || got != nil {
-		t.Fatalf("malformed timestamps returned as valid flags: %+v, %v", got, err)
-	}
-	if _, err := s.db.Exec(trimFlagsSQL, 2); err != nil {
-		t.Fatalf("trim without the time index: %v", err)
-	}
-	if _, err := s.db.Exec("UPDATE flags SET ts='2026-10-07T12:00:00Z' WHERE ts='now' OR ts='garbage'"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.QueryFlags(FlagFilter{Limit: 10}); err != nil || len(got) != 2 {
-		t.Fatalf("read after timestamp repair: %+v, %v", got, err)
-	}
-}
 
 // The flag statements on hot paths seek an index instead of scanning or
 // sorting the whole table.

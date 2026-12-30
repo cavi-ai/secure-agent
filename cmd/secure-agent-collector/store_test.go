@@ -291,7 +291,7 @@ func TestSQLiteEnvelopeLogRetentionAndRestartContinuity(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Append(Envelope{NodeID: "n1", Kind: "status", Payload: json.RawMessage("{}")}); err == nil {
+	if err := st.Append(sequenced(st, Envelope{NodeID: "n1", Kind: "status", Payload: json.RawMessage("{}")})); err == nil {
 		t.Fatal("append after closing the store succeeded")
 	}
 	if rows := st.Query("n1", nil, 0); len(rows) != 0 {

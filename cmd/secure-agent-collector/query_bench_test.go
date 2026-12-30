@@ -26,7 +26,7 @@ func BenchmarkQuery(b *testing.B) {
 		}
 		line, err := json.Marshal(envelopeFile{
 			ReceivedAt: "2026-01-01T00:00:00Z",
-			Envelope:   Envelope{NodeID: "n1", Kind: kind, Version: "v1", Payload: payload},
+			Envelope:   Envelope{NodeID: "n1", Kind: kind, Version: "v1", Boot: "b", Seq: uint64(i + 1), Payload: payload},
 		})
 		if err != nil {
 			b.Fatal(err)

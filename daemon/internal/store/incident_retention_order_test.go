@@ -2,7 +2,6 @@ package store
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -51,29 +50,5 @@ func TestIncidentRetentionKeepsNewestInstant(t *testing.T) {
 				t.Fatalf("overflow trim: count=%d err=%v", count, err)
 			}
 		})
-	}
-}
-
-func TestIncidentRetentionMigratesTimeIndex(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "e.db")
-	s, err := Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec("DROP INDEX IF EXISTS idx_incidents_instant_time; CREATE INDEX IF NOT EXISTS idx_incidents_time ON incidents(datetime(created_at), created_at)"); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var legacy int
-	if err := s.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_incidents_time'").Scan(&legacy); err != nil || legacy != 0 {
-		t.Fatalf("obsolete index retained: count=%d err=%v", legacy, err)
-	}
-	if plan := queryPlan(t, s, trimIncidentsSQL, 1); !strings.Contains(plan, "idx_incidents_instant_time") || strings.Contains(plan, "TEMP B-TREE") {
-		t.Fatalf("retention sorts instead of using instant index: %s", plan)
 	}
 }

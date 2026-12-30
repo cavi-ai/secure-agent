@@ -15,14 +15,14 @@ func TestInvalidDeliveryReportCannotCreateEvidenceGap(t *testing.T) {
 	}
 }
 
-func TestDeliveryLegacyAndCurrentSignalsDoNotConfuseNoiseWithErrors(t *testing.T) {
+func TestDeliverySignalsDoNotConfuseNoiseWithErrors(t *testing.T) {
 	r := hookrun.ForwarderReport{Type: "hook_forwarder", Version: 1, Harness: "codex", ForwarderID: "host", Sequence: 1, TS: time.Now().UTC(), State: "connected", Pending: 3, DeliveryFailures: 5}
 	if a := AssessDelivery(r, "recent"); a.State != "no-active-error" || len(a.Issues) > 0 {
 		t.Fatalf("backlog and historical attempts became an alert: %+v", a)
 	}
 	r.State = "error"
-	if a := AssessDelivery(r, "recent"); a.State != "needs-action" || len(a.Issues) != 1 || a.Issues[0].Code != "legacy-error" {
-		t.Fatalf("legacy failure lost: %+v", a)
+	if a := AssessDelivery(r, "recent"); a.State != "needs-action" || len(a.Issues) != 1 || a.Issues[0].Code != "unclassified-error" {
+		t.Fatalf("unclassified failure lost: %+v", a)
 	}
 	r.Version = 2
 	r.Health = &hookrun.ForwarderHealth{SourceState: "error", CaptureError: hookrun.ErrQueueFull, DeliveryError: hookrun.ErrRecorderFailed, Outbox: &hookrun.OutboxHealth{Persisted: 1, Error: hookrun.ErrOutboxFull}}

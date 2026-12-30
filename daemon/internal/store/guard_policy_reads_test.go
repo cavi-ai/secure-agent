@@ -20,7 +20,7 @@ func TestGuardPolicyListsRejectUnavailableAndPartialReads(t *testing.T) {
 					}
 				}
 				if fault == "scan" {
-					// A valid newest record precedes a legacy nullable field that
+					// A valid newest record precedes a nullable field that
 					// cannot be decoded. The read must discard the valid prefix.
 					query := `INSERT INTO guard_rules(agent,rule_id,decision,source,created_at) VALUES
 						('claude','valid','deny','prompt','2026-10-02T00:00:00Z'),

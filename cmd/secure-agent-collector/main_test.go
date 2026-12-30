@@ -66,7 +66,7 @@ func sign(t *testing.T, secret string, body []byte) string {
 func envelope(nodeID, kind string) []byte {
 	b, _ := json.Marshal(Envelope{
 		NodeID: nodeID, Kind: kind, TS: time.Now().UTC().Format(time.RFC3339Nano),
-		Version: "v0.9.0-rc.1",
+		Version: "v0.9.0-rc.1", Boot: "b", Seq: 1,
 		Payload: json.RawMessage(`{"rule":"aws-key","summary":"Secret leaving in agent traffic"}`),
 	})
 	return b
@@ -130,7 +130,7 @@ func TestHookRejectsNodeMismatch(t *testing.T) {
 	_, srv := testCollector(t, map[string]string{"n1": "s3cret", "n2": "s3cret2"})
 	// Validly signed with n1's secret, but the envelope body claims to be n2:
 	// a compromised n1 must not be able to poison n2's rollup.
-	body, _ := json.Marshal(Envelope{NodeID: "n2", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{}`)})
+	body, _ := json.Marshal(Envelope{NodeID: "n2", Kind: "flag", Version: "v1", Boot: "b", Seq: 1, Payload: json.RawMessage(`{}`)})
 	req, _ := http.NewRequest("POST", srv.URL+"/hooks/secure-agent", bytes.NewReader(body))
 	req.Header.Set("X-SecureAgent-Signature", sign(t, "s3cret", body)) // n1's secret (header node)
 	req.Header.Set("X-SecureAgent-Node", "n1")
@@ -141,13 +141,31 @@ func TestHookRejectsNodeMismatch(t *testing.T) {
 	resp.Body.Close()
 }
 
+func TestHookRejectsUnsequencedEnvelope(t *testing.T) {
+	_, srv := testCollector(t, map[string]string{"n1": "s3cret"})
+	for _, env := range []Envelope{
+		{NodeID: "n1", Kind: "flag", Version: "v1", Seq: 1, Payload: json.RawMessage(`{}`)},
+		{NodeID: "n1", Kind: "flag", Version: "v1", Boot: "b", Payload: json.RawMessage(`{}`)},
+	} {
+		body, _ := json.Marshal(env)
+		resp := post(t, srv, "s3cret", body, "n1")
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("boot %q seq %d: status = %d, want 400", env.Boot, env.Seq, resp.StatusCode)
+		}
+	}
+	if page := get(t, srv.URL+"/fleet"); strings.Contains(page, "n1") {
+		t.Fatalf("rejected envelope reached the rollup: %s", page)
+	}
+}
+
 func TestStorePersistsAndReplays(t *testing.T) {
 	dir := t.TempDir()
 	s1 := openTestStore(t, dir)
-	if err := s1.Append(Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{"rule":"aws-key"}`)}); err != nil {
+	if err := s1.Append(sequenced(s1, Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{"rule":"aws-key"}`)})); err != nil {
 		t.Fatal(err)
 	}
-	if err := s1.Append(Envelope{NodeID: "n1", Kind: "incident", Version: "v1", Payload: json.RawMessage(`{"summary":"Secret leaving in agent traffic"}`)}); err != nil {
+	if err := s1.Append(sequenced(s1, Envelope{NodeID: "n1", Kind: "incident", Version: "v1", Payload: json.RawMessage(`{"summary":"Secret leaving in agent traffic"}`)})); err != nil {
 		t.Fatal(err)
 	}
 
@@ -181,7 +199,7 @@ func TestQueryFiltersByKindNewestFirst(t *testing.T) {
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
 	for _, k := range []string{"flag", "guard", "flag", "incident"} {
-		if err := s.Append(Envelope{NodeID: "n1", Kind: k, Version: "v1", Payload: json.RawMessage(`{}`)}); err != nil {
+		if err := s.Append(sequenced(s, Envelope{NodeID: "n1", Kind: k, Version: "v1", Payload: json.RawMessage(`{}`)})); err != nil {
 			t.Fatal(err)
 		}
 	}

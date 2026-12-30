@@ -71,10 +71,6 @@ enum SettingsSection: String, CaseIterable {
 enum SettingsTab: Hashable, CaseIterable {
     case fileGuard, firewall, notifications, exceptions, providers, telemetry, localModel, traffic, app, updates
 
-    // Legacy aliases preserved for deep links and existing callers.
-    static let chat: SettingsTab = .localModel
-    static let analysis: SettingsTab = .localModel
-
     var section: SettingsSection {
         switch self {
         case .fileGuard, .firewall: .protection
@@ -987,14 +983,6 @@ struct ESFileTelemetryCard: View {
     @ViewBuilder
     private var controls: some View {
         switch stage {
-        case .legacyInstalled:
-            Button("Remove old helper") {
-                Task {
-                    await setup.removeLegacyESHelper()
-                    await setup.refreshState()
-                }
-            }
-            .buttonStyle(.borderedProminent).tint(.brand).controlSize(.small)
         case .notRegistered:
             Button("Enable file telemetry") {
                 Task {
@@ -1190,7 +1178,7 @@ func esCardState(status: SMAppService.Status, plistPresent: Bool, tccGranted: Bo
 }
 
 enum ESStage: CaseIterable {
-    case wrongLocation, legacyInstalled, notRegistered, requiresApproval, needsGrant, needsRegrant, notFound, active
+    case wrongLocation, notRegistered, requiresApproval, needsGrant, needsRegrant, notFound, active
 
     /// The Full Disk Access step, shown under C and D.
     static let grantInstruction = FileTelemetryPermissionGuidance.instruction
@@ -1203,7 +1191,6 @@ enum ESStage: CaseIterable {
     var title: String {
         switch self {
         case .wrongLocation: return "Run Secure Agent from Applications"
-        case .legacyInstalled: return "Remove the old file-telemetry helper"
         case .notRegistered: return "File telemetry is off"
         case .requiresApproval: return "Allow Secure Agent in Login Items"
         case .needsGrant: return "One switch left: allow Secure Agent"
@@ -1217,8 +1204,6 @@ enum ESStage: CaseIterable {
         switch self {
         case .wrongLocation:
             return "\(AppIdentity.wrongLocationMessage). Quit this copy and open \(AppIdentity.installedAppPath)."
-        case .legacyInstalled:
-            return "An earlier version installed file telemetry outside the app. Remove it (one admin prompt), then enable file telemetry here."
         case .notRegistered:
             return "File telemetry runs eslogger from a background service inside Secure Agent. No admin password: macOS asks you to allow Secure Agent in Login Items."
         case .requiresApproval:
@@ -1237,7 +1222,6 @@ enum ESStage: CaseIterable {
     var icon: String {
         switch self {
         case .wrongLocation: return "folder"
-        case .legacyInstalled: return "trash"
         case .notRegistered: return "waveform.path.ecg"
         case .requiresApproval: return "switch.2"
         case .needsGrant: return "lock.open"
@@ -1249,7 +1233,7 @@ enum ESStage: CaseIterable {
 
     var tint: Color {
         switch self {
-        case .wrongLocation, .legacyInstalled, .notFound: return .warn
+        case .wrongLocation, .notFound: return .warn
         case .notRegistered: return .secondary
         case .requiresApproval, .needsGrant, .needsRegrant: return .warn
         case .active: return .ok

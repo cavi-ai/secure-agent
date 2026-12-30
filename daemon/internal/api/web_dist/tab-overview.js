@@ -561,7 +561,7 @@ function memoryRowsByFamily(sessions, trees) {
 
 // Memory-by-family chart: resident memory per live process family, ranked.
 // Uses the durable session rows grouped onto live tree RSS; falls back to the
-// process-tree families when the daemon predates the session spine. Rows are
+// process-tree families when no session row carries memory. Rows are
 // keyed by family root pid, so an unchanged row keeps its node.
 function renderChartMemory() {
   const SA = window.SA;
@@ -572,7 +572,7 @@ function renderChartMemory() {
   let families = memoryRowsByFamily(SA.t.sessions || [], trees);
 
   if (!families.length) {
-    // Legacy fallback: process-tree families.
+    // Fallback: process-tree families.
     families = trees.map(t => ({
       pid: t.root && t.root.pid,
       label: familyLabel({ root_pid: t.root && t.root.pid, name: t.root && t.root.name, workspace: t.root && t.root.cwd }, []),

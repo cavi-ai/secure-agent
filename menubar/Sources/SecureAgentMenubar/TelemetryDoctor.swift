@@ -30,7 +30,7 @@ enum ESAutopilot {
             return panesOpenedForBuild.contains(.loginItems) ? .none : .open(.loginItems)
         case .needsGrant, .needsRegrant:
             return panesOpenedForBuild.contains(.fullDiskAccess) ? .none : .open(.fullDiskAccess)
-        case .wrongLocation, .legacyInstalled, .notFound, .active:
+        case .wrongLocation, .notFound, .active:
             return .none
         }
     }
@@ -118,7 +118,7 @@ enum DoctorState: String, Sendable {
 }
 
 enum DoctorFix: String, CaseIterable, Sendable {
-    case register, reregister, openLoginItems, openFullDiskAccess, setAsideSpool, removeLegacy, openHarnessSetup
+    case register, reregister, openLoginItems, openFullDiskAccess, setAsideSpool, openHarnessSetup
     case restartDaemon, unregisterOtherCopies, markLossSeen, openTraffic
 
     var title: String {
@@ -128,7 +128,6 @@ enum DoctorFix: String, CaseIterable, Sendable {
         case .openLoginItems: return "Open Login Items"
         case .openFullDiskAccess: return "Open Full Disk Access"
         case .setAsideSpool: return "Set spool aside"
-        case .removeLegacy: return "Remove old helper"
         case .openHarnessSetup: return "Open hook setup"
         case .restartDaemon: return "Restart daemon"
         case .unregisterOtherCopies: return "Unregister other copies"
@@ -153,7 +152,7 @@ enum DoctorFix: String, CaseIterable, Sendable {
             return "Waiting for you to allow Secure Agent in Login Items"
         case .openFullDiskAccess:
             return "Waiting for you to turn on Full Disk Access"
-        case .register, .reregister, .setAsideSpool, .removeLegacy, .openHarnessSetup,
+        case .register, .reregister, .setAsideSpool, .openHarnessSetup,
              .restartDaemon, .unregisterOtherCopies, .markLossSeen, .openTraffic:
             return "Waiting for you"
         }
@@ -179,7 +178,7 @@ enum DoctorCollectStep: Equatable, CaseIterable {
         switch self {
         case .local:
             return checkID == "location" || checkID == "plist" || checkID == "registration"
-                || checkID == "login-items" || checkID == "legacy"
+                || checkID == "login-items"
         case .signatures:
             return checkID == "signature"
         case .launchd:
@@ -354,7 +353,6 @@ struct TelemetryFacts: Sendable {
     var spoolMtime: Date?
     /// The daemon's `/status` `es_service`; nil when the daemon did not answer.
     var esService: ESServiceSnapshotModel?
-    var legacyInstalled: Bool
     /// The daemon's `/doctor` checks; nil when the daemon did not answer.
     var daemonChecks: [DaemonDoctorCheckModel]?
     /// Whether this copy is the one in /Applications.
@@ -380,7 +378,6 @@ enum TelemetryDoctor {
         ("launchd", "launchd job"),
         ("full-disk-access", "Full Disk Access"),
         ("spool", "Spool health"),
-        ("legacy", "Old helper"),
         ("daemon", "Daemon"),
     ]
 
@@ -399,7 +396,7 @@ enum TelemetryDoctor {
 
     static func evaluate(_ f: TelemetryFacts) -> [DoctorCheck] {
         let checks = [signature(f), plist(f), registration(f), loginItems(f), launchdJob(f),
-                      fullDiskAccess(f), spoolHealth(f), legacyHelper(f)] + daemonChecks(f)
+                      fullDiskAccess(f), spoolHealth(f)] + daemonChecks(f)
         guard !f.locationAllowed else { return [location(f)] + checks }
         // Only the copy in /Applications registers the helper.
         return [location(f)] + checks.map { check in
@@ -594,13 +591,6 @@ enum TelemetryDoctor {
                            cause: "\(percent)% unparsed\(flooding)\(earlierLoss)", fix: nil)
     }
 
-    static func legacyHelper(_ f: TelemetryFacts) -> DoctorCheck {
-        f.legacyInstalled
-            ? DoctorCheck(id: "legacy", title: "Old helper", state: .fail,
-                          cause: "an earlier version's helper in /Library shares the launchd label", fix: .removeLegacy)
-            : DoctorCheck(id: "legacy", title: "Old helper", state: .pass,
-                          cause: "none installed", fix: nil)
-    }
 
     /// The daemon's own checks that are not `pass`, with their detail.
     static func daemonChecks(_ f: TelemetryFacts) -> [DoctorCheck] {

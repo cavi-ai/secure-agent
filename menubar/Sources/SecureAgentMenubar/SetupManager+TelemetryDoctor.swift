@@ -52,7 +52,7 @@ extension SetupManager {
             now: Date(), appSignature: signatures.0, helperSignature: signatures.1,
             plistPresent: esPlistPresent, serviceStatus: esService.status, launchd: job.0,
             helperLogLastLine: spool.0, spoolMtime: spool.1, esService: status?.esService,
-            legacyInstalled: fm.fileExists(atPath: Self.legacyESPlistPath), daemonChecks: doctor?.checks,
+            daemonChecks: doctor?.checks,
             locationAllowed: esLocationAllowed, otherCopies: otherCopies, helperStale: job.1)
     }
 
@@ -142,8 +142,6 @@ extension SetupManager {
         case .setAsideSpool:
             do { _ = try TelemetryDoctor.setAsideSpool(spoolPath: Self.esSpoolPath, now: Date()) }
             catch { report(error) }
-        case .removeLegacy:
-            await removeLegacyESHelper()
         case .openHarnessSetup:
             OnboardingWindowController.shared.show()
         case .restartDaemon:
