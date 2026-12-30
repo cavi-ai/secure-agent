@@ -358,17 +358,14 @@ test('chain: keychain access / CLI / TCC structured items', () => {
   assert.equal(tcc[0].label, 'kTCCServiceScreenCapture');
 });
 
-test('chain: legacy string rows and unknown kinds degrade to raw nodes, never dropped', () => {
-  const legacy = buildEvidenceChain({
+test('chain: unknown kinds render as plain nodes, never dropped', () => {
+  const chain = buildEvidenceChain({
     rule: 'future-rule', severity: 2,
-    evidence: [{ kind: 'text', text: 'some totally new evidence format', label: 'some totally new evidence format' }],
+    evidence: [{ kind: 'future-kind', label: 'some totally new evidence format' }],
   });
-  assert.equal(legacy.length, 2);
-  assert.equal(legacy[0].label, 'some totally new evidence format');
-  assert.equal(legacy[0].cls, '');
-  // Pre-structured wire rows may still be bare strings.
-  const bare = buildEvidenceChain({ rule: 'x', severity: 2, evidence: ['raw old row'] });
-  assert.equal(bare[0].label, 'raw old row');
+  assert.equal(chain.length, 2);
+  assert.equal(chain[0].label, 'some totally new evidence format');
+  assert.equal(chain[0].cls, '');
 });
 
 test('chain: empty evidence yields no nodes (no dangling verdict)', () => {
@@ -552,9 +549,9 @@ test('filterEventsByPids: empty pids is a no-op; otherwise pid set', () => {
 // ---------- flagHost ----------
 
 test('flagHost: extracts egress host from evidence, empty for hostless rules', () => {
-  assert.equal(flagHost({ evidence: ['cursor (pid 1) read ~/.aws/credentials at 2026-09-08T10:00:00Z', 'then connected to logs.example.com:443 at 2026-09-08T10:00:04Z'] }), 'logs.example.com');
-  assert.equal(flagHost({ evidence: ["Local proxy detected security violation 'x' while connecting to api.example.com:443"] }), 'api.example.com');
-  assert.equal(flagHost({ evidence: ['claude (pid 1) accessed keychain file /x at 2026-09-08T10:00:00Z'] }), '');
+  assert.equal(flagHost({ evidence: [{ kind: 'read', label: '~/.aws/credentials' }, { kind: 'connect', label: 'logs.example.com:443' }] }), 'logs.example.com');
+  assert.equal(flagHost({ evidence: [{ kind: 'violation', label: 'x', text: "Local proxy detected security violation 'x' while connecting to api.example.com:443" }, { kind: 'connect', label: 'api.example.com:443', sub: 'destination' }] }), 'api.example.com');
+  assert.equal(flagHost({ evidence: [{ kind: 'keychain', label: '/x' }] }), '');
   assert.equal(flagHost({ evidence: [] }), '');
   assert.equal(flagHost({}), '');
 });
@@ -1188,7 +1185,7 @@ test('assessment keeps reviewed critical risk and separates conflicting advice',
   assert.match(html, /No payload match established/);
 });
 
-test('unknown assessment does not inherit legacy benign presentation or recommend permission', () => {
+test('unknown assessment does not inherit a benign disposition or recommend permission', () => {
   const f = explainFlag({ assessment: { risk: 'unknown', review_state: 'unreviewed', reason: 'Evidence incomplete.', limits: [] },
     actions: [{ id: 'allow-host', label: 'Allow endpoint', recommended: true, body: { host: 'example.com' } }] });
   const lines = ctx.explainLines(f);

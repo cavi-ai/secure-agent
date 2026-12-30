@@ -74,7 +74,7 @@ func assertMirrorIDs(t *testing.T, path string, want ...string) {
 	}
 }
 
-func TestFlagMirrorReopensWithLegacyOrIncompleteData(t *testing.T) {
+func TestFlagMirrorReopensWithUnsealedOrIncompleteData(t *testing.T) {
 	t.Parallel()
 	sealed, _, err := mirrorchain.SealLine([]byte(`{"id":"before"}`), mirrorchain.Genesis)
 	if err != nil {
@@ -84,7 +84,7 @@ func TestFlagMirrorReopensWithLegacyOrIncompleteData(t *testing.T) {
 		name string
 		data []byte
 	}{
-		{"legacy", []byte("{\"id\":\"before\"}\n")},
+		{"unsealed", []byte("{\"id\":\"before\"}\n")},
 		{"missing newline", sealed},
 		{"partial record", []byte(`{"id":"before"`)},
 	} {

@@ -277,7 +277,7 @@ type TelemetryDeps struct {
 	BusDrops        func() uint64
 	BusDropAt       func() time.Time
 	BusDropping     func() bool
-	// LossSeen supports legacy producers without a current delivery-health callback.
+	// LossSeen is when the operator last acknowledged telemetry loss.
 	LossSeen     *collect.LossSeen
 	OTLPDropped  func() uint64
 	OTLPFailing  func() bool

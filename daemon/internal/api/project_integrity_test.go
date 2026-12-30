@@ -271,22 +271,22 @@ func TestProjectIntegrityRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var legacy integrity.State
-	if err := json.Unmarshal(stored, &legacy); err != nil {
+	var sparse integrity.State
+	if err := json.Unmarshal(stored, &sparse); err != nil {
 		t.Fatal(err)
 	}
-	legacy.Closed = true
-	legacy.Record.Revision++
-	legacyCheck := &legacy.Record.Checks[0]
-	legacyCheck.Finished, legacyCheck.Reports, legacyCheck.Previous, legacyCheck.Omitted = nil, nil, nil, 0
+	sparse.Closed = true
+	sparse.Record.Revision++
+	sparseCheck := &sparse.Record.Checks[0]
+	sparseCheck.Finished, sparseCheck.Reports, sparseCheck.Previous, sparseCheck.Omitted = nil, nil, nil, 0
 	if err := st.EndSession(sess.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveIntegrity(ctx, sess.ID, p.Worktree, legacy.Record.Revision, encode(legacy)); err != nil {
+	if err := st.SaveIntegrity(ctx, sess.ID, p.Worktree, sparse.Record.Revision, encode(sparse)); err != nil {
 		t.Fatal(err)
 	}
 	if b := result("outcomes"); !bytes.Contains(b, []byte(`"decision":"verified"`)) || !bytes.Contains(b, []byte(`"previous_attempts"`)) || bytes.Contains(b, []byte("refresh_pending")) {
-		t.Fatalf("legacy record lost verification or retry details: %s", b)
+		t.Fatalf("sparse record lost verification or retry details: %s", b)
 	}
 	verify(head, "5", true)
 	second := sess

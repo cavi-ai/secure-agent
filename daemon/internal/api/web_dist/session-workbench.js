@@ -1,7 +1,7 @@
 // Sessions tab: durable sessions grouped by harness or workspace on the left;
 // the selected session's memory or trace on
 // the right. renderSessionBoard (app.js's panel registry) delegates here when
-// durable sessions exist; the legacy process-tree board remains the fallback.
+// durable sessions exist; the process-tree board remains the fallback.
 
 // The hosts whose hook completions the daemon records (model.HookHarnesses,
 // pinned by a drift test in daemon/internal/wiregen).
@@ -578,7 +578,7 @@ function sessionHookHealthHTML(health, state, sessionId) {
   return html`<section data-session-part="hook-health" class="sd-findings-head">${raw(head)}${raw(stale)}<p>${Number(health.observed_runs)} recorded completions assessed from ${health.since} to ${health.until}. This does not establish protection coverage.</p>${raw(limits)}${raw(rows || '<p>No repair or advisory pattern was found in the assessed records.</p>')}</section>`;
 }
 
-// Identified handlers stay separate; legacy rows remain event/script totals.
+// Identified handlers stay separate; rows without one remain event/script totals.
 function validSessionHooks(rows) {
   const count = v => Number.isInteger(v) && v >= 0;
   return Array.isArray(rows) && rows.every(r => r && typeof r === 'object' && !Array.isArray(r)
@@ -1002,7 +1002,7 @@ function validSessionFollowUp(data, id) {
       typeof row.newer_evidence === 'boolean' && row.verification === 'not_verified' &&
       h.incidents.some(inc => inc.id === row.incident_id && inc.remediation?.steps.some(step => step.id === row.step_id))) ||
       !unique(f.reported_actions, row => JSON.stringify([row.incident_id, row.step_id]))) return false;
-  const allowed = new Map(legacySessionOutcomePermissionLinks(data).map(link => [link.kind + ':' + link.id, new Set(link.ids)]));
+  const allowed = new Map(historyOutcomePermissionLinks(data).map(link => [link.kind + ':' + link.id, new Set(link.ids)]));
   return f.permissions.every(row => row && string(row.id) && string(row.title) && row.status === 'unknown' &&
     ['review', 'guard'].includes(row.kind) && Array.isArray(row.ids) && row.ids.length > 0 && row.ids.length <= 128 &&
     row.ids.every(value => string(value) && value && allowed.get(row.kind + ':' + row.id)?.has(value)) &&
@@ -1011,7 +1011,7 @@ function validSessionFollowUp(data, id) {
 
 // Only IDs saved with this session's decisions can contribute permission rows.
 // A receipt alone never establishes current applicability.
-function legacySessionOutcomePermissionLinks(data) {
+function historyOutcomePermissionLinks(data) {
   const validIDs = ids => Array.isArray(ids) && ids.length > 0 && ids.length <= 128 && ids.every(id => typeof id === 'string' && !!id);
   const links = [];
   for (const r of data.history.reviews) {
@@ -1028,11 +1028,11 @@ function legacySessionOutcomePermissionLinks(data) {
 }
 
 function sessionOutcomePermissionLinks(data) {
-  const legacy = legacySessionOutcomePermissionLinks(data);
-  if (!data.follow_up) return legacy;
+  const fromHistory = historyOutcomePermissionLinks(data);
+  if (!data.follow_up) return fromHistory;
   return ['review', 'guard'].flatMap(kind => data.history.evidence[kind === 'review' ? 'reviews' : 'guards']?.available === true
     ? data.follow_up.permissions.filter(link => link.kind === kind)
-    : legacy.filter(link => link.kind === kind));
+    : fromHistory.filter(link => link.kind === kind));
 }
 
 function sessionFollowUpHTML(data, state = {}) {
@@ -1762,7 +1762,7 @@ function sessionWorkbenchRenderBoard(s) {
 
   const rail = document.getElementById('session-rail');
   const detail = document.getElementById('session-detail');
-  const legacy = document.getElementById('session-board');
+  const board = document.getElementById('session-board');
   const badge = document.getElementById('badge-session-count');
   const pills = document.getElementById('session-harness-pills');
   const strip = document.getElementById('session-count-strip');
@@ -1776,9 +1776,8 @@ function sessionWorkbenchRenderBoard(s) {
   const filtered = !!String(q || filter.search).trim() || Object.values(filter.harnesses).some(v => v === false);
   const noMatch = html`<div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>No sessions match — <button type="button" class="link-btn" data-action="clear-harness-filter">clear the filter</button></span></div>`;
   const quiet = html`<div class="empty"><svg class="icon"><use href="#i-agent"/></svg><span>All quiet. Nothing is running.</span></div>`;
-  // The durable session spine (/sessions) is the source of truth when the
-  // daemon provides it; process-tree grouping is the fallback for older
-  // daemons.
+  // The durable session spine (/sessions) is the source of truth once it
+  // has loaded; process-tree grouping is the fallback until then.
   const durable = SA.t.sessions;
   const useDurable = Array.isArray(durable);
   const panel = document.getElementById('session-board-panel');
@@ -1787,7 +1786,7 @@ function sessionWorkbenchRenderBoard(s) {
   if (useDurable) s.sessionLayout.schedule();
 
   if (useDurable) {
-    if (legacy) legacy.hidden = true;
+    if (board) board.hidden = true;
     rail.hidden = false;
     if (detail) detail.hidden = false;
     // Rail: one group per harness, live work first; ended runs collapse
@@ -1872,7 +1871,7 @@ function sessionWorkbenchRenderBoard(s) {
     return;
   }
 
-  // Legacy fallback: process-tree board, no rail, no harness grouping.
+  // Fallback: process-tree board, no rail, no harness grouping.
   const rows = filterSessionRows(filterSessionRows(sessionRows(agents, trees), q), filter.search);
   if (badge) badge.textContent = rows.length;
   SA.setTabBadge('sessions', rows.length);
@@ -1880,14 +1879,14 @@ function sessionWorkbenchRenderBoard(s) {
   if (strip) strip.textContent = '';
   rail.hidden = true;
   if (detail) detail.hidden = true;
-  if (legacy) legacy.hidden = false;
+  if (board) board.hidden = false;
   if (rows.length === 0) {
-    legacy.innerHTML = filtered ? noMatch : quiet;
+    board.innerHTML = filtered ? noMatch : quiet;
     return;
   }
   const now = Date.now();
-  legacy.innerHTML = sessionBoardHTML(rows, now, SA.sessionHelpOpen);
-  legacy.querySelectorAll('details.session-helpers').forEach(el => {
+  board.innerHTML = sessionBoardHTML(rows, now, SA.sessionHelpOpen);
+  board.querySelectorAll('details.session-helpers').forEach(el => {
     el.addEventListener('toggle', () => {
       SA.sessionHelpOpen[el.dataset.pid] = el.open;
     });

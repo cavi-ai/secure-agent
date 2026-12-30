@@ -86,14 +86,14 @@ func TestSessionReportDoesNotTreatFailedEvidenceAsEmpty(t *testing.T) {
 	}
 }
 
-func TestSessionReportDistinguishesBoundedHistoryAndLegacyNullFields(t *testing.T) {
+func TestSessionReportDistinguishesBoundedHistoryAndNullFields(t *testing.T) {
 	s := seedReportStore(t, time.Now())
 	if _, err := s.db.Exec(`UPDATE events SET path=NULL,remote_host=NULL,detail=NULL WHERE session_id='s1'`); err != nil {
 		t.Fatal(err)
 	}
 	rep, ok := testutil.Lookup[SessionReport](t)(s.SessionReport("s1"))
 	if !ok || !rep.Evidence.Events.Available || rep.Events != 15 {
-		t.Fatalf("legacy optional fields discarded history: %+v", rep.Evidence)
+		t.Fatalf("null optional fields discarded history: %+v", rep.Evidence)
 	}
 	if _, err := s.db.Exec(`WITH RECURSIVE count(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM count WHERE n<1001)
  INSERT INTO flags (id,rule,severity,ts,pid,session_id,evidence)

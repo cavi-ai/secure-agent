@@ -109,7 +109,7 @@ func TestSessionCoverageQueryUsesSessionActivityIndex(t *testing.T) {
 }
 
 // The newest trace event is chosen by instant across tool calls, turns and
-// model calls, including legacy offset timestamps; a newer non-guard plugin
+// model calls, including offset timestamps; a newer non-guard plugin
 // action does not hide the newest guard answer, and future events are out.
 func TestSessionCoverageNewestEventByInstant(t *testing.T) {
 	s, err := Open("", "")
@@ -140,6 +140,6 @@ func TestSessionCoverageNewestEventByInstant(t *testing.T) {
 	}
 	facts, err = s.SessionCoverageSince([]int32{42}, base.Add(-time.Hour), base.Add(10*time.Second))
 	if err != nil || len(facts) != 1 || facts[0].TraceLastSeen != "2026-10-08T08:00:03-04:00" {
-		t.Fatalf("legacy offset row: facts = %+v, err = %v", facts, err)
+		t.Fatalf("offset row: facts = %+v, err = %v", facts, err)
 	}
 }

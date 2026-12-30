@@ -158,7 +158,7 @@ func TestAnalyzeFlagsCreatesReviewOnlyRecommendation(t *testing.T) {
 	}))
 	defer ollama.Close()
 	st := testStore(t)
-	st.PutFlag(model.Flag{ID: "flag-a", Rule: "read-then-connect", Agent: "codex", Severity: 3, TS: time.Now(), Evidence: model.EvidenceFromStrings("legacy-unstructured-secret-sentinel")})
+	st.PutFlag(model.Flag{ID: "flag-a", Rule: "read-then-connect", Agent: "codex", Severity: 3, TS: time.Now(), Evidence: []model.EvidenceItem{{Kind: "read", Label: "/work/.env", Text: "display-text-secret-sentinel"}}})
 	st.PutAudit(store.AuditEntry{Action: "flag-ack", Detail: "reviewed older finding"})
 	agent := sysagent.New(st, t.TempDir(), func(s string) (string, bool) { return s, true })
 	agent.SetConfig(config.SystemAgentConfig{Enabled: true, Endpoint: ollama.URL, TimeoutMinutes: 1})
@@ -186,7 +186,7 @@ func TestAnalyzeFlagsCreatesReviewOnlyRecommendation(t *testing.T) {
 	if m.ReviewState != "pending" || len(m.FlagIDs) != 1 || m.FlagIDs[0] != "flag-a" || m.LocalCommand == nil || len(agent.Runs(10)) != 0 {
 		t.Fatalf("analysis must queue, not run: %+v", m)
 	}
-	if user := agent.Messages(10)[0]; !strings.Contains(user.Content, "flag-a") || !strings.Contains(user.Content, "flag-ack") || strings.Contains(user.Content, "unselected") || strings.Contains(user.Content, "legacy-unstructured-secret-sentinel") {
+	if user := agent.Messages(10)[0]; !strings.Contains(user.Content, "flag-a") || !strings.Contains(user.Content, "flag-ack") || strings.Contains(user.Content, "unselected") || strings.Contains(user.Content, "display-text-secret-sentinel") {
 		t.Fatalf("analysis omitted stored flag or action: %s", user.Content)
 	}
 	if w := do(http.MethodPost, "/agent/plans", fmt.Sprintf(`{"message_id":%d,"harness":"codex","mode":"terminal","workdir":"/tmp"}`, m.ID)); w.Code != http.StatusOK {

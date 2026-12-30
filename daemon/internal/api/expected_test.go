@@ -88,10 +88,10 @@ func TestExpectedFlow(t *testing.T) {
 	a.store.PutFlag(ghFlag("same1", now, cf, "2606:4700::6812:105d"))
 	a.store.PutFlag(ghFlag("same2", now.Add(time.Minute), cf, "2606:4700::6812:1111"))
 	a.store.PutFlag(ghFlag("other-dest", now, cf, "evil.example.com"))
-	a.store.PutFlag(ghFlag("legacy", now, ghRead("sensitive read", 0), "2606:4700::6812:105d"))
-	a.store.PutFlag(ghFlag("legacy-noexe", now, model.EvidenceItem{Kind: "read", Label: ghHosts, Sub: "sensitive read"}, "2606:4700::6812:105d"))
+	a.store.PutFlag(ghFlag("no-pid", now, ghRead("sensitive read", 0), "2606:4700::6812:105d"))
+	a.store.PutFlag(ghFlag("no-reader", now, model.EvidenceItem{Kind: "read", Label: ghHosts, Sub: "sensitive read"}, "2606:4700::6812:105d"))
 
-	if w := call(t, a, "POST", "/expected", `{"flag_id":"legacy-noexe"}`); w.Code != 422 {
+	if w := call(t, a, "POST", "/expected", `{"flag_id":"no-reader"}`); w.Code != 422 {
 		t.Fatalf("flag without a reader: status %d, want 422", w.Code)
 	}
 	if w := call(t, a, "POST", "/expected", `{"flag_id":"nope"}`); w.Code != 404 {
@@ -153,8 +153,8 @@ func TestExpectActionOffered(t *testing.T) {
 			t.Fatal("expect offered for a pattern already expected")
 		}
 	}
-	legacy := ghFlag("y", time.Now(), model.EvidenceItem{Kind: "read", Label: ghHosts}, "140.82.114.6")
-	for _, act := range a.explainFlag(legacy, false).Actions {
+	noReader := ghFlag("y", time.Now(), model.EvidenceItem{Kind: "read", Label: ghHosts}, "140.82.114.6")
+	for _, act := range a.explainFlag(noReader, false).Actions {
 		if act.ID == "expect" {
 			t.Fatal("expect offered for a flag without a recorded reader")
 		}

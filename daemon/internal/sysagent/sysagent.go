@@ -508,8 +508,8 @@ type PlanInput struct {
 	Model     string   `json:"model"`
 }
 
-// SavePlan creates a plan, or edits plan in.ID. A plan from a reply
-// (MessageID) starts from the reply's proposal: fields in fill in over it.
+// SavePlan creates a plan, or edits plan in.ID. A plan from a recommendation
+// (MessageID) starts from its findings: fields in fill in over it.
 func (a *Agent) SavePlan(in PlanInput) (model.SysAgentPlan, error) {
 	p := model.SysAgentPlan{CreatedAt: a.now(), Source: "operator", Status: "saved"}
 	switch {
@@ -524,10 +524,10 @@ func (a *Agent) SavePlan(in PlanInput) (model.SysAgentPlan, error) {
 		p = old
 	case in.MessageID != 0:
 		m, ok := a.st.GetSysAgentMessage(in.MessageID)
-		if !ok || m.Role != "assistant" || (m.Proposal == nil && m.Origin != "analysis") {
-			return p, fmt.Errorf("%w: message %d carries no proposal", ErrInvalid, in.MessageID)
+		if !ok || m.Role != "assistant" || m.Origin != "analysis" {
+			return p, fmt.Errorf("%w: message %d is not a recommendation", ErrInvalid, in.MessageID)
 		}
-		if m.Origin == "analysis" && m.ReviewState != "pending" && m.PlanID == 0 {
+		if m.ReviewState != "pending" && m.PlanID == 0 {
 			return p, fmt.Errorf("%w: this recommendation is no longer pending", ErrInvalid)
 		}
 		if m.PlanID != 0 {
@@ -537,15 +537,9 @@ func (a *Agent) SavePlan(in PlanInput) (model.SysAgentPlan, error) {
 			}
 		}
 		p.Source, p.MessageID = "agent", m.ID
-		if m.Origin == "analysis" {
-			p.Title, p.Mode, p.Workdir = "Security finding review", ModeTerminal, a.home
-			p.Task = clip("Review the cited security findings with your normal safeguards. Flag IDs: "+strings.Join(m.FlagIDs, ", ")+"\n\n"+m.Content, maxTaskLen-4)
-			p.Skills = m.Skills
-		} else {
-			pr := m.Proposal
-			p.Title, p.Harness, p.Mode, p.Workdir, p.Task = pr.Title, pr.Harness, pr.Mode, pr.Workdir, pr.Task
-			p.Steps, p.Skills = pr.Steps, pr.Skills
-		}
+		p.Title, p.Mode, p.Workdir = "Security finding review", ModeTerminal, a.home
+		p.Task = clip("Review the cited security findings with your normal safeguards. Flag IDs: "+strings.Join(m.FlagIDs, ", ")+"\n\n"+m.Content, maxTaskLen-4)
+		p.Skills = m.Skills
 	}
 	if in.Title != "" {
 		p.Title = in.Title
@@ -583,9 +577,7 @@ func (a *Agent) SavePlan(in PlanInput) (model.SysAgentPlan, error) {
 			m.PlanID = p.ID
 			a.st.PutSysAgentMessage(m)
 		}
-		if m, ok := a.st.GetSysAgentMessage(p.MessageID); ok && m.Origin == "analysis" {
-			_ = a.st.SetSysAgentRecommendationState(p.MessageID, "saved")
-		}
+		_ = a.st.SetSysAgentRecommendationState(p.MessageID, "saved")
 	}
 	return p, nil
 }

@@ -112,7 +112,7 @@ func TestSourceReplacementPreservesPendingDelivery(t *testing.T) {
 	}
 }
 
-func TestLegacyOffsetCheckpointResumesUnreadBytes(t *testing.T) {
+func TestOffsetCheckpointRequiresItsVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "source.jsonl")
 	writeTranscriptSource(t, path, "old\nnew")
 	b := bus.New(4)
@@ -122,19 +122,14 @@ func TestLegacyOffsetCheckpointResumesUnreadBytes(t *testing.T) {
 	if err := os.WriteFile(ts.OffsetStatePath, []byte(fmt.Sprintf(`{%q:4}`, path)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	offsets := ts.loadOffsets()
-	if offsets[path] != 4 {
-		t.Fatalf("legacy checkpoint discarded: %v", offsets)
+	if offsets := ts.loadOffsets(); len(offsets) != 0 {
+		t.Fatalf("a checkpoint without a version was loaded: %v", offsets)
 	}
-	ts.tailFile(path, offsets, nil)
-	if offsets[path] != 8 {
-		t.Fatalf("legacy unread bytes skipped: %v", offsets)
-	}
-	if err := ts.saveOffsets(offsets); err != nil {
+	if err := ts.saveOffsets(map[string]int64{path: 4}); err != nil {
 		t.Fatal(err)
 	}
-	if resumed := ts.loadOffsets(); resumed[path] != 8 || ts.sources[path].Prefix == "" {
-		t.Fatalf("legacy migration: %v %v", resumed, ts.sources)
+	if resumed := ts.loadOffsets(); resumed[path] != 4 {
+		t.Fatalf("the current checkpoint was not loaded: %v", resumed)
 	}
 }
 

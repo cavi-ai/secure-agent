@@ -126,11 +126,11 @@ test('a worktree question renders as a compact card: the ask, the branch, the fa
   assert.deepEqual([...items.map(i => i.key)], ['m5', 'm6']);
 });
 
-test('agentMessageHTML: every role escapes its text; the operator turn shows its route', () => {
-  const user = agentMessageHTML({ id: 1, role: 'user', content: XSS, harness: 'codex', workdir: '/w/<b>' }, status());
+test('agentMessageHTML: every role escapes its text; the operator turn shows its folder', () => {
+  const user = agentMessageHTML({ id: 1, role: 'user', content: XSS, workdir: '/w/<b>' }, status());
   assert.ok(!user.includes('<img'), user);
   assert.match(user, /agent-msg user/);
-  assert.match(user, /legacy harness selection \(chat stayed on Ollama\) · \/w\/&lt;b&gt;/);
+  assert.match(user, /agent-msg-meta">\/w\/&lt;b&gt;</);
   const note = agentMessageHTML({ id: 2, role: 'note', content: XSS }, status());
   assert.ok(!note.includes('<img') && note.includes('agent-msg note'));
   const reply = agentMessageHTML({ id: 3, role: 'assistant', content: XSS, skills: ['ssh', '"x'] }, status());
@@ -173,28 +173,6 @@ test('local command is displayed exactly and cannot be changed by a click', () =
   assert.ok(!agentMessageHTML({ ...m, local_run_id: 9 }, status()).includes('agent-run-local'));
 });
 
-test('agentMessageHTML: a proposal offers Save plan and a dispatch; once saved, the plan dispatch', () => {
-  const proposal = { title: 'Sign ' + XSS, harness: 'claude', mode: 'terminal', workdir: '/repo', task: 'do ' + XSS, steps: ['one', XSS], skills: ['signing'] };
-  const fresh = agentMessageHTML({ id: 7, role: 'assistant', content: 'ok', proposal }, status());
-  assert.ok(!fresh.includes('<img'), fresh);
-  assert.match(fresh, /data-action="agent-save-proposal" data-message="7"/);
-  assert.match(fresh, /data-action="agent-dispatch-proposal" data-message="7" data-mode="terminal">Open in terminal/);
-  assert.match(fresh, /<ol class="agent-steps"><li>one<\/li><li>&lt;img/);
-  assert.match(fresh, /Claude Code · <code>\/repo<\/code>/);
-  assert.ok(!fresh.includes('disabled'), fresh);
-  const saved = agentMessageHTML({ id: 7, role: 'assistant', content: 'ok', proposal: { ...proposal, mode: 'headless' }, plan_id: 12 }, status());
-  assert.match(saved, /Saved as plan #12/);
-  assert.match(saved, /data-action="agent-dispatch" data-plan="12" data-mode="headless">Run headless/);
-  assert.ok(!saved.includes('agent-save-proposal'));
-});
-
-test('agentMessageHTML: a proposal for a harness that cannot run keeps Save plan and disables the dispatch with the reason', () => {
-  const html = agentMessageHTML({ id: 8, role: 'assistant', content: 'ok',
-    proposal: { title: 't', harness: 'openclaw', mode: 'terminal', workdir: '/w', task: 'x', steps: [] } }, status());
-  assert.match(html, /data-action="agent-save-proposal" data-message="8">Save plan/);
-  assert.match(html, /data-action="agent-dispatch-proposal" data-message="8" data-mode="terminal" disabled title="OpenClaw is not installed">Open in terminal/);
-  assert.match(html, /agent-plan-reason">OpenClaw is not installed</);
-});
 
 test('agentThreadItems: keyed by message id, a pending line while the model answers', () => {
   const chat = { messages: [{ id: 1, role: 'user', content: 'hi' }, { id: 2, role: 'assistant', content: 'yo' }], chatting: true };

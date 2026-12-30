@@ -35,20 +35,20 @@ func firstEvidenceDetail(f Flag, kinds ...string) string {
 
 func hasStructuredEvidence(f Flag) bool {
 	for _, e := range f.Evidence {
-		if e.Kind != "" && e.Kind != "text" {
+		if e.Kind != "" {
 			return true
 		}
 	}
 	return false
 }
 
-// AssessFinding reads producer-owned fields only. Neither legacy display
+// AssessFinding reads producer-owned fields only. Neither display
 // text nor an advisor verdict establishes payload contents or control results.
 func AssessFinding(f Flag) FindingAssessment {
 	ruleLabel := strings.TrimSpace(f.Rule)
-	fallbackReason := "Unverified finding (legacy evidence only; inspect recorded details)."
+	fallbackReason := "Unverified finding (unsupported evidence; inspect recorded details)."
 	if ruleLabel != "" {
-		fallbackReason = "Unverified " + ruleLabel + " finding (legacy evidence only; inspect recorded details)."
+		fallbackReason = "Unverified " + ruleLabel + " finding (unsupported evidence; inspect recorded details)."
 	}
 	a := FindingAssessment{
 		DetectorSeverity: f.Severity,
@@ -116,8 +116,6 @@ func AssessFinding(f Flag) FindingAssessment {
 	var reads, conns []EvidenceItem
 	for _, e := range f.Evidence {
 		switch {
-		case e.Kind == "text":
-			a.EvidenceBasis = appendBasis(a.EvidenceBasis, "legacy-text")
 		case f.Rule == "sensitive-read-then-connect" && e.Kind == "read" && e.Label != "" && (e.Sub == "sensitive read" || e.Sub == "agent tool read"):
 			reads = append(reads, e)
 		case f.Rule == "sensitive-read-then-connect" && e.Kind == "connect" && e.Sub == "egress" && e.Label != "":
@@ -125,7 +123,7 @@ func AssessFinding(f Flag) FindingAssessment {
 		}
 	}
 	if len(reads) == 0 {
-		a.Limits = append(a.Limits, "Legacy or unsupported evidence cannot establish a payload match. Inspect the recorded evidence.")
+		a.Limits = append(a.Limits, "Unsupported evidence cannot establish a payload match. Inspect the recorded evidence.")
 		return a
 	}
 	a.Risk, a.ResidualRisk, a.RecommendationID = "review", "possible-exposure", "inspect-file"

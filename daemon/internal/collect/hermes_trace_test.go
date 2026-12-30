@@ -465,10 +465,10 @@ func TestHermesRetriesExistingSessionUsageDeltaAfterRestart(t *testing.T) {
 	}
 }
 
-func TestHermesLoadsLegacyWatermarkWithoutHistoricalUsage(t *testing.T) {
+func TestHermesLoadsWatermarkWithoutHistoricalUsage(t *testing.T) {
 	root, _, _ := hermesFixture(t)
 	mainPath := filepath.Join(root, "state.db")
-	state := filepath.Join(t.TempDir(), "legacy-watermark.json")
+	state := filepath.Join(t.TempDir(), "watermark.json")
 	data, err := json.Marshal(hermesState{DBs: map[string]int64{mainPath: 5}})
 	if err != nil {
 		t.Fatal(err)
@@ -484,14 +484,14 @@ func TestHermesLoadsLegacyWatermarkWithoutHistoricalUsage(t *testing.T) {
 	c.loadState()
 	d := c.db(mainPath)
 	if !d.started || d.watermark != 5 || len(d.usage) != 0 || len(d.live) != 0 {
-		t.Fatalf("legacy checkpoint loaded as %+v", d)
+		t.Fatalf("checkpoint loaded as %+v", d)
 	}
 	if n := c.pollDB(d); n != 0 {
-		t.Fatalf("legacy watermark emitted %d historical usage events", n)
+		t.Fatalf("watermark emitted %d historical usage events", n)
 	}
 	select {
 	case e := <-sub:
-		t.Fatalf("legacy watermark emitted historical event %+v", e)
+		t.Fatalf("watermark emitted historical event %+v", e)
 	default:
 	}
 }

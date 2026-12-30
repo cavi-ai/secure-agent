@@ -349,7 +349,7 @@ func (c *Correlator) foldLocked(key, id string, at time.Time, severity int) {
 }
 
 // StoredReadConnectSeverity re-evaluates causal strength from recorded
-// evidence only. Missing legacy process IDs retain their original severity.
+// evidence only. Evidence without process IDs retains its original severity.
 func StoredReadConnectSeverity(f model.Flag) int {
 	var reads []readMark
 	var conns []connMark
@@ -395,7 +395,7 @@ func (c *Correlator) restoreOpenReadFlags(flags []model.Flag) {
 					continue
 				}
 				host := cm.Label
-				// Evidence includes a port, including legacy unbracketed IPv6.
+				// Evidence includes a port, including unbracketed IPv6.
 				if i := strings.LastIndex(host, ":"); i >= 0 {
 					host = strings.Trim(host[:i], "[]")
 				}

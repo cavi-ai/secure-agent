@@ -154,7 +154,7 @@ func (s *Sink) NextSeq() uint64 { return s.state.seq.Add(1) }
 // (network / 5xx / 429) failures.
 // Deliver never blocks longer than ~20s worst case; callers run it in a
 // goroutine per event. seq/boot are the Publisher-stamped gap-detection
-// coordinates (0/"" for direct Deliver callers — pre-sequence legacy).
+// coordinates.
 func (s *Sink) Deliver(kind EventKind, payload any, seq uint64, boot string) {
 	if !s.Subscribed(kind) {
 		return

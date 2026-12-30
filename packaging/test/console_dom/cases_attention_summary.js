@@ -29,7 +29,7 @@
       data['/posture'].attention_summary.buckets[0].first.id='foreign';await refresh();
       probe.invalid=box().textContent.includes('unavailable') && !box().querySelector('[data-need-id="foreign"]') && document.querySelectorAll('#attention-list .need-row').length===2;
       delete data['/posture'].attention_summary;await refresh();
-      probe.legacy=box().textContent.includes('unavailable') && document.querySelector('#badge-attention-count').textContent==='2';
+      probe.missing=box().textContent.includes('unavailable') && document.querySelector('#badge-attention-count').textContent==='2';
       data['/posture']=structuredClone(initial);await refresh();
       const focus=box().querySelector('[data-need-id="decision-1"]');focus.focus();
       await refresh();probe.focus=focus.checkVisibility() && document.activeElement===focus;

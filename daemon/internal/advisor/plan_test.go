@@ -192,7 +192,7 @@ func TestTriagePromptCarriesOperatorHistory(t *testing.T) {
 	}}
 	sub := New(Config{Enabled: true, Endpoint: srv.URL, Model: "m", Timeout: 2 * time.Second}, sink)
 	fl := model.Flag{ID: "f1", Rule: "sensitive-read-then-connect", Agent: "cursor",
-		Evidence: model.EvidenceFromStrings("cursor (pid 42) read ~/.npmrc at 2026-09-08T10:00:00Z", "then connected to registry.npmjs.org:443 at 2026-09-08T10:00:04Z")}
+		Evidence: []model.EvidenceItem{{Kind: "read", Label: "~/.npmrc", Sub: "sensitive read", PID: 42, TS: "2026-09-08T10:00:00Z"}, {Kind: "connect", Label: "registry.npmjs.org:443", Sub: "egress", TS: "2026-09-08T10:00:04Z"}}}
 	sub.process(context.Background(), task{kind: flagKind, subjectID: "f1", flag: fl})
 	var body chatRequest
 	if err := json.Unmarshal([]byte(stub.lastBody), &body); err != nil {

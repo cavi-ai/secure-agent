@@ -39,7 +39,7 @@ func TestResolveRepoRejectsInvalidGitMetadata(t *testing.T) {
 	}
 }
 
-func TestResolveBareRepoWithLegacyHEAD(t *testing.T) {
+func TestResolveBareRepoWithSymlinkHEAD(t *testing.T) {
 	isolateGit(t)
 	dir := canonical(t.TempDir())
 	bare := filepath.Join(dir, "repo.git")

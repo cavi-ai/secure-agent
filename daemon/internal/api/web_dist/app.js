@@ -1390,7 +1390,6 @@ document.addEventListener('DOMContentLoaded', () => {
   window.analyzeAgentActivity = (...args) => agentPanel.analyzeActivity(...args);
   window.saveAgentRecommendation = (...args) => agentPanel.saveRecommendation(...args);
   window.dismissAgentRecommendation = (...args) => agentPanel.dismissRecommendation(...args);
-  window.saveAgentProposal = (...args) => agentPanel.saveProposal(...args);
   window.dispatchAgent = (...args) => agentPanel.dispatch(...args);
   window.deleteAgentPlan = (...args) => agentPanel.deletePlan(...args);
   window.clearAgentChat = (...args) => agentPanel.clearChat(...args);
@@ -2177,7 +2176,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   // Revision-bound records use their captured revisions; source-only rows
-  // keep the legacy acknowledgment batches. Refresh after a partial failure
+  // are acknowledged in batches by flag id. Refresh after a partial failure
   // so successful earlier decisions remain visible without retrying a choice.
   window.historyBulkReview = async function() {
     const rows = Array.from(historySelected).map(k => (window.SA.historyRows || new Map()).get(k)).filter(Boolean);
@@ -3621,9 +3620,7 @@ document.addEventListener('DOMContentLoaded', () => {
     'agent-clear': ({ e }) => { e.preventDefault(); window.clearAgentChat(); },
     'agent-save-plan': ({ e }) => { e.preventDefault(); window.saveAgentRequest(); },
     'agent-run-local': ({ e, d }) => { e.preventDefault(); window.runLocalAgentAction(Number(d.message)); },
-    'agent-save-proposal': ({ e, d }) => { e.preventDefault(); window.saveAgentProposal(Number(d.message)); },
     'agent-dispatch': ({ e, d }) => { e.preventDefault(); window.dispatchAgent({ planId: Number(d.plan), mode: d.mode }); },
-    'agent-dispatch-proposal': ({ e, d }) => { e.preventDefault(); window.dispatchAgent({ messageId: Number(d.message), mode: d.mode }); },
     'agent-plan-delete': ({ e, d }) => { e.preventDefault(); window.deleteAgentPlan(Number(d.plan)); },
     'agent-skill': ({ e, d }) => { e.preventDefault(); window.showAgentSkill(d.skill); },
     'agent-copy': ({ e, d }) => {

@@ -3,7 +3,6 @@ package intel
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -22,17 +21,11 @@ func NewAnalyzer() *Analyzer {
 	return &Analyzer{}
 }
 
-var (
-	connSubjectRe = regexp.MustCompile(`connected to ([^\s]+)`)
-	fileSubjectRe = regexp.MustCompile(`\bread (\S+?) (?:at|then)\b`)
-)
-
 // SubjectForFlag derives the aggregation subject from a flag's evidence:
 // the connected host for egress rules, the touched path for file rules.
 // Empty when nothing extractable — aggregation then keys on rule+session
 // alone, which is still one incident per rule per session.
 func SubjectForFlag(flag model.Flag) string {
-	// Structured items need no string work.
 	for _, ev := range flag.Evidence {
 		if ev.Kind == "connect" && ev.Label != "" {
 			return ev.Label
@@ -41,37 +34,6 @@ func SubjectForFlag(flag model.Flag) string {
 	for _, ev := range flag.Evidence {
 		if (ev.Kind == "read" || ev.Kind == "keychain") && ev.Label != "" {
 			return ev.Label
-		}
-	}
-	// Legacy rows decode as kind "text".
-	for _, ev := range flag.Evidence {
-		if ev.Kind != "text" {
-			continue
-		}
-		s := ev.Text
-		for _, prefix := range []string{"conn:", "net:"} {
-			if strings.HasPrefix(s, prefix) {
-				return strings.TrimSpace(strings.TrimPrefix(s, prefix))
-			}
-		}
-		if strings.HasPrefix(s, "file:") {
-			return strings.TrimSpace(strings.TrimPrefix(s, "file:"))
-		}
-	}
-	for _, ev := range flag.Evidence {
-		if ev.Kind != "text" {
-			continue
-		}
-		if m := connSubjectRe.FindStringSubmatch(ev.Text); m != nil {
-			return m[1]
-		}
-	}
-	for _, ev := range flag.Evidence {
-		if ev.Kind != "text" {
-			continue
-		}
-		if m := fileSubjectRe.FindStringSubmatch(ev.Text); m != nil {
-			return m[1]
 		}
 	}
 	return ""
@@ -138,8 +100,7 @@ func (a *Analyzer) Analyze(flag model.Flag, events []event.Event) model.Incident
 		}
 	}
 
-	// Extract files & connections from evidence; kind "text" keeps the legacy
-	// string parsing.
+	// Extract files and connections from evidence.
 	for _, item := range flag.Evidence {
 		addFile := func(p string) {
 			p = strings.TrimSpace(p)
@@ -163,33 +124,6 @@ func (a *Analyzer) Analyze(flag model.Flag, events []event.Event) model.Incident
 			addFile(item.Label)
 		case "connect":
 			addConn(item.Label)
-		case "text":
-			evStr := item.Text
-			if strings.HasPrefix(evStr, "file:") {
-				addFile(strings.TrimPrefix(evStr, "file:"))
-			} else if strings.HasPrefix(evStr, "conn:") || strings.HasPrefix(evStr, "net:") {
-				c := strings.TrimPrefix(evStr, "conn:")
-				c = strings.TrimPrefix(c, "net:")
-				addConn(c)
-			} else {
-				// Extract file paths and connections formatted in evidence text
-				if idx := strings.Index(evStr, " read "); idx != -1 {
-					rest := evStr[idx+len(" read "):]
-					if atIdx := strings.LastIndex(rest, " at "); atIdx != -1 {
-						addFile(rest[:atIdx])
-					}
-				} else if idx := strings.Index(evStr, " accessed keychain file "); idx != -1 {
-					rest := evStr[idx+len(" accessed keychain file "):]
-					if atIdx := strings.LastIndex(rest, " at "); atIdx != -1 {
-						addFile(rest[:atIdx])
-					}
-				} else if idx := strings.Index(evStr, " connected to "); idx != -1 {
-					rest := evStr[idx+len(" connected to "):]
-					if atIdx := strings.LastIndex(rest, " at "); atIdx != -1 {
-						addConn(rest[:atIdx])
-					}
-				}
-			}
 		}
 	}
 

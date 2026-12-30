@@ -59,18 +59,18 @@ func TestAdvisorBackfillRejectsCorruptRowsAndRecovers(t *testing.T) {
 func TestAdvisorBackfillNullableMetadataAndHealthyAbsence(t *testing.T) {
 	s := reviewStore(t)
 	at := time.Now().UTC()
-	if _, err := s.PutFlag(model.Flag{ID: "legacy", Severity: 3, TS: at, PID: 42}); err != nil {
+	if _, err := s.PutFlag(model.Flag{ID: "sparse", Severity: 3, TS: at, PID: 42}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`UPDATE flags SET rule=NULL, agent=NULL, session_id=NULL, workspace=NULL,
-	 evidence=NULL, acknowledged=NULL, ack_reason=NULL, process=NULL, repeats=NULL, last_seen=NULL WHERE id='legacy'`); err != nil {
+	 evidence=NULL, acknowledged=NULL, ack_reason=NULL, process=NULL, repeats=NULL, last_seen=NULL WHERE id='sparse'`); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := s.CriticalFlagsMissingAdvisor(at.Add(-time.Hour), 1)
-	if err != nil || len(rows) != 1 || rows[0].ID != "legacy" || !rows[0].TS.Equal(at) || rows[0].PID != 42 {
-		t.Fatalf("nullable legacy flag: rows=%+v err=%v", rows, err)
+	if err != nil || len(rows) != 1 || rows[0].ID != "sparse" || !rows[0].TS.Equal(at) || rows[0].PID != 42 {
+		t.Fatalf("nullable flag: rows=%+v err=%v", rows, err)
 	}
-	if err := s.PutAdvisorVerdict("legacy", "flag", model.AdvisorVerdict{Assessment: "benign", Rationale: "routine"}); err != nil {
+	if err := s.PutAdvisorVerdict("sparse", "flag", model.AdvisorVerdict{Assessment: "benign", Rationale: "routine"}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = s.CriticalFlagsMissingAdvisor(at.Add(-time.Hour), 1)

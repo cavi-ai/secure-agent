@@ -54,14 +54,9 @@ const (
 	memoryResourceRank = 5
 )
 
-// createMemoryIndexes runs after legacy session columns have been migrated.
-// The query expressions below match these indexes exactly.
+// createMemoryIndexes creates the indexes the query expressions below match
+// exactly. Events read through idx_events_session_time.
 func createMemoryIndexes(db *sql.Tx) error {
-	// Events read through idx_events_session_time (same instant, then the
-	// integer id): a second index on the same order cost every insert.
-	if _, err := db.Exec(`DROP INDEX IF EXISTS idx_memory_events`); err != nil {
-		return fmt.Errorf("drop idx_memory_events: %w", err)
-	}
 	for _, spec := range []struct{ name, table, key, at, id string }{
 		{"idx_memory_flags", "flags", "session_id", "ts", "id"},
 		{"idx_memory_incidents", "incidents", "session_id", "created_at", "id"},
@@ -115,9 +110,9 @@ func (s *Store) QuerySessionMemory(sessionID string, before *MemoryCursor, limit
 	if limit > 500 {
 		limit = 500
 	}
-	// Resolve old resource family identity before the read transaction. New
-	// source rows always use their persisted session_id.
-	legacyKey := "\x00"
+	// Resolve the process-family key before the read transaction: it reads
+	// episodes captured before their session was stored.
+	familyKey := "\x00"
 	sess, found, err := s.GetSessionBounded(sessionID)
 	if err != nil {
 		return nil, false, err
@@ -126,7 +121,7 @@ func (s *Store) QuerySessionMemory(sessionID string, before *MemoryCursor, limit
 		if started, err := time.Parse(time.RFC3339Nano, sess.RootStartedAt); err == nil {
 			key := fmt.Sprintf("%d:%d", sess.RootPID, started.UnixNano())
 			if s.SessionIDForFamilyKey(key) == sessionID {
-				legacyKey = key
+				familyKey = key
 			}
 		}
 	}
@@ -157,7 +152,7 @@ func (s *Store) QuerySessionMemory(sessionID string, before *MemoryCursor, limit
 	if err = readMemoryGuards(tx, sessionID, guardCutoff, before, limit, &facts); err != nil {
 		return nil, false, err
 	}
-	if err = readMemoryResources(tx, sessionID, legacyKey, before, limit, &facts); err != nil {
+	if err = readMemoryResources(tx, sessionID, familyKey, before, limit, &facts); err != nil {
 		return nil, false, err
 	}
 	sort.Slice(facts, func(i, j int) bool {
@@ -309,9 +304,9 @@ func readMemoryGuards(tx *sql.Tx, sessionID string, cutoff int64, before *Memory
 	return rows.Err()
 }
 
-func readMemoryResources(tx *sql.Tx, sessionID, legacyKey string, before *MemoryCursor, limit int, out *[]MemoryFact) error {
+func readMemoryResources(tx *sql.Tx, sessionID, familyKey string, before *MemoryCursor, limit int, out *[]MemoryFact) error {
 	filter := "(session_id = ? OR (session_id IS NULL AND session_key = ?)) AND CASE WHEN json_valid(episode_json) THEN COALESCE(json_extract(episode_json,'$.session.kind'),'') ELSE '' END != 'infra'"
-	rows, err := memoryRows(tx, "resource_episodes", "captured_at", "id", "severity, episode_json", filter, []any{sessionID, legacyKey}, memoryResourceRank, before, limit)
+	rows, err := memoryRows(tx, "resource_episodes", "captured_at", "id", "severity, episode_json", filter, []any{sessionID, familyKey}, memoryResourceRank, before, limit)
 	if err != nil {
 		return err
 	}

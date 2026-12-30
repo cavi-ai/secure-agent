@@ -108,7 +108,7 @@ func (s DecisionScope) ValidResource() bool {
 }
 
 // Endpoint retains the port; organization, suffix and host-only matches are
-// deliberately insufficient for new permissions. Legacy policies stay separate.
+// deliberately insufficient for new permissions. Other policy stores stay separate.
 func Endpoint(label string) string {
 	i := strings.LastIndex(label, ":")
 	if i < 1 {

@@ -212,7 +212,7 @@ func TestSavedScanWithoutReasonKindsIsRescanned(t *testing.T) {
 }
 
 // A size older than sizeTTL keeps answering while the sizer measures again.
-func TestLegacyScanGetsRemovalIdentitiesAfterRestart(t *testing.T) {
+func TestCachedScanGetsRemovalIdentitiesAfterRestart(t *testing.T) {
 	home := isolateGit(t)
 	f := newFixture(t)
 	wt := f.worktree(t, "done")
@@ -239,7 +239,7 @@ func TestLegacyScanGetsRemovalIdentitiesAfterRestart(t *testing.T) {
 	fresh := restarted.Report(t.Context(), false)
 	restarted.Wait()
 	if row := findRow(t, fresh, wt); fresh.Cached || row.RemovalIdentity == "" {
-		t.Fatalf("legacy report was not refreshed: cached=%v, identity=%q", fresh.Cached, row.RemovalIdentity)
+		t.Fatalf("cached report was not refreshed: cached=%v, identity=%q", fresh.Cached, row.RemovalIdentity)
 	}
 }
 

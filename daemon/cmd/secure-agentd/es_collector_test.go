@@ -62,7 +62,7 @@ func TestIsESCollectorInvocation(t *testing.T) {
 		{"/Applications/Secure Agent.app/Contents/MacOS/secure-agent-esd", false, true},
 		{"secure-agent-esd", false, true},
 		{"/Applications/Secure Agent.app/Contents/Helpers/secure-agentd", false, false},
-		{"/Library/PrivilegedHelperTools/com.cavi-ai.secure-agent-esd", true, true},
+		{"/usr/local/bin/secure-agentd", true, true},
 		{"/usr/local/bin/secure-agent-esd-old", false, false},
 		{"", false, false},
 	}

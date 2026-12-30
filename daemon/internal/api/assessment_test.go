@@ -49,7 +49,6 @@ func TestAssessmentEvidencePrecedence(t *testing.T) {
 		{"same reader then connection", "high", "possible-exposure", "same-tree-connect", func(f *model.Flag) { f.Evidence[1].PID = 10 }},
 		{"model visible is distinct", "critical", "model-exposure", "model-visible-read", func(f *model.Flag) { f.Evidence[0].Sub = "agent tool read" }},
 		{"older connection cannot be read then connect", "review", "possible-exposure", "os-read", func(f *model.Flag) { f.Evidence[1].PID = 10; f.Evidence[1].TS = "2026-10-08T11:59:59Z" }},
-		{"legacy payload words are not payload proof", "unknown", "unknown", "legacy-text", func(f *model.Flag) { f.Evidence = model.EvidenceFromStrings("fingerprint payload matched; blocked") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := assessmentReadConnect()
@@ -141,16 +140,16 @@ func TestReviewedExposureRemainsAvailableInHistory(t *testing.T) {
 }
 
 func TestGroupedAssessmentPreservesStrongestReviewedEvidence(t *testing.T) {
-	legacy := model.Flag{Severity: 3, Evidence: model.EvidenceFromStrings("secret sent")}
+	unknown := model.Flag{Severity: 3, Evidence: []model.EvidenceItem{{Kind: "violation", Label: "secret sent"}}}
 	direct := assessmentReadConnect()
 	direct.Evidence[0].Sub = "agent tool read"
 	direct.Acknowledged = true
-	a := model.StrongestFindingAssessment([]model.Flag{legacy, direct})
+	a := model.StrongestFindingAssessment([]model.Flag{unknown, direct})
 	if a.Risk != "critical" || a.ResidualRisk != "model-exposure" || a.ReviewState != "unreviewed" {
 		t.Fatalf("group hid stronger reviewed evidence: %+v", a)
 	}
-	legacy.Acknowledged = true
-	a = model.StrongestFindingAssessment([]model.Flag{legacy, direct})
+	unknown.Acknowledged = true
+	a = model.StrongestFindingAssessment([]model.Flag{unknown, direct})
 	if a.Risk != "critical" || a.ResidualRisk != "model-exposure" || a.ReviewState != "reviewed" {
 		t.Fatalf("group review erased risk: %+v", a)
 	}

@@ -14,7 +14,6 @@ public final class SetupManager: ObservableObject {
         AppPreferences.shared.bool(forKey: firstUseTelemetryConsentKey))
     static let firstUseTelemetryConsentKey = "firstUseTelemetryRequiresConsent"
 
-    public static let daemonLabel = "com.cavi-ai.secure-agentd"
     /// The privileged Endpoint Security collector: a LaunchDaemon shipped in
     /// the bundle (Contents/Library/LaunchDaemons) and registered with
     /// SMAppService.daemon, so macOS attributes it to Secure Agent.
@@ -22,11 +21,6 @@ public final class SetupManager: ObservableObject {
     public nonisolated static let esCollectorPlistName = "\(esCollectorLabel).plist"
     /// The collector executable the plist's BundleProgram names.
     public static let esCollectorExecutable = "Contents/MacOS/secure-agent-esd"
-    /// Where earlier versions installed the collector outside the bundle;
-    /// `removeLegacyESHelper` deletes these.
-    static let legacyESPlistPath = "/Library/LaunchDaemons/\(esCollectorPlistName)"
-    static let legacyESHelperPath = "/Library/PrivilegedHelperTools/\(esCollectorLabel)"
-    static let legacyESHashPath = "/Library/Application Support/secure-agent/esd.binhash"
 
     @Published public private(set) var isDaemonRunning = false
     @Published public private(set) var areHooksInstalled = false
@@ -132,9 +126,6 @@ public final class SetupManager: ObservableObject {
     @Published public private(set) var advisorNote: String?
     /// Registration status of the in-bundle collector daemon.
     @Published public private(set) var esServiceStatus: SMAppService.Status = .notRegistered
-    /// Whether a collector installed by an earlier version (outside the
-    /// bundle, same launchd label) is still present.
-    @Published public private(set) var esLegacyHelperInstalled = false
     /// The file-telemetry card's stage, recomputed by `refreshESState`.
     @Published private(set) var esStage: ESStage = .notRegistered
     /// Spool mtime when this app last registered the collector; a later
@@ -188,11 +179,6 @@ public final class SetupManager: ObservableObject {
     let fm = FileManager.default
     let home: String
 
-    private var launchAgentsDir: String { "\(home)/Library/LaunchAgents" }
-    /// Path of the legacy daemon LaunchAgent. Older versions installed a
-    /// KeepAlive=true agent here that respawned the daemon behind the user's
-    /// back; it is now migrated away on launch (see `migrateLegacyLaunchAgent`).
-    var daemonPlistPath: String { "\(launchAgentsDir)/\(Self.daemonLabel).plist" }
 
     /// Path to the daemon inside the app bundle. Nil when running unbundled
     /// (e.g. `swift run` during development).
@@ -266,7 +252,6 @@ public final class SetupManager: ObservableObject {
             MainActor.assumeIsolated { SetupManager.openSettingsPane(pane) }
         }
         esServiceStatus = esService.status
-        esLegacyHelperInstalled = fm.fileExists(atPath: Self.legacyESPlistPath)
         esStage = currentESStage()
     }
 
@@ -517,21 +502,6 @@ public final class SetupManager: ObservableObject {
         return nil
     }
 
-    // MARK: - Legacy LaunchAgent migration
-
-    /// Remove the KeepAlive daemon LaunchAgent left by older versions. Those
-    /// versions ran the daemon under launchd, so it respawned when killed and
-    /// kept running after the menu bar app was quit. Now the app owns the
-    /// daemon's lifetime directly, so any leftover agent must be torn down.
-    /// launchctl runs off the main actor.
-    public func migrateLegacyLaunchAgent() async {
-        guard fm.fileExists(atPath: daemonPlistPath) else { return }
-        let uid = getuid()
-        _ = await runProcess("/bin/launchctl", ["bootout", "gui/\(uid)/\(Self.daemonLabel)"])
-        try? fm.removeItem(atPath: daemonPlistPath)
-        NSLog("[secure-agent] removed legacy daemon LaunchAgent")
-    }
-
     /// Runs a helper binary off the main actor; tests replace it.
     var runProcess: @Sendable (String, [String]) async -> ProcessRunner.Result = { bin, args in
         await ProcessRunner.run(bin, args)
@@ -679,7 +649,6 @@ public final class SetupManager: ObservableObject {
             home + "/.codex/hooks",
             home + "/.openclaw/extensions/secure-agent",
             home + "/.config/secure-agent/hooks/antigravity",
-            home + "/.gemini/secure-agent/hooks",
             home + "/.hermes/plugins/secure-agent",
             home + "/.config/opencode/plugins/secure-agent",
             home + "/.config/opencode/hooks",
@@ -909,7 +878,6 @@ public final class SetupManager: ObservableObject {
 
     private func currentESStage() -> ESStage {
         if !esLocationAllowed { return .wrongLocation }
-        if esLegacyHelperInstalled { return .legacyInstalled }
         return esCardState(status: esServiceStatus, plistPresent: esPlistPresent,
                            tccGranted: esSpoolFlowing, helperReplaced: esHelperReplaced)
     }
@@ -922,8 +890,6 @@ public final class SetupManager: ObservableObject {
         // @Published write re-renders each observing view.
         let status = esService.status
         if status != esServiceStatus { esServiceStatus = status }
-        let legacy = fm.fileExists(atPath: Self.legacyESPlistPath)
-        if legacy != esLegacyHelperInstalled { esLegacyHelperInstalled = legacy }
         let stage = currentESStage()
         if stage != esStage { esStage = stage }
         runESAutopilot()
@@ -1053,11 +1019,6 @@ public final class SetupManager: ObservableObject {
         }
     }
 
-    /// Escapes a shell command into an AppleScript string literal.
-    private func shellAppleScriptLiteral(_ s: String) -> String {
-        "\"\(s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\""
-    }
-
     /// Async wrapper for the guided card (throws so the caller can poll on
     /// success only).
     public func installESCollectorAsync() async throws {
@@ -1111,36 +1072,6 @@ public final class SetupManager: ObservableObject {
                 return try document.setting("file_telemetry_enabled", to: false).text
             }
         } catch { report(error) }
-    }
-
-    /// Removes the collector an earlier version installed outside the bundle
-    /// (it shares the launchd label with the in-bundle daemon): boot out the
-    /// job, delete its plist, helper binary and integrity hash. The only
-    /// admin prompt in the app.
-    public func removeLegacyESHelper() async {
-        lastError = nil
-        let plist = Self.legacyESPlistPath
-        let shell =
-            "launchctl bootout system '\(plist)' 2>/dev/null;" +
-            " rm -f '\(plist)' '\(Self.legacyESHelperPath)' '\(Self.legacyESHashPath)'"
-        let script = "do shell script \(shellAppleScriptLiteral(shell)) with administrator privileges"
-        _ = await runAppleScriptAdmin(script)
-        esLegacyHelperInstalled = fm.fileExists(atPath: plist)
-    }
-
-    /// Runs an AppleScript that shells out with administrator privileges, off
-    /// the main actor: the prompt can stay open for minutes. Returns false on
-    /// user-cancel or failure. The password never passes through our process —
-    /// Apple's SecurityAgent prompt owns it.
-    private func runAppleScriptAdmin(_ script: String) async -> Bool {
-        let result = await runProcess("/usr/bin/osascript", ["-e", script])
-        guard result.status == 0 else {
-            if !result.stderr.contains("User canceled") {
-                lastError = "old helper removal failed: \(result.stderr.prefix(160))"
-            }
-            return false
-        }
-        return true
     }
 
     // MARK: - CLI symlink

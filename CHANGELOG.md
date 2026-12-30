@@ -35,6 +35,19 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Egress firewall: text without encoded content skips the decoders it does not need, and gzip readers are closed after each scan.
 - Console, event store and control API: the Agent panel, the queries for findings, the audit log and guard rules, and the firewall routes are in separate files; behavior is unchanged.
 - CI: GitHub Actions checks pull requests and pushes to `main`. On `main`, jobs with the merged-PR check skip a rerun when the identical tree already passed PR CI.
+- Event store: the store has one schema, version 4. At start, a database stamped with another version is kept as `events.db.schema-<UTC time>` and a new store begins.
+- Fleet collector: a node is stale after 3 minutes without an envelope and gone after 10, a node that has sent no status shows **NO STATUS**, and envelopes without `boot` and `seq` are rejected with `400`.
+- Hooks: a forwarding error without a classification is reported with the issue code `unclassified-error`.
+- Console: guard rules are listed under **Standing guard decisions**.
+
+### Removed
+- Findings: evidence of kind `text` and evidence written as a plain string are not read.
+- Traces: a transcript offset checkpoint without a version field is not read.
+- Agent: harness proposal cards in chat replies, and the `harness` and `proposal` fields of stored messages.
+- Console: the inactive provider exception note on expected connections.
+- CLI: the session prefix hint for a daemon without prefix lookup.
+- Menu bar: the app no longer removes the `com.cavi-ai.secure-agentd` LaunchAgent, the collector helper under `/Library` or Antigravity hooks in `~/.gemini/secure-agent/hooks`, and Doctor has no **Old helper** check.
+- Uninstall: `packaging/uninstall.sh` removes the CLI link and hooks only.
 
 ### Fixed
 - Console: access request cards omit unreported `Unknown` fields and label an unverified process executable `Not verified`, and routine attention banners stay hidden off **Live** while critical and stale/error banners remain visible.
@@ -135,7 +148,7 @@ All notable changes to `secure-agent` are documented here. The format follows
 ### Fixed
 - Console: long text stays within navigation, finding and report panels; report actions refresh their displayed state.
 - Findings: example database credentials are classified as test values; routine feedback is labelled separately from saved exceptions.
-- Findings: a legacy text-only evidence item no longer carries another item's process details.
+- Findings: a text-only evidence item no longer carries another item's process details.
 - Performance: daemon and menu bar memory no longer grows over long runs, and event correlation does less work per event.
 - Permissions: wait through brief database contention before asking again, and report read failures.
 - Sessions: Codex and OpenClaw retain the recorded workspace, originating agent and activity time.
@@ -444,7 +457,7 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Agent workspace centers the conversation, with editable quick-command drafts and an on-demand sidebar for the review queue, history, and tools. Narrow layouts preserve the draft and keep the composer visible.
 - Analyze activity turns findings and recent behavior into recommendations that can be reviewed, explicitly approved for local execution, or saved for later delegation.
 - Chat stays on local Ollama. It proposes exact local shell commands for explicit review and confirmation, with Terminal mode for passphrases; commands run with the operator account's file and network access.
-- Harness selection and plan creation moved to a separate handoff section, so sending chat cannot silently route to another agent. The API rejects legacy chat requests with a harness field.
+- Harness selection and plan creation moved to a separate handoff section, so sending chat cannot silently route to another agent. The API rejects chat requests with a harness field.
 - Pi runner joins optional harness handoff in terminal mode only. Its model is pinned to the local Ollama in an isolated configuration; extensions, shell tool, context files, and online startup checks are disabled. Pi has no built-in sandbox, so its file tools still have the operator account's file access.
 - Local commands and harness handoffs use private task workspaces and task-scoped `TMPDIR`. Temporary scripts, configurations, answers, and files created inside the workspace are deleted on exit; startup reclaims crash leftovers while preserving live Terminal tasks. Requested outputs and redacted stored history remain intact.
 
@@ -706,7 +719,7 @@ All notable changes to `secure-agent` are documented here. The format follows
   confirmed loss per node (`gaps` in `/fleet`, "N deliveries lost" warnings
   in the overview). Delivery stays best-effort — but backlog-cap drops and
   collector downtime are now *visible* instead of silent. A new boot (daemon
-  restart) resets the expectation; legacy unsequenced envelopes skip
+  restart) resets the expectation; unsequenced envelopes skip
   tracking.
 - **Cross-node rule aggregation (`GET /fleet/rules`).** Rolling-24h per-rule
   fleet footprint: which rules are firing, on how many of the fleet's nodes,
@@ -722,7 +735,7 @@ All notable changes to `secure-agent` are documented here. The format follows
   fleet headline ("2 critical · 1 stale · 12 all-clear") over cards titled
   by hostname with posture chips and label chips, sorted critical-first.
   Heartbeat nodes are stale after 3 min and "gone quiet" after 10 (was:
-  indistinguishable from idle after 10 min); legacy event-only nodes keep
+  indistinguishable from idle after 10 min); event-only nodes keep
   the lenient 10/20-min thresholds.
 - **Node identity config.** `fleet.hostname` (display-name override) and
   `fleet.labels` in `config.yaml`, carried in every status envelope.

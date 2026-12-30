@@ -38,7 +38,7 @@ func TestReadConnectWhy(t *testing.T) {
 			"GitHub owns ~/.config/gh/hosts.yml, but an agent tool read it into the model's context."},
 		{"other process", ghFlag("e", now, ghRead("sensitive read", 901, "GitHub"), "140.82.114.6"),
 			"GitHub owns ~/.config/gh/hosts.yml, but a different process made the observed connection. The recorded evidence does not establish credential use."},
-		{"legacy evidence", ghFlag("f", now, ghRead("sensitive read", 0), "140.82.114.6"),
+		{"read without a process", ghFlag("f", now, ghRead("sensitive read", 0), "140.82.114.6"),
 			"Sensitive file read near an outside connection"},
 	}
 	for _, tc := range cases {

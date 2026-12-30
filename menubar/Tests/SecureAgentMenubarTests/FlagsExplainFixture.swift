@@ -179,7 +179,7 @@ enum FlagsExplainFixture {
   "agent": "codex",
   "evidence": [
    {
-    "kind": "text",
+    "kind": "keychain",
     "label": "codex (pid 200) accessed keychain file SystemTrustSettings.plist at 2026-09-12T03:08:45Z",
     "text": "codex (pid 200) accessed keychain file SystemTrustSettings.plist at 2026-09-12T03:08:45Z"
    }

@@ -24,10 +24,7 @@ import (
 	"strings"
 )
 
-// serviceLabel is DISTINCT from the menubar's legacy label
-// (com.cavi-ai.secure-agentd): installing the service must not collide with
-// the app's own daemon bookkeeping, and `migrateLegacyLaunchAgent` in the app
-// removes the legacy one precisely because it looped.
+// serviceLabel names the headless service's launchd job.
 const serviceLabel = "com.cavi-ai.secure-agent.headless"
 
 func handleService(args []string) {

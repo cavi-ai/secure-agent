@@ -85,7 +85,6 @@ func (s *Store) guardPathAllowed(agent, ruleID, path string) bool {
 		if err := rows.Scan(&allowed); err != nil {
 			continue
 		}
-		allowed = guardPathAllowKey(allowed)
 		if path == allowed || (allowed == "/" && strings.HasPrefix(path, "/")) || (len(path) > len(allowed) && path[:len(allowed)] == allowed && path[len(allowed)] == '/') {
 			return true
 		}
@@ -124,7 +123,7 @@ func (s *Store) ListGuardPathAllows(limit int) ([]GuardPathAllow, error) {
 	return out, nil
 }
 
-// DeleteGuardPathAllow revokes one exception, including legacy spellings of its path.
+// DeleteGuardPathAllow revokes one exception.
 // Storage failures return an error rather than reporting an absent exception.
 func (s *Store) DeleteGuardPathAllow(agent, ruleID, path string) (removed bool, writeErr error) {
 	s.mu.Lock()
@@ -139,32 +138,12 @@ func (s *Store) DeleteGuardPathAllow(agent, ruleID, path string) (removed bool, 
 		return false, fmt.Errorf("begin guard path allow revocation: %w", err)
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT path FROM guard_path_allows WHERE agent = ? AND rule_id = ?`, agent, ruleID)
+	res, err := tx.Exec(`DELETE FROM guard_path_allows WHERE agent = ? AND rule_id = ? AND path = ?`, agent, ruleID, guardPathAllowKey(path))
 	if err != nil {
-		return false, fmt.Errorf("read guard path allows for revocation: %w", err)
+		return false, fmt.Errorf("delete guard path allow: %w", err)
 	}
-	defer rows.Close()
-	key := guardPathAllowKey(path)
-	var matches []string
-	for rows.Next() {
-		var stored string
-		if err := rows.Scan(&stored); err != nil {
-			return false, fmt.Errorf("scan guard path allow for revocation: %w", err)
-		}
-		if guardPathAllowKey(stored) == key {
-			matches = append(matches, stored)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("read guard path allows for revocation: %w", err)
-	}
-	if len(matches) == 0 {
+	if n, _ := res.RowsAffected(); n == 0 {
 		return false, nil
-	}
-	for _, stored := range matches {
-		if _, err := tx.Exec(`DELETE FROM guard_path_allows WHERE agent = ? AND rule_id = ? AND path = ?`, agent, ruleID, stored); err != nil {
-			return false, fmt.Errorf("delete guard path allow: %w", err)
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit guard path allow revocation: %w", err)

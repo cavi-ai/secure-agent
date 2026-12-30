@@ -108,10 +108,10 @@ func TestParseLaunchctlStateTakesFirstTopLevelState(t *testing.T) {
 	// "spawn scheduled" only when the FIRST top-level state wins.
 	out := "system/com.cavi-ai.secure-agent-esd = {\n" +
 		"\tactive count = 1\n" +
-		"\tpath = /Library/LaunchDaemons/com.cavi-ai.secure-agent-esd.plist\n" +
+		"\tpath = /Applications/Secure Agent.app/Contents/Library/LaunchDaemons/com.cavi-ai.secure-agent-esd.plist\n" +
 		"\tstate = spawn scheduled\n" +
 		"\n" +
-		"\tprogram = /Library/PrivilegedHelperTools/com.cavi-ai.secure-agent-esd\n" +
+		"\tprogram = /Applications/Secure Agent.app/Contents/MacOS/secure-agent-esd\n" +
 		"\tlast exit code = 1\n" +
 		"\tmach services = {\n" +
 		"\t\tcom.example = {\n" +

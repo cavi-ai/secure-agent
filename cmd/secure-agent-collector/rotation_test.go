@@ -21,7 +21,7 @@ func appendIndexed(t *testing.T, s *Store, from, to int) {
 	t.Helper()
 	for i := from; i < to; i++ {
 		env := Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Payload: json.RawMessage(fmt.Sprintf(`{"i":%d}`, i))}
-		if err := s.Append(env); err != nil {
+		if err := s.Append(sequenced(s, env)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -155,7 +155,7 @@ func TestQueryReadsLinesLargerThanReadBlock(t *testing.T) {
 	}
 	for i := 0; i < 5; i++ {
 		env := Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Payload: json.RawMessage(fmt.Sprintf(`{"i":%d,"pad":"%s"}`, i, pad))}
-		if err := s.Append(env); err != nil {
+		if err := s.Append(sequenced(s, env)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -169,7 +169,7 @@ func TestQueryReadsLinesLargerThanReadBlock(t *testing.T) {
 func TestSymlinkedLiveLogIsNotFollowed(t *testing.T) {
 	dir := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "outside.jsonl")
-	seed := `{"received_at":"2026-01-01T00:00:00Z","envelope":{"node_id":"n1","kind":"flag","version":"v1","payload":{"i":99}}}` + "\n"
+	seed := `{"received_at":"2026-01-01T00:00:00Z","envelope":{"node_id":"n1","kind":"flag","version":"v1","boot":"b","seq":1,"payload":{"i":99}}}` + "\n"
 	if err := os.WriteFile(outside, []byte(seed), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestSymlinkedLiveLogIsNotFollowed(t *testing.T) {
 		t.Fatalf("query read %d events through the symlink", len(got))
 	}
 	env := Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{"i":1}`)}
-	if err := s.Append(env); err == nil {
+	if err := s.Append(sequenced(s, env)); err == nil {
 		t.Fatal("append through a symlinked log returned nil")
 	}
 	after, err := os.ReadFile(outside)
@@ -304,12 +304,12 @@ func TestRotationAbortsWhenArchiveListingFails(t *testing.T) {
 	}
 }
 
-func TestOversizeLegacyRecordDoesNotHideAdjacentRecords(t *testing.T) {
+func TestOversizeRecordDoesNotHideAdjacentRecords(t *testing.T) {
 	dir := t.TempDir()
 	var log bytes.Buffer
 	writtenAt := time.Now().UTC().Format(time.RFC3339Nano)
 	for i, pad := range []string{"", strings.Repeat("x", maxLogLine), ""} {
-		record := envelopeFile{ReceivedAt: writtenAt, Envelope: Envelope{NodeID: "n1", Kind: "flag",
+		record := envelopeFile{ReceivedAt: writtenAt, Envelope: Envelope{NodeID: "n1", Kind: "flag", Boot: "b", Seq: uint64(i + 1),
 			Payload: json.RawMessage(fmt.Sprintf(`{"i":%d,"pad":"%s"}`, i, pad))}}
 		if err := json.NewEncoder(&log).Encode(record); err != nil {
 			t.Fatal(err)
@@ -330,7 +330,7 @@ func TestOversizeLegacyRecordDoesNotHideAdjacentRecords(t *testing.T) {
 func TestMaxSizeWebhookRemainsReadableAfterRestart(t *testing.T) {
 	c, srv := testCollector(t, map[string]string{"n1": "s"})
 	const bodyLimit = 2 << 20
-	prefix := `{"node_id":"n1","kind":"flag","payload":{"pad":"`
+	prefix := `{"node_id":"n1","kind":"flag","boot":"b","seq":1,"payload":{"pad":"`
 	suffix := `"}}`
 	body := []byte(prefix + strings.Repeat("<", bodyLimit-len(prefix)-len(suffix)) + suffix)
 	resp := post(t, srv, "s", body, "n1")
@@ -395,7 +395,7 @@ func TestFailedCheckpointLeavesArchiveForReplayAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := Envelope{NodeID: "n1", Kind: "flag", Payload: json.RawMessage(`{"i":1}`)}
-	if err := s.Append(env); err == nil {
+	if err := s.Append(sequenced(s, env)); err == nil {
 		t.Fatal("append succeeded despite a failed checkpoint")
 	}
 	if n := len(rotatedFiles(t, dir)); n != 1 {

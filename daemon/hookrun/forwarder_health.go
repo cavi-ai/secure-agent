@@ -1,7 +1,7 @@
 package hookrun
 
 // ForwarderHealth separates independent observations. A connected source does
-// not imply working delivery or persistence. Nil health means a legacy report;
+// not imply working delivery or persistence. Nil health is a version 1 report;
 // nil Outbox in version 2 means persistence was not enabled by this host.
 type ForwarderHealth struct {
 	SourceState   string        `json:"source_state"`

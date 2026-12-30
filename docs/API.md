@@ -42,7 +42,7 @@ The [generated route registry](reference/ROUTES.md) lists the current canonical 
 | `/agent/worktree` | `POST` | Ask the chat about one worktree (`{"path"}`): the question carries the checker's facts and the repository data as untrusted evidence; follow-ups keep it in context. |
 | `/agent/recommendations` | `GET`, `POST` | Review queued analysis replies; `POST {"message_id","state":"dismissed"}` dismisses a pending item. |
 | `/agent/actions` | `POST` | Start the exact local command stored on an assistant message: `{"message_id":123}`. The caller cannot supply command text. |
-| `/agent/plans` | `GET`, `POST`, `DELETE` | Plans with whether each can run now; save a reply's proposal (`{"message_id"}`) or write one. |
+| `/agent/plans` | `GET`, `POST`, `DELETE` | Plans with whether each can run now; save a recommendation (`{"message_id"}`) or write one. |
 | `/agent/dispatch` | `POST` | Run a plan's harness on the local Ollama: `{"plan_id","mode":"headless|terminal"}`. |
 
 Query the owner-scoped Unix socket from a terminal:
@@ -90,7 +90,7 @@ Host: unix
 `advisor_health` reports the local triage advisor's live state: `circuit_open`
 means the model server has failed repeatedly and verdicts are paused
 (`last_error` says why) — the UIs render this so advisor actions never look
-like dead buttons. Absent on older daemons.
+like dead buttons.
 
 `otlp_dropped` counts spans lost to export capacity limits or failed exports
 since daemon start. `storage_health.read_failures` counts failed session and
@@ -130,7 +130,6 @@ observation is not a claim that the entire session is protected. The current
 proxy hit stream normally lacks session identity, so machine-level inspection
 matches cannot establish session inspection. `sessions_stale` marks a failed
 refresh; `sessions_truncated` reports that more than 128 live roots exist.
-Older daemons omit these additive fields.
 
 `hook_ingestion` reports process-local hook collection diagnostics across all
 sessions: `available`, `since`, `harnesses` (each with `harness`, `accepted` and
@@ -356,8 +355,7 @@ Resume a paused family with
 pause, resume, and termination always target the complete recognized session
 family with a fresh process-start identity check immediately before action.
 Failed steps stop escalation and enter cooldown; no later destructive step is
-silently skipped to. Without an `interventions` list, the legacy behavior is
-preserved: `prompt` requests termination approval and `terminate` invokes the
+silently skipped to. Without an `interventions` list, `prompt` requests termination approval and `terminate` invokes the
 recognized-agent containment path automatically. Termination is never enabled
 by default. Policy changes, operator decisions, automatic attempts, and
 failures are recorded in `/audit`.
@@ -414,13 +412,13 @@ Host: unix
 
 `POST /reviews/decision` accepts `{"id":"review-id","revision":1,"action":"acknowledge"}` or action `close_reported`. The decision and source acknowledgment are atomic. Identical requests return the same receipt. HTTP 409 means the evidence changed: refresh the facts and require a new explicit choice. HTTP 404 means the review or its source evidence is unavailable. These routes exclude agent peers and use the existing operator/console mutation gate.
 
-Repeated read/connect evidence updates one review only when the stored session identity and exact reader/resource/destination coordinates match. Counts and timestamps do not reopen it; stronger evidence or identity promotion does. Unknown attribution remains source-specific. A new destination or port creates a separate review. Review and reported closure preserve observed risk and never verify remediation. Legacy receipts are labeled with their source; absent historical timestamps are not invented. Expired source evidence remains explicitly unavailable.
+Repeated read/connect evidence updates one review only when the stored session identity and exact reader/resource/destination coordinates match. Counts and timestamps do not reopen it; stronger evidence or identity promotion does. Unknown attribution remains source-specific. A new destination or port creates a separate review. Review and reported closure preserve observed risk and never verify remediation. Receipts taken from flag state or incident status are labeled with their source; absent timestamps are not invented. Expired source evidence remains explicitly unavailable.
 
 ### 2a. `GET /flags/{id}/explain`
 
-`explain.assessment` separates detector evidence from workflow and optional advice. Its fields are `evidence_basis`, `risk` (`informational`, `review`, `high`, `critical`, `unknown`), `control`, `residual_risk`, `review_state`, optional `recommendation_id`, `reason`, `limits`, and optional `advice`. Acknowledgment changes `review_state` to `reviewed`; it does not remove exposure, lower risk, or verify remediation. Legacy incident closure is user-reported. The existing `disposition` and action `recommended` fields remain for older consumers; current clients use the assessment and its recommendation ID.
+`explain.assessment` separates detector evidence from workflow and optional advice. Its fields are `evidence_basis`, `risk` (`informational`, `review`, `high`, `critical`, `unknown`), `control`, `residual_risk`, `review_state`, optional `recommendation_id`, `reason`, `limits`, and optional `advice`. Acknowledgment changes `review_state` to `reviewed`; it does not remove exposure, lower risk, or verify remediation. Incident closure through status is user-reported. Responses also carry `disposition` and the action `recommended` field; clients use the assessment and its recommendation ID when present.
 
-For sensitive-read/connection findings, OS reads and model-visible tool reads are distinct. A later connection by the reader or its descendant is stronger than sibling timing, but neither proves that file bytes were transmitted. Unsupported or legacy text stays qualified as unknown; it cannot establish a payload match. `control` remains `unknown` until evidence establishes the operation's actual outcome. Optional advisor opinion never changes detector enforcement or the current risk projection. Patterns and routine groups carry the same assessment for their strongest member, with review state derived separately from open members.
+For sensitive-read/connection findings, OS reads and model-visible tool reads are distinct. A later connection by the reader or its descendant is stronger than sibling timing, but neither proves that file bytes were transmitted. Unsupported evidence stays qualified as unknown; it cannot establish a payload match. `control` remains `unknown` until evidence establishes the operation's actual outcome. Optional advisor opinion never changes detector enforcement or the current risk projection. Patterns and routine groups carry the same assessment for their strongest member, with review state derived separately from open members.
 
 Returns one flag (with `title` and `advisor`) plus `explain`, the daemon's plain-language reading of it. Destinations may take one bounded reverse-DNS lookup. `404` for an unknown id or any other shape under `/flags/`; `405` for a non-GET. Console-admitted on the proxy listener in exactly this shape (non-empty id, not `.`/`..`). `POST /flags/acknowledge` is a separate exact route and is unaffected.
 
@@ -598,7 +596,7 @@ Host: unix
 
 #### Paged session events
 
-Use `GET /events?page=1&session_id=SESSION_ID` to read retained records in pages. This opt-in response is an envelope rather than the legacy event array. It supports ended sessions without a live process family.
+Use `GET /events?page=1&session_id=SESSION_ID` to read retained records in pages. This opt-in response is an envelope rather than the plain event array. It supports ended sessions without a live process family.
 
 | Parameter | Contract |
 |---|---|
@@ -1336,13 +1334,13 @@ The console's Agent tab (see [SYSTEM_AGENT.md](SYSTEM_AGENT.md)). Every route is
 |---|---|---|---|
 | `/agent/status` | `GET` | — | `{"enabled","endpoint","reachable","ollama_version","reason","model","harness_model","models":[...],"harnesses":[{"id","label","bin","min_ollama","path","installed","ready","reason"}],"skills":[{"id","title","summary"}],"chatting","running_run","terminal","home"}`. Probes Ollama (`/api/tags`, `/api/version`, 1.5 s). |
 | `/agent/skills` | `GET` | — | `[{"id","title","summary","keywords","body"}]` |
-| `/agent/chat` | `GET` | — | `{"messages":[{"id","ts","role":"user|assistant|note","content","workdir","skills","local_command","local_run_id"}],"chatting":bool,"work":{"state","active_tool","round","tool_calls","input_bytes","elapsed_ms","last_duration_ms"}}`, oldest first (last 200). Work is progress metadata only: preparing, answering, inspecting or idle. Usage `read_tool_calls` counts executed read calls; legacy `tool_calls` alone does not prove execution. Older stored messages may also contain `harness`, `proposal` and `plan_id`. |
+| `/agent/chat` | `GET` | — | `{"messages":[{"id","ts","role":"user|assistant|note","content","workdir","skills","local_command","local_run_id"}],"chatting":bool,"work":{"state","active_tool","round","tool_calls","input_bytes","elapsed_ms","last_duration_ms"}}`, oldest first (last 200). Work is progress metadata only: preparing, answering, inspecting or idle. Usage `read_tool_calls` counts executed read calls; `tool_calls` alone does not prove execution. |
 | `/agent/chat` | `POST` | `{"message","workdir"}` | `202 {"message":{...}}`; the local Ollama reply lands asynchronously — poll `GET` until `chatting` is false. A `harness` field is rejected (`400`), as are empty or oversized messages. `409` off or already answering; `422` an unmaskable secret. |
 | `/agent/worktree` | `POST` | `{"path":"<absolute linked worktree>"}` or `{"repo":"<absolute main worktree path>"}` | `202 {"message":{...}}`; the daemon re-inspects the worktree, writes the question ("Can I delete this worktree?" with the checker's verdict and the repository facts inside `<evidence>`) and stores it as a user message with `origin` `worktree` and the worktree as `workdir`; the reply lands like a chat reply and later chat messages keep it as context. With `repo` the question covers every non-main worktree in the cached report, one `<evidence>` line each, and `workdir` is the repository. `400` relative path or both fields; `404` not a linked worktree, or a repository not in the report; `409` the agent is off or already answering, the directory is gone (prune it), or the repository has no linked worktree; `422` an unmaskable secret. |
 | `/agent/actions` | `POST` | `{"message_id"}` | `202 {"run":{...}}` starts only the stored assistant message's exact local command, once. The caller cannot supply a command, folder or mode. `404` no command; `409` already claimed or another local run active. |
 | `/agent/chat` | `DELETE` | — | Clears the conversation; plans and runs stay. `409` while answering. |
 | `/agent/plans` | `GET` | — | Plans newest first, each with `ready` and `reason` computed now. |
-| `/agent/plans` | `POST` | `{"message_id"}` saves a legacy reply proposal; `{"id", …}` edits a plan; otherwise `{"title","harness","mode":"headless|terminal","workdir","task","steps","skills","model"}` creates a separate handoff | `{"plan":{...}}`. Pi plans require terminal mode. `400` unknown harness or mode, relative folder, empty task; `404` unknown `id`; `409` the plan's run is in flight; `422` secret. |
+| `/agent/plans` | `POST` | `{"message_id"}` saves a pending recommendation as a plan; `{"id", …}` edits a plan; otherwise `{"title","harness","mode":"headless|terminal","workdir","task","steps","skills","model"}` creates a separate handoff | `{"plan":{...}}`. Pi plans require terminal mode. `400` unknown harness or mode, relative folder, empty task; `404` unknown `id`; `409` the plan's run is in flight; `422` secret. |
 | `/agent/plans?id=` | `DELETE` | — | `404` unknown, `409` running. |
 | `/agent/dispatch` | `POST` | `{"plan_id","mode","workdir","model"}` (the last three optional; kept on the plan) | `202 {"run":{...}}` with `status` `running` (headless; poll `/agent/runs`), `opened` (a Terminal window opened) or `manual` (`detail` holds `sh '<script>'` to run). `400` missing folder, `404` unknown plan, `409` off, harness not ready (the plan keeps the reason in `note`) or a headless run already in flight. |
 | `/agent/runs` | `GET` | — | Runs newest first: `{"id","plan_id","ts","finished_at","title","harness","mode","model","workdir","status":"running|done|failed|timeout|opened|manual","exit_code","command","output","detail"}`. |
@@ -1401,7 +1399,7 @@ Every flag, incident, and guard decision is POSTed as:
 
 `session` envelopes carry a session upsert/lifecycle change (one per change, not per event) and `trace` envelopes carry one agent-semantic trace event (tool call, model call, turn) — both are opt-in per sink because a busy harness emits traces at a rate that would crowd the security events. Trace delivery is deliberately lossy: the publisher's in-flight cap drops trace overflow before it can starve flag/incident delivery, and the collector's gap detector keeps the loss honest. `GET /fleet/sessions` folds them into the cross-node sessions view.
 
-`boot` identifies one daemon run; `seq` is a per-boot monotonic counter stamped on **every** envelope (heartbeats included). Collectors use them for gap detection: a delivery lost to the backlog cap, collector downtime, or a restart surfaces as a sequence gap with a 90s grace period for retries/reordering — loss is honest, never silent. A new `boot` resets the expectation (a restart is not a gap). Fleet config (`webhooks`, `hostname`, `labels`, `heartbeat_interval_sec`) is **hot-reloadable**: the daemon's config watcher swaps sinks and cadence within one poll cycle.
+`boot` identifies one daemon run; `seq` is a per-boot monotonic counter stamped on **every** envelope (heartbeats included). Collectors use them for gap detection: a delivery lost to the backlog cap, collector downtime, or a restart surfaces as a sequence gap with a 90s grace period for retries/reordering — loss is honest, never silent. A new `boot` resets the expectation (a restart is not a gap). `secure-agent-collector` rejects an envelope without `boot` and `seq` with `400`. Fleet config (`webhooks`, `hostname`, `labels`, `heartbeat_interval_sec`) is **hot-reloadable**: the daemon's config watcher swaps sinks and cadence within one poll cycle.
 
 In addition, every node pushes a **`status` heartbeat** — once at boot, then
 every `heartbeat_interval_sec`, and immediately whenever the posture state
@@ -1422,7 +1420,7 @@ re-deriving it from raw flags.
 
 - Signature: `X-SecureAgent-Signature: sha256=<hex hmac-sha256(secret, body)>` — verify before trusting `payload`.
 - Retries: one initial attempt and up to three retries (500ms/2s/5s backoff) on network errors, 5xx, and 429 only. Delivery outcomes are logged best-effort in `~/.local/state/secure-agent/webhook-deliveries.jsonl` (0600).
-- Log retention: the active file and one `.1` backup each hold at most 5 MiB. Oversized legacy logs and individual records are discarded; log-write failures do not prevent webhook delivery.
+- Log retention: the active file and one `.1` backup each hold at most 5 MiB. Oversized logs and individual records are discarded; log-write failures do not prevent webhook delivery.
 - Delivery is best-effort and asynchronous; a dead collector never slows the daemon.
 
 ### 2. Pull API
@@ -1626,7 +1624,7 @@ Operator-only, NoAgent exceptions persisted in `~/.config/secure-agent/expected.
 - `POST /expected {"flag_id", "scope":"file"}` marks the recorded exact `.env` path non-secret for that agent, across readers and destinations. This explicit exception remains in effect for future contents until revoked; use only for test fixtures without real credentials. Other agents and neighboring paths remain monitored. It does not delete or inspect file contents.
 - `DELETE /expected?key=<key>` revokes an exception. Add/remove actions are audited; Policy exposes revocation.
 
-Destination keys are canonical exact hosts, not cloud/CDN organizations. Legacy provider-wide entries do not match new exact-host observations; reapprove a specific host when justified.
+Destination keys are canonical exact hosts, not cloud/CDN organizations.
 
 `POST /agent/analyze {"flag_ids":["id", ...]}` reviews up to 30 selected stored flags through local Ollama. Missing IDs return 404 before any analysis is queued. Omitting IDs retains general recent-activity analysis. Successful responses are accepted asynchronously and lead to a persisted recommendation in `/agent/recommendations`; no command or harness starts. `/agent/actions` remains the separately confirmed execution route.
 
@@ -1691,11 +1689,11 @@ printf '%s\n' '<node-id>=<secret>' > secrets.txt
 | Endpoint | Description |
 |---|---|
 | `POST /hooks/secure-agent` | Webhook receiver. Requires `X-SecureAgent-Node` (provisioned) and `X-SecureAgent-Signature` (HMAC over the raw body, constant-time compared). Envelope `node_id` must match the header. Accepted kinds: `flag`, `incident`, `guard`, `status`, `session`, `trace`. |
-| `GET /fleet` | Merged multi-node rollup ordered by operator priority (critical → attention → stale → all-clear → legacy). Per node: `hostname`, `labels`, `version` (tracks the newest report), `last_seen` (liveness), `last_event` (security activity), lifetime counts, **rolling 24h counts** (`flags_24h`, `critical_flags_24h`, `incidents_24h`), guard `allow`/`deny` breakdown, `gaps` (sequence-gap loss count), `boot_id`, and the node's own posture (`posture_state`, `posture_summary`, `needs_you`, `agents`). |
+| `GET /fleet` | Merged multi-node rollup ordered by operator priority (critical → attention → stale → all-clear → no status). Per node: `hostname`, `labels`, `version` (tracks the newest report), `last_seen` (liveness), `last_event` (security activity), lifetime counts, **rolling 24h counts** (`flags_24h`, `critical_flags_24h`, `incidents_24h`), guard `allow`/`deny` breakdown, `gaps` (sequence-gap loss count), `boot_id`, and the node's own posture (`posture_state`, `posture_summary`, `needs_you`, `agents`). |
 | `GET /fleet/rules` | Cross-node rule aggregation: `{total_nodes, rules: [{rule, nodes, node_ids, flags_24h, critical_24h}]}` sorted by fleet spread — "is the same thing firing on N/M nodes?" |
 | `GET /fleet/sessions` | Cross-node sessions: every node's latest record per session (`harness`, `workspace`, `repo`, `branch`, `status`, `confidence`, timestamps) with the node's `hostname` and `labels`. Live sessions first, ended ones below — the "who is working where" view. Fed by the opt-in `session`/`trace` envelope kinds. |
 | `GET /nodes/<id>/events?kind=&limit=` | One node's stored envelopes, newest first. |
-| `GET /` | HTML overview: a fleet headline ("2 critical · 1 stale · 12 all-clear"), the rules-across-fleet table, and per-node cards (hostname, posture chip, 24h counts, labels, delivery-gap warnings). Liveness: heartbeat nodes stale >3 min, gone >10 min; legacy event-only nodes >10 / >20 min. |
+| `GET /` | HTML overview: a fleet headline ("2 critical · 1 stale · 12 all-clear"), the rules-across-fleet table, and per-node cards (hostname, posture chip, 24h counts, labels, delivery-gap warnings). Liveness: a node is stale after 3 minutes without an envelope and gone after 10. |
 | `GET /healthz` | Liveness. |
 
 Secrets come from a flat file (`node_id=secret` lines) or `-secrets n1=a,n2=b`. Startup fails on a malformed line, an empty node id or an empty secret. Each node has a live JSONL log that rotates at 16 MiB and keeps up to eight archives. Event history reads the retained logs. Before pruning, the collector saves the node’s rollup in a `.rollup.json` checkpoint. On restart it loads that checkpoint and replays newer records so lifetime counts, rolling counts, and session state survive retention. Keep the checkpoint files with the logs when backing up the store. Store files are created with mode `0600` in a `0700` directory.

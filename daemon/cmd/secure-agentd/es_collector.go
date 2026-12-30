@@ -98,7 +98,7 @@ func IsESPermanentFailure(err error) bool { return errors.Is(err, errESPermanent
 
 // isESCollectorInvocation reports whether this process runs the ES
 // collector: launched under the in-bundle collector name, or with
-// --es-collector (the flag older LaunchDaemon plists pass).
+// --es-collector.
 func isESCollectorInvocation(argv0 string, flag bool) bool {
 	return flag || filepath.Base(argv0) == esCollectorName
 }

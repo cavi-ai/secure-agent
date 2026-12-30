@@ -242,7 +242,7 @@ final class AppStateTests: XCTestCase {
 
     private func flag(_ id: String, _ severity: Int = 3) -> FlagModel {
         FlagModel(id: id, rule: "proxy-secret-leak", severity: severity, ts: "", pid: 1,
-                  agent: "claude", evidence: [.legacy("e")])
+                  agent: "claude", evidence: [EvidenceItemModel(kind: "violation", label: "e")])
     }
 
     func testAgentRootsFiltersToTreeRoots() async {
@@ -390,7 +390,7 @@ final class AppStateTests: XCTestCase {
         let (state, notifications) = makeState(stub)
         await state.performFetch()
         stub.flags = [FlagModel(id: "kc-1", rule: "keychain-access", severity: 1, ts: "", pid: 1,
-                                agent: "codex", evidence: [.legacy("e")])]
+                                agent: "codex", evidence: [EvidenceItemModel(kind: "violation", label: "e")])]
         await state.performFetch()
         XCTAssertEqual(notifications.count, 1)
     }
@@ -470,7 +470,7 @@ func testWorkspaceScopeBeatsRuleOverrideAndDefault() async {
 
         // Fresh verdict → pending clears with a "verdict updated" notice.
         stub.flags = [FlagModel(id: "rt-1", rule: "proxy-secret-leak", severity: 3, ts: "", pid: 1,
-                                agent: "claude", evidence: [.legacy("e")],
+                                agent: "claude", evidence: [EvidenceItemModel(kind: "violation", label: "e")],
                                 advisor: AdvisorVerdictModel(assessment: "benign", confidence: 0.9,
                                                              rationale: "routine vendor traffic", suggestedAction: "none"))]
         await state.performFetch()
@@ -492,7 +492,7 @@ func testWorkspaceScopeBeatsRuleOverrideAndDefault() async {
                       "timeout must explain itself, got: \(state.advisorNotice ?? "nil")")
     }
 
-    func testRetriageWaitsForItsActiveTaskBeyondLegacyTimeout() async throws {
+    func testRetriageWaitsForItsActiveTaskBeyondTheTimeout() async throws {
         let stub = StubDaemonClient()
         stub.flags = [flag("rt-active", 3)]
         stub.status = try JSONDecoder().decode(StatusResponse.self, from: Data(#"{"running":true,"uptime":"1m","active_agents":1,"advisor_health":{"enabled":true,"state":"inspecting","active_kind":"flag","active_subject":"rt-active","elapsed_ms":100000,"timeout_ms":120000}}"#.utf8))
@@ -1110,7 +1110,7 @@ final class SessionBoardRowTests: XCTestCase {
         let stub = StubDaemonClient()
         let initialFlag = FlagModel(
             id: "f-rt", rule: "proxy-secret-leak", severity: 3, ts: "2026-09-20T00:00:00Z",
-            pid: 42, agent: "claude", evidence: [.legacy("e")],
+            pid: 42, agent: "claude", evidence: [EvidenceItemModel(kind: "violation", label: "e")],
             advisor: AdvisorVerdictModel(assessment: "suspicious", confidence: 0.7, rationale: "initial", suggestedAction: nil)
         )
         stub.flags = [initialFlag]
@@ -1120,11 +1120,11 @@ final class SessionBoardRowTests: XCTestCase {
         XCTAssertNotNil(state.pendingRetriage["f-rt"])
 
         // Same signature fields for id/acknowledged/disposition/explain.assessment,
-        // updated legacy advisor rationale/assessment triggers reconciliation in lightRefresh.
+        // updated advisor rationale/assessment triggers reconciliation in lightRefresh.
         stub.flags = [
             FlagModel(
                 id: "f-rt", rule: "proxy-secret-leak", severity: 3, ts: "2026-09-20T00:00:00Z",
-                pid: 42, agent: "claude", evidence: [.legacy("e")],
+                pid: 42, agent: "claude", evidence: [EvidenceItemModel(kind: "violation", label: "e")],
                 advisor: AdvisorVerdictModel(assessment: "benign", confidence: 0.9, rationale: "rechecked", suggestedAction: nil)
             )
         ]

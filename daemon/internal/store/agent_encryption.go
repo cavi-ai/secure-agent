@@ -14,46 +14,8 @@ import (
 var agentTables = []string{"sysagent_messages", "sysagent_plans", "sysagent_runs", "sysagent_sessions", "sysagent_memory"}
 
 func prepareAgentSchema(db *sql.DB) error {
-	for _, table := range agentTables {
-		rows, err := db.Query("PRAGMA table_info(" + table + ")")
-		if err != nil {
-			return err
-		}
-		found := false
-		for rows.Next() {
-			var cid, notnull, pk int
-			var name, typ string
-			var def any
-			if err = rows.Scan(&cid, &name, &typ, &notnull, &def, &pk); err != nil {
-				rows.Close()
-				return err
-			}
-			found = found || name == "meta"
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		if !found {
-			if _, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'"); err != nil {
-				return err
-			}
-		}
-		// Legacy rows predate encrypted bodies. Never apply JSON functions to
-		// ciphertext, nor copy message content into the metadata index.
-		if table == "sysagent_messages" {
-			_, err = db.Exec(`UPDATE sysagent_messages SET meta=json_object('role',json_extract(body,'$.role'),'origin',COALESCE(json_extract(body,'$.origin'),''),'review_state',COALESCE(json_extract(body,'$.review_state'),'')) WHERE meta='{}' AND json_valid(body)`)
-			if err != nil {
-				return err
-			}
-		}
-	}
 	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_sysagent_memory_scope ON sysagent_memory(json_extract(meta,'$.scope'),id)`)
-	if err != nil {
-		return err
-	}
-	return nil
+	return err
 }
 
 func agentAAD(table string, id int64, meta string) []byte {

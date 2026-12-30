@@ -596,13 +596,11 @@ func (ts *TranscriptScanner) loadOffsets() map[string]int64 {
 		return offsets
 	}
 	var checkpoint transcriptCheckpoint
-	var saved map[string]int64
-	if json.Unmarshal(data, &checkpoint) == nil && checkpoint.Version == 1 {
-		saved = checkpoint.Offsets
-		ts.sources = checkpoint.Sources
-	} else if json.Unmarshal(data, &saved) != nil {
+	if json.Unmarshal(data, &checkpoint) != nil || checkpoint.Version != 1 {
 		return offsets
 	}
+	saved := checkpoint.Offsets
+	ts.sources = checkpoint.Sources
 	if fi, err := os.Stat(ts.OffsetStatePath); err == nil {
 		ts.checkpointAt = fi.ModTime()
 	}

@@ -69,13 +69,13 @@ func TestAdvisorVerdictBatchRetainsFailuresAndValidSiblings(t *testing.T) {
 			if h := s.WriteHealth(); h.ReadFailures != 1 || !slices.Equal(h.ReadActive, []string{"host advisor verdicts"}) {
 				t.Errorf("later sibling hid batch failure: %+v", h)
 			}
-			// Nullable legacy metadata is still supported by the shared decoder.
+			// Nullable metadata is supported by the shared decoder.
 			if _, err := s.db.Exec(`UPDATE advisor_verdicts SET created_at=NULL,confidence=NULL,assessment=NULL,suggested_action=NULL,model=NULL WHERE kind='host'`); err != nil {
 				t.Fatal(err)
 			}
 			got, err = s.AdvisorVerdictsFor(ids, "host")
 			if err != nil || len(got) != 2 || got["bad"].Rationale != "stored" || !got["bad"].CreatedAt.IsZero() || got["bad"].Confidence != 0 {
-				t.Errorf("legacy repair: %+v %v", got, err)
+				t.Errorf("nullable repair: %+v %v", got, err)
 			}
 			if h := s.WriteHealth(); h.ReadFailures != 1 || len(h.ReadActive) != 0 {
 				t.Errorf("repair lost failure history: %+v", h)

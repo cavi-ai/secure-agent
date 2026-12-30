@@ -149,7 +149,7 @@ func TestHookOutcomesAcrossHarnessesReachSessionAPI(t *testing.T) {
 			wantSamples := int64(1)
 			if harness == "claude" {
 				wantSamples = 0
-			} // Legacy transcript zero is unknown.
+			} // A transcript zero is unknown.
 			if rows[0].DurationSamples != wantSamples || rows[0].TotalMs != 0 {
 				t.Fatalf("unknown became measured zero: %+v", rows[0])
 			}

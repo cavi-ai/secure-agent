@@ -16,7 +16,7 @@ test('guard receipts bind the exact answer and reject malformed or unrelated res
   assert.equal(c.validGuardReceipt({...receipt,...change},request),false,JSON.stringify(change));
 });
 
-test('guard history permissions use saved IDs only, and legacy records have no guessed link', () => {
+test('guard history permissions use saved IDs only, and records without saved IDs have no guessed link', () => {
  const r = c.guardPermissionReceipt(receipt,'owned');
  assert.equal(r.kind,'guard'); assert.deepEqual(Array.from(r.ids),['permission']);
  assert.equal(c.guardPermissionReceipt({...receipt,scope_ids:undefined},'owned'),null);
@@ -53,11 +53,11 @@ test('duplicate clicks submit once and permissions use the confirmed receipt onl
  assert.deepEqual(Array.from(h.permissions[0].ids),['permission']);
 });
 
-test('lost, expired, mismatched, and legacy responses never invent a permission or replay writes',async()=>{
- for(const mode of ['lost','expired','mismatch','legacy']){
+test('lost, expired, mismatched, and receiptless responses never invent a permission or replay writes',async()=>{
+ for(const mode of ['lost','expired','mismatch','receiptless']){
   const h=controller();const pending=h.t.resolve('prompt','allow','once');
   if(mode==='lost')h.calls[0].reject(new Error('lost response'));
-  else h.answer(mode==='expired'?{resolved:false}:mode==='legacy'?{resolved:true}:{resolved:true,receipt});
+  else h.answer(mode==='expired'?{resolved:false}:mode==='receiptless'?{resolved:true}:{resolved:true,receipt});
   await pending;assert.equal(h.calls.length,1);h.t.permissions();assert.equal(h.permissions.length,0);
   assert.equal(!!h.views.at(-1).unconfirmed,mode==='lost' || mode==='mismatch');
   assert.equal(!!h.views.at(-1).expired,mode==='expired');

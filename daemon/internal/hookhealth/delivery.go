@@ -34,9 +34,9 @@ func AssessDelivery(r hookrun.ForwarderReport, freshness string) DeliveryAssessm
 		a.Issues = append(a.Issues, DeliveryIssue{Stage: stage, Code: code, NextAction: action})
 	}
 	if r.Health == nil {
-		a.Limits = append(a.Limits, "This legacy report does not distinguish source, capture, delivery or persistence errors.")
+		a.Limits = append(a.Limits, "This report does not distinguish source, capture, delivery or persistence errors.")
 		if r.State == "error" {
-			add("forwarding", "legacy-error", "Check the reporting host and recorder diagnostics, then obtain a new report.")
+			add("forwarding", "unclassified-error", "Check the reporting host and recorder diagnostics, then obtain a new report.")
 		}
 	} else {
 		h := r.Health

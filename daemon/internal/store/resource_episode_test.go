@@ -71,40 +71,31 @@ func TestResourceEpisodeSessionIdentity(t *testing.T) {
 	}
 }
 
-func TestLegacyEpisodeExactFamily(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(`CREATE TABLE resource_episodes (id INTEGER PRIMARY KEY AUTOINCREMENT, captured_at TEXT NOT NULL, severity TEXT NOT NULL, session_key TEXT NOT NULL, episode_json TEXT NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now().UTC().Add(-time.Minute)
-	key := fmt.Sprintf("100:%d", start.UnixNano())
-	if _, err = db.Exec(`INSERT INTO resource_episodes(captured_at,severity,session_key,episode_json) VALUES (?,?,?,?)`, time.Now().Format(time.RFC3339Nano), "warning", key, `{}`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	st, err := Open(path, "")
+func TestEpisodeExactFamily(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "e.db"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	start := time.Now().UTC().Add(-time.Minute)
+	key := fmt.Sprintf("100:%d", start.UnixNano())
+	if _, err = st.db.Exec(`INSERT INTO resource_episodes(captured_at,severity,session_key,episode_json) VALUES (?,?,?,?)`, time.Now().Format(time.RFC3339Nano), "warning", key, `{}`); err != nil {
+		t.Fatal(err)
+	}
 	st.UpsertSession(model.Session{ID: "s1", RootPID: 100, RootStartedAt: start.Format(time.RFC3339Nano), StartedAt: start, LastSeenAt: start})
 	var storedID sql.NullString
 	if err := st.db.QueryRow(`SELECT session_id FROM resource_episodes WHERE session_key=?`, key).Scan(&storedID); err != nil {
 		t.Fatal(err)
 	}
 	if storedID.Valid {
-		t.Fatalf("migration invented attribution: %+v", storedID)
+		t.Fatalf("a later session changed stored attribution: %+v", storedID)
 	}
 	if got := st.SessionIDForFamilyKey(key); got != "s1" {
-		t.Fatalf("exact legacy key resolved to %q", got)
+		t.Fatalf("exact family key resolved to %q", got)
 	}
 	for _, wrong := range []string{"100:0", fmt.Sprintf("100:%d", start.Add(time.Nanosecond).UnixNano()), fmt.Sprintf("101:%d", start.UnixNano()), "100:bad"} {
 		if got := st.SessionIDForFamilyKey(wrong); got != "" {
-			t.Fatalf("wrong legacy key %q resolved to %q", wrong, got)
+			t.Fatalf("wrong family key %q resolved to %q", wrong, got)
 		}
 	}
 }

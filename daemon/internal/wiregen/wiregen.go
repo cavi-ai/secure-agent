@@ -92,7 +92,6 @@ func WireTypes() []any {
 		api.AgentChat{},
 		model.SysAgentMessage{},
 		model.SysAgentLocalCommand{},
-		model.SysAgentProposal{},
 		model.SysAgentPlan{},
 		model.SysAgentRun{},
 		sysagent.AgentStatus{},

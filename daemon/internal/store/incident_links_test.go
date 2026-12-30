@@ -49,33 +49,3 @@ func TestIncidentLinksOutlastTheFlagIDsCap(t *testing.T) {
 		t.Fatalf("links after delete = %d (%v)", links, err)
 	}
 }
-
-// A database from before the link table is linked from its incidents when
-// it is opened.
-func TestIncidentLinksBackfillFromExistingIncidents(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "e.db")
-	s, err := Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.PutIncident(model.IncidentReport{ID: "inc-1", FlagID: "f-0", Timestamp: time.Now().UTC()}); err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{
-		`DROP TRIGGER incident_flags_insert`, `DROP TRIGGER incident_flags_update`, `DROP TRIGGER incident_flags_delete`, `DROP TABLE incident_flags`,
-		`UPDATE incidents SET flag_ids='["f-0","f-7"]' WHERE id='inc-1'`,
-	} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	s.Close()
-	s, err = Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if id, found, err := s.IncidentIDForFlag("f-7"); err != nil || !found || id != "inc-1" {
-		t.Fatalf("backfilled link: %q %v %v", id, found, err)
-	}
-}

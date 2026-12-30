@@ -479,24 +479,9 @@ function createAgentPanel(runtime) {
     }
   }
 
-  async function saveAgentProposal(messageId) {
-    try {
-      const res = await agentFetch('/agent/plans', { method: 'POST', body: { message_id: messageId } });
-      runtime.showToast(`Saved as plan #${res.plan.id}`, 'success');
-      loadAgent(['chat', 'plans']);
-    } catch (err) {
-      runtime.showToast('Not saved: ' + (err.message || err), 'danger');
-    }
-  }
-
-  // dispatchAgent confirms, then (for a reply's proposal) saves it as a
-  // plan, then dispatches it.
-  async function dispatchAgent({ planId, messageId, mode }) {
-    let plan = planId ? (agentState.plans || []).find(p => p.id === planId) : null;
-    if (!plan && messageId) {
-      const m = ((agentState.chat && agentState.chat.messages) || []).find(x => x.id === messageId);
-      plan = m && m.proposal ? { ...m.proposal } : null;
-    }
+  // dispatchAgent confirms, then dispatches a saved plan.
+  async function dispatchAgent({ planId, mode }) {
+    const plan = (agentState.plans || []).find(p => p.id === planId);
     if (!plan) return;
     const ok = await runtime.confirm(agentDispatchMessage(plan, mode, agentState.status), {
       title: mode === 'terminal' ? 'Open in terminal' : 'Run headless',
@@ -505,10 +490,6 @@ function createAgentPanel(runtime) {
     });
     if (!ok) return;
     try {
-      if (!planId) {
-        const saved = await agentFetch('/agent/plans', { method: 'POST', body: { message_id: messageId } });
-        planId = saved.plan.id;
-      }
       const res = await agentFetch('/agent/dispatch', { method: 'POST', body: { plan_id: planId, mode } });
       const run = (res && res.run) || {};
       const label = agentHarnessLabel(agentState.status, run.harness);
@@ -657,7 +638,6 @@ function createAgentPanel(runtime) {
     escalateAnalysis,
     saveRecommendation: saveAgentRecommendation,
     dismissRecommendation: dismissAgentRecommendation,
-    saveProposal: saveAgentProposal,
     dispatch: dispatchAgent,
     deletePlan: deleteAgentPlan,
     clearChat: clearAgentChat,

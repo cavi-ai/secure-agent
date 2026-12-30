@@ -66,7 +66,6 @@ final class ESAutopilotTests: XCTestCase {
             (.needsGrant, false, false, [.fullDiskAccess], .none),
             (.needsRegrant, false, false, [], .open(.fullDiskAccess)),
             (.needsRegrant, false, false, [.loginItems, .fullDiskAccess], .none),
-            (.legacyInstalled, false, false, [], .none),
             (.wrongLocation, false, false, [], .none),
             (.notFound, false, false, [], .none),
             (.active, false, false, [], .none),
@@ -102,8 +101,6 @@ final class ESAutopilotTests: XCTestCase {
     }
 
     @MainActor func testRemoveSetsUserDisabledAndSuppressesRegistration() throws {
-        try XCTSkipIf(FileManager.default.fileExists(atPath: SetupManager.legacyESPlistPath),
-                      "an old helper on this Mac makes the stage legacyInstalled")
         let service = FakeESService()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "ESAutopilotTests.\(UUID().uuidString)"))
         var opened: [ESSettingsPane] = []
@@ -135,8 +132,6 @@ final class ESAutopilotTests: XCTestCase {
     }
 
     @MainActor func testFailedRegistrationIsRecordedAndNotRetriedThisLaunch() throws {
-        try XCTSkipIf(FileManager.default.fileExists(atPath: SetupManager.legacyESPlistPath),
-                      "an old helper on this Mac makes the stage legacyInstalled")
         let service = FakeESService()
         service.registerError = NSError(domain: "SMAppServiceErrorDomain", code: 1,
                                         userInfo: [NSLocalizedDescriptionKey: "Operation not permitted"])
@@ -187,8 +182,6 @@ final class ESAutopilotTests: XCTestCase {
     /// that way: the repair keeps re-registering while the job stays missing,
     /// up to its bound, and leaves a loaded job alone.
     @MainActor func testRefreshReregistersAMissingJobUntilLaunchdHoldsIt() async throws {
-        try XCTSkipIf(FileManager.default.fileExists(atPath: SetupManager.legacyESPlistPath),
-                      "an old helper on this Mac makes the stage legacyInstalled")
         let service = FakeESService()
         service.status = .enabled
         service.registerStatus = .enabled
@@ -228,8 +221,6 @@ final class ESAutopilotTests: XCTestCase {
     }
 
     @MainActor func testRefreshReregistersAJobLaunchdRefusesOncePerLaunch() async throws {
-        try XCTSkipIf(FileManager.default.fileExists(atPath: SetupManager.legacyESPlistPath),
-                      "an old helper on this Mac makes the stage legacyInstalled")
         let service = FakeESService()
         service.status = .enabled
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "ESAutopilotTests.\(UUID().uuidString)"))
@@ -274,8 +265,6 @@ final class ESAutopilotTests: XCTestCase {
     }
 
     @MainActor func testRefreshLeavesARunningJobAlone() async throws {
-        try XCTSkipIf(FileManager.default.fileExists(atPath: SetupManager.legacyESPlistPath),
-                      "an old helper on this Mac makes the stage legacyInstalled")
         let service = FakeESService()
         service.status = .enabled
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "ESAutopilotTests.\(UUID().uuidString)"))
@@ -294,8 +283,6 @@ final class ESAutopilotTests: XCTestCase {
     /// A running collector older than the helper on disk is restarted once:
     /// macOS refuses it file events whatever Full Disk Access says.
     @MainActor func testRefreshRestartsARunningJobOlderThanItsHelperOncePerLaunch() async throws {
-        try XCTSkipIf(FileManager.default.fileExists(atPath: SetupManager.legacyESPlistPath),
-                      "an old helper on this Mac makes the stage legacyInstalled")
         let service = FakeESService()
         service.status = .enabled
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "ESAutopilotTests.\(UUID().uuidString)"))

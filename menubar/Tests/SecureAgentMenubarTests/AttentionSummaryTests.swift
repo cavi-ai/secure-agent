@@ -16,14 +16,14 @@ final class AttentionSummaryTests: XCTestCase {
         XCTAssertEqual(buckets[0].title, "Waiting for your decision")
     }
 
-    func testLegacyAndMalformedOptionalSummaryPreserveTheHeadline() throws {
+    func testMissingAndMalformedOptionalSummaryPreserveTheHeadline() throws {
         for raw in [payload.replacingOccurrences(of: "\"version\":1", with: "\"version\":2"), payload.replacingOccurrences(of: "\"count\":1", with: "\"count\":9"), payload.replacingOccurrences(of: "\"count\":1", with: "\"count\":\"invalid\"")] {
             let p = try JSONDecoder().decode(PostureModel.self, from: Data(raw.utf8))
             XCTAssertNil(p.validatedAttentionSummary)
             XCTAssertEqual(p.needsYou, 1)
             XCTAssertEqual(p.summary, "Pending request")
         }
-        let old = PostureModel(state: "attention", needsYou: 1, summary: "Legacy", connected: true)
+        let old = PostureModel(state: "attention", needsYou: 1, summary: "Plain", connected: true)
         XCTAssertNil(old.validatedAttentionSummary)
     }
 

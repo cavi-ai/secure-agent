@@ -433,7 +433,7 @@ func TestDecisionScopeListServesApplicability(t *testing.T) {
 	}
 }
 
-func TestLegacyApprovalUnchanged(t *testing.T) {
+func TestRuleWideApprovalUnchanged(t *testing.T) {
 	a, _ := scopedGuardAPI(t)
 	p, done := enqueueScopeGuard(t, a, "session")
 	w := resolveScopeGuard(a, p, "always")
@@ -448,7 +448,7 @@ func TestLegacyApprovalUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	if d.Verdict != "allow" || d.Reason != "cached" {
-		t.Fatalf("legacy approval changed: %+v", d)
+		t.Fatalf("rule-wide approval changed: %+v", d)
 	}
 }
 

@@ -28,7 +28,7 @@ test('Earlier and Newer commit only successful navigation and retain a frozen ti
   assert.equal(state.cursor, ''); assert.equal(state.trail.length, 0);
 });
 
-test('legacy arrays remain readable without claiming paging support', () => {
+test('plain arrays remain readable without claiming paging support', () => {
   const state = c.createEventHistoryPage();
   const rows = [{ session_id: 'ended' }];
   assert.equal(c.acceptEventHistoryPage(state, rows), rows);

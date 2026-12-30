@@ -26,7 +26,7 @@ Home links to the exact queued request or evidence and to monitoring details.
 The menu bar shows the same category counts. Failed refreshes label retained
 observations as last known, including critical headlines. Category links wait
 for fresh telemetry; the retained queue and its evidence remain available.
-Older or incompatible summaries leave the existing queue and headline intact.
+Missing or invalid summaries leave the existing queue and headline intact.
 
 The web console shows active AI agent process trees, secret-exposure incident reports, correlated security flags, and proxy payload inspection streams. Its **Attention** view groups resource approvals, blocked guard requests, critical findings and incidents, and uninspected egress by complete session, with workspace, memory, CPU, process count, and scoped actions in one queue.
 
@@ -79,7 +79,7 @@ Secure Agent parses agent-semantic trace events (tool calls, model calls, turns)
 
 **Export recorded session history.** Session reports include the latest saved review decisions, the evidence revisions they apply to, residual risk, and intervention/remediation results. Missing source history and export limits are explicit. Copying a partial report shows a warning; an export does not establish task completion or current permission.
 
-The CLI accepts a full session ID or a unique prefix of at least six characters. Prefix lookup searches all retained sessions, including older ended sessions. Ambiguous prefixes show candidates and require a longer prefix or full ID. With an older daemon that lacks prefix lookup, use the full ID or update the daemon.
+The CLI accepts a full session ID or a unique prefix of at least six characters. Prefix lookup searches all retained sessions, including older ended sessions. Ambiguous prefixes show candidates and require a longer prefix or full ID.
 
 **See decisions and results in the session.** The Results view keeps saved reviews, process-control receipts, and reported incident actions together. Applied controls, later observations, and unverified external actions remain distinct. Source failures retain the last known receipts with a retry message; bounded and expired history stay visible as limits.
 
@@ -95,7 +95,7 @@ With JSON, this option returns `schema_version: 1`, `follow_up`, and `permission
 
 **Inspect hook findings and history.** Current session status and the Hooks view show repeated execution errors with a repair action, plus evidence-qualified advisories for repeated blocks, slow foreground callbacks and substantial context contributions. Findings require stable handler identity and the relevant measurements from a connected host. Live-session repair findings appear in Attention. History keeps errors separate from cancellations, distinguishes unknown measurements from zero, and shows cumulative runtime. Hook output text is never stored. An empty history does not establish that no hooks ran. See [hook history and host forwarding](HOOKS.md).
 
-**Inspect the permissions from a decision.** View permissions in Results opens only the scope IDs saved with that decision, with their exact resources, recipients, expiry, and revocation records. Missing records have unknown status; failed refreshes retain labeled last-known data and disable revocation. Revocation requires confirmation and a matching saved response. It does not undo past access or remaining exposure, and other permissions or legacy policies may still allow access. Back returns to the same session result.
+**Inspect the permissions from a decision.** View permissions in Results opens only the scope IDs saved with that decision, with their exact resources, recipients, expiry, and revocation records. Missing records have unknown status; failed refreshes retain labeled last-known data and disable revocation. Revocation requires confirmation and a matching saved response. It does not undo past access or remaining exposure, and other permissions or standing policies may still allow access. Back returns to the same session result.
 
 **Review saved permissions for a workspace.** In Protection → Rules & permissions, use **Saved permissions** to choose an exact recorded workspace and status. Records without workspace identity have their own option. Session and timed permissions, unknown status, expired records, and revoked records remain distinguishable. The last successful read is shown; failed refreshes retain labeled records and disable revocation. These records do not establish current access. **Inspect session** opens a record's associated session when its identity is recorded. **Revoke** confirms one permission; other permissions and policies may still apply. Broader policies and expectations remain visible below and are not filtered by workspace.
 
@@ -246,7 +246,7 @@ A passing check prints the number of entries and the head hash, and exits 0. An 
 - If `jsonl_path` in your configuration points to another file, pass that file with `--path`.
 - A log that lost its newest records, or was rewritten from the start, still passes. To detect that, store the head hash somewhere else and compare it with `--expected-head`. Every new finding changes the head, so compare a copy or the rotated file.
 - The log rotates to `events.jsonl.1` at 8 MiB. Each file starts its own chain.
-- Logs from version 1.8.0 and earlier have no hashes. The daemon keeps such a log, or one that fails the check, as `events.jsonl.unverified-*` when it starts.
+- The daemon keeps a log without hashes, or one that fails the check, as `events.jsonl.unverified-*` when it starts.
 
 ### Share team policy
 

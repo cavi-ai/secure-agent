@@ -18,13 +18,13 @@ class ModelFilterPackagingTests(unittest.TestCase):
         team, bundle = "ABCDEFGHIJ", "com.cavi-ai.secure-agent"
         template = {PROFILES.CAPABILITY: ["content-filter-provider-systemextension"]}
         profile = {
-            "TeamIdentifier": [team], "ApplicationIdentifierPrefix": ["LEGACYPREF"],
+            "TeamIdentifier": [team], "ApplicationIdentifierPrefix": ["APPPREFIX1"],
             "ExpirationDate": datetime.now(timezone.utc) + timedelta(days=1),
-            "Entitlements": {PROFILES.TEAM_ID: team, PROFILES.APP_ID: "LEGACYPREF." + bundle,
+            "Entitlements": {PROFILES.TEAM_ID: team, PROFILES.APP_ID: "APPPREFIX1." + bundle,
                              PROFILES.CAPABILITY: template[PROFILES.CAPABILITY]},
         }
         prepared = PROFILES.entitlements(profile, template, team, bundle)
-        self.assertEqual(prepared[PROFILES.APP_ID], "LEGACYPREF." + bundle)
+        self.assertEqual(prepared[PROFILES.APP_ID], "APPPREFIX1." + bundle)
         self.assertEqual(prepared[PROFILES.TEAM_ID], team)
         for field, value in (("TeamIdentifier", ["OTHERTEAM0"]),
                              ("ExpirationDate", datetime(2000, 1, 1)),

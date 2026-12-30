@@ -412,7 +412,7 @@ async function drawerOpenFlagDetail(s, id, { back } = {}) {
     // served actions must still be available to the click handler now.
     flag.cache(f);
     const subject = 'flag:' + f.id;
-    const evidence = (f.evidence || []).map(ev => html`<li>${typeof ev === 'string' ? ev : ev.text || (ev.sub ? `${ev.label || ''} (${ev.sub})` : ev.label || '')}</li>`).join('');
+    const evidence = (f.evidence || []).map(ev => html`<li>${ev.text || (ev.sub ? `${ev.label || ''} (${ev.sub})` : ev.label || '')}</li>`).join('');
     const advisor = f.advisor ? html`<p><b>Advisor:</b> ${f.advisor.assessment || 'unrated'} · ${f.advisor.rationale || ''}</p>` : '';
     const reading = explainLines(f);
     title.textContent = f.title || ruleTitle(f.rule);

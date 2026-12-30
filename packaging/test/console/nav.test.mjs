@@ -44,7 +44,7 @@ test('record handoffs strip the credential and round-trip exact context on reloa
   assert.equal(isConsoleRoute(hash), true);
 });
 
-test('legacy tab and file handoffs remain scoped to the console', () => {
+test('tab and file handoffs remain scoped to the console', () => {
   for (const route of ['egress', 'findings', 'sessions/events']) {
     assert.equal(ctx.consoleContextFromHash('#ct=fixture&tab=' + encodeURIComponent(route)).route, route);
   }
@@ -65,7 +65,7 @@ test('every old tab id resolves to its new tab[/sub]', () => {
   assert.equal(resolveConsoleRoute('overview').focus, '');
 });
 
-test('System routes preserve Resources, Worktrees and Clutter legacy destinations', () => {
+test('System routes preserve Resources, Worktrees and Clutter destinations', () => {
   assert.deepEqual([...vm.runInContext('CONSOLE_TABS', ctx)], ['home', 'sessions', 'monitoring', 'protection', 'models', 'system', 'agent']);
   assert.deepEqual([...vm.runInContext('SESSIONS_SUBS', ctx)], ['board', 'processes', 'events']);
   assert.deepEqual([...vm.runInContext('SYSTEM_SUBS', ctx)], ['resources', 'worktrees', 'clutter']);
@@ -135,16 +135,16 @@ test('policy lists: rows escaped, empty states say what fills them, loading and 
   const scoped = policyListHTML('mute', [{ rule: 'keychain-access', host: '*', agent: 'co<dex' }, { rule: 'keychain-access', host: '*' }], {});
   assert.ok(scoped.includes('all hosts · co&lt;dex') && scoped.includes('all hosts · all agents'), 'a scoped mute names its agent; an unscoped one says all agents');
   assert.ok(policyListHTML('path', [], {}).includes('No file exceptions yet.'));
-  assert.ok(policyListHTML('guard', [], {}).includes('No legacy guard decisions.'));
+  assert.ok(policyListHTML('guard', [], {}).includes('No standing guard decisions.'));
   assert.ok(policyListHTML('mute', [], {}).includes('No muted flag classes.'));
   assert.ok(policyListHTML('expected', [], {}).includes('No expected secret reads.'));
   const expected = policyListHTML('expected', [
     { key: 'claude|gh|/u/.config/gh/hosts.yml|<GitHub>', agent: 'claude', reader: 'gh', path: '/u/.config/gh/hosts.yml', dest: '<GitHub>', hits: 3, created_at: '2026-09-25T10:00:00Z' },
     { key: 'k2', agent: 'codex', reader: 'tool', path: '/u/.env', dest: 'x.com', created_at: '2026-09-25T11:00:00Z' }], {});
   assert.ok(expected.includes('<b>gh</b> reads <code>/u/.config/gh/hosts.yml</code>, then reaches <b>&lt;GitHub&gt;</b>'));
-  assert.ok(expected.includes('claude · legacy policy · no expiry · Legacy provider exception is inactive; review an exact host') && expected.includes('2026-09-25'));
+  assert.ok(expected.includes('claude · standing policy · no expiry · 3 since the daemon started') && expected.includes('2026-09-25'));
   assert.ok(expected.includes('data-action="forget-expected" data-key="claude|gh|/u/.config/gh/hosts.yml|&lt;GitHub&gt;"'));
-  assert.ok(expected.includes('<b>an agent tool</b> reads') && expected.includes('codex · legacy policy · no expiry · 0 since the daemon started'));
+  assert.ok(expected.includes('<b>an agent tool</b> reads') && expected.includes('codex · standing policy · no expiry · 0 since the daemon started'));
   assert.ok(policyListHTML('guard', null, {}).includes('Loading'));
   assert.ok(policyListHTML('guard', null, { error: 'boom <x>' }).includes('boom &lt;x&gt;'));
 });

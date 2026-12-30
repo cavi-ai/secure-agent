@@ -62,8 +62,8 @@ func TestPayloadAssessmentRejectsUnsupportedProof(t *testing.T) {
 			t.Fatalf("invalid proof credited: %+v -> %+v", tc, got)
 		}
 	}
-	f := model.Flag{Rule: "proxy-secret-leak", Evidence: model.EvidenceFromStrings("fingerprint payload matched; blocked")}
+	f := model.Flag{Rule: "proxy-secret-leak", Evidence: []model.EvidenceItem{{Kind: "violation", Sub: "payload inspection", Label: "fingerprint payload matched; blocked"}}}
 	if got := servedAssessment(t, a, f); got["control"] != "unknown" {
-		t.Fatalf("legacy prose credited: %+v", got)
+		t.Fatalf("prose credited: %+v", got)
 	}
 }

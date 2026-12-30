@@ -162,7 +162,7 @@ function sessionPermissionsHTML(receipt, state) {
     <h4>Permissions from this decision</h4>
     <p>${receipt.sessionID ? `Session ${receipt.sessionID}` : 'Session unavailable'} · ${receipt.kind === 'guard' ? 'Guard decision' : `decision for revision ${receipt.revision}`}<br>Recorded ${receipt.at || 'time unavailable'}</p>
     <p>The daemon rechecks live session and identity before applying a saved scope. These records do not establish that a request is currently allowed.</p>
-    <p>Other permissions and legacy policies may still allow matching access. Revocation does not undo past access.</p>
+    <p>Other permissions and standing policies may still allow matching access. Revocation does not undo past access.</p>
     ${st.readAt ? raw(html`<p>Read at ${raw(localTimestampHTML(st.readAt))}</p>`) : ''}
     <p role="status">${notice}${st.mutationError ? ' Revocation confirmation unavailable. Refresh before retrying.' : ''}${st.busy ? ' Revocation awaiting confirmation or save.' : ''}</p>${refresh}
   </header>`;

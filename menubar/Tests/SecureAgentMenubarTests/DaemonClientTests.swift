@@ -88,7 +88,7 @@ final class DaemonClientTests: XCTestCase {
 
     func testAcknowledgedCopyPreservesIdentity() {
         let f = FlagModel(id: "x", rule: "keychain-access", severity: 1, ts: "t", pid: 9,
-                          agent: "codex", evidence: [.legacy("e")], sessionId: "s1",
+                          agent: "codex", evidence: [EvidenceItemModel(kind: "violation", label: "e")], sessionId: "s1",
                           workspace: "/Users/dev/app")
         let a = f.acknowledgedCopy()
         XCTAssertEqual(a.acknowledged, true)
@@ -122,7 +122,7 @@ final class DaemonClientTests: XCTestCase {
                 "ts": "2026-08-12T18:00:00Z",
                 "pid": 500,
                 "agent": "grok-build",
-                "evidence": ["grok-build (pid 500) read .env"]
+                "evidence": [{"kind": "read", "label": ".env", "text": "grok-build (pid 500) read .env"}]
             }
         ]
         """.data(using: .utf8)!
@@ -299,7 +299,7 @@ final class DaemonClientTests: XCTestCase {
         // Lock-screen banners must not carry paths/hostnames from evidence.
         let flag = FlagModel(id: "1", rule: "proxy-secret-leak", severity: 3, ts: "", pid: 1,
                              agent: "claude",
-                             evidence: [.legacy("anthropic-key detected in request body to logs.example.com")])
+                             evidence: [EvidenceItemModel(kind: "violation", label: "anthropic-key detected in request body to logs.example.com")])
         let body = NotificationManager.redactedBody(for: flag)
         XCTAssertFalse(body.contains("logs.example.com"))
         XCTAssertFalse(body.contains("anthropic-key"))

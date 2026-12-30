@@ -142,7 +142,7 @@ def run_agent(page):
         ),
     )
     check(
-        'agent: message text, proposal tasks, plan titles and run output render escaped',
+        'agent: message text, plan titles and run output render escaped',
         (
             '<img src=x' not in ag
             and '&lt;img src=x onerror=alert(1)&gt;' in ag
@@ -165,13 +165,6 @@ def run_agent(page):
         (
             'agent-plan-reason">OpenClaw is not installed where the daemon can find it (openclaw)</div>' in ag
             and dom_query(ag).has(None, {'data-plan': '2', 'data-mode': 'headless', 'disabled': ''})
-        ),
-    )
-    check(
-        'agent: a proposal offers Save plan and dispatch; a saved one names its plan',
-        (
-            'data-action="agent-save-proposal" data-message="2">Save plan</button>' in ag
-            and 'Saved as plan #2' in ag
         ),
     )
     check(
@@ -256,15 +249,6 @@ def run_agent(page):
             and 'Credentials now live in the keychain.' in agd
             and len(dom_query(agd).find_all(None, {'class': 'agent-run', 'data-run': None})) == 3
             and 'badge badge-ok">done</span>' in agd.split('id="agent-runs"', 1)[1]
-        ),
-    )
-    check(
-        'agent: Save plan on a proposal saves it and the reply names the plan',
-        (
-            'POST /agent/plans' in reqs
-            and len(dom_query(agd).find_all(None, {'class': 'agent-plan', 'data-plan': None})) == 3
-            and agd.count('Saved as plan #') == 2
-            and not dom_query(agd).has(None, {'data-action': 'agent-save-proposal'})
         ),
     )
 

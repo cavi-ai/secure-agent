@@ -72,12 +72,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificat
     }
 
     private func finishLaunching() {
-        // Self-heal any legacy KeepAlive LaunchAgent, then run the daemon as a
-        // child of this app so it lives and dies with the visible menu bar icon.
-        // The migration's launchctl call runs off the main thread; the daemon
-        // starts once it is done.
+        // Run the daemon as a child of this app so it lives and dies with the
+        // visible menu bar icon.
         daemonStartTask = Task { @MainActor in
-            await SetupManager.shared.migrateLegacyLaunchAgent()
             guard !Task.isCancelled else { return }
             SetupManager.shared.migrateTelemetryChoice()
             DaemonSupervisor.shared.start()

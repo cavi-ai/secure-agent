@@ -2,7 +2,6 @@ package store
 
 import (
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -63,33 +62,5 @@ func TestFlagEvidenceKeepsNewestInstant(t *testing.T) {
 				t.Fatalf("retained flag after reopen: flags=%+v err=%v", got, err)
 			}
 		})
-	}
-}
-
-func TestFlagEvidenceMigratesTimeIndex(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "e.db")
-	s, err := Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if _, err := s.db.Exec("DROP INDEX IF EXISTS idx_flags_instant_time; CREATE INDEX IF NOT EXISTS idx_flags_time ON flags(datetime(ts), ts)"); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err = Open(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var legacy int
-	if err := s.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_flags_time'").Scan(&legacy); err != nil || legacy != 0 {
-		t.Fatalf("obsolete index retained: count=%d err=%v", legacy, err)
-	}
-	q, args := flagQuery(FlagFilter{Limit: 1})
-	for _, plan := range []string{queryPlan(t, s, trimFlagsSQL, 1), queryPlan(t, s, q, args...)} {
-		if !strings.Contains(plan, "idx_flags_instant_time") || strings.Contains(plan, "TEMP B-TREE") {
-			t.Fatalf("flag query sorts instead of using instant index: %s", plan)
-		}
 	}
 }

@@ -40,25 +40,12 @@ var incidentLinkSchema = []string{
 	END`,
 }
 
-// createIncidentLinks creates the link table and its triggers and fills it
-// from existing incidents when it is empty (a database from before it).
+// createIncidentLinks creates the link table and its triggers.
 func createIncidentLinks(tx *sql.Tx) error {
 	for _, q := range incidentLinkSchema {
 		if _, err := tx.Exec(q); err != nil {
 			return fmt.Errorf("create incident links: %w", err)
 		}
-	}
-	var linked int
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM incident_flags)`).Scan(&linked); err != nil {
-		return fmt.Errorf("inspect incident links: %w", err)
-	}
-	if linked == 1 {
-		return nil
-	}
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO incident_flags(flag_id, incident_id)
-		SELECT flag_id, id FROM incidents WHERE COALESCE(flag_id,'') != ''
-		UNION SELECT je.value, i.id FROM incidents i, json_each(` + incidentFlagIDsArray("i.flag_ids") + `) je WHERE je.type = 'text'`); err != nil {
-		return fmt.Errorf("backfill incident links: %w", err)
 	}
 	return nil
 }

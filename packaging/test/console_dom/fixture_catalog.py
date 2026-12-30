@@ -3,7 +3,7 @@ import payload_cases
 from case_types import Fixture
 
 def scenario_payload(scenarios, now_ms=None):
-    """Named legacy probes use the same payload constructors as catalog cases."""
+    """Named probes use the same payload constructors as catalog cases."""
     names = set(scenarios)
     builders = []
     if names & {"attentionactionfocus", "attentionactionmanual"}:

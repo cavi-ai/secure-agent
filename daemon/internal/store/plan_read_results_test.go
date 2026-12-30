@@ -58,20 +58,20 @@ func TestCheckedPlanReadMissingUnavailableAndCompatibility(t *testing.T) {
 	}
 	for _, at := range []time.Time{time.Time{}, time.Now().In(time.FixedZone("offset", 5*60*60))} {
 		p := model.AdvisorPlan{Summary: "supported", CreatedAt: at}
-		if err := s.PutAdvisorPlan("legacy", p); err != nil {
+		if err := s.PutAdvisorPlan("sparse", p); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.db.Exec("UPDATE advisor_plans SET plan_json=json_set(plan_json,'$.future_field','supported')"); err != nil {
 			t.Fatal(err)
 		}
-		if got, found, err := s.AdvisorPlanResultFor("legacy"); err != nil || !found || !got.CreatedAt.Equal(at) {
+		if got, found, err := s.AdvisorPlanResultFor("sparse"); err != nil || !found || !got.CreatedAt.Equal(at) {
 			t.Errorf("valid zero/offset timestamp rejected: %+v %v %v", got, found, err)
 		}
 		if _, err := s.db.Exec("UPDATE advisor_plans SET created_at=NULL"); err != nil {
 			t.Fatal(err)
 		}
-		if got, found, err := s.AdvisorPlanResultFor("legacy"); err != nil || !found || got.Summary != p.Summary {
-			t.Errorf("nullable legacy index timestamp rejected: %+v %v %v", got, found, err)
+		if got, found, err := s.AdvisorPlanResultFor("sparse"); err != nil || !found || got.Summary != p.Summary {
+			t.Errorf("nullable index timestamp rejected: %+v %v %v", got, found, err)
 		}
 	}
 }

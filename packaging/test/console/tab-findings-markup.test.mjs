@@ -30,7 +30,7 @@ function load(SA = {}, ids = []) {
     markButtonsHTML: () => '<i>marks</i>',
     assessmentActions: actions => actions || [],
     actionItems: (acts, _extra, attrs, label) => acts.map(a => ({ label: label(a), attrs: attrs(a) })),
-    assessmentDisplay: (a, legacy) => (a ? { state: 'warning', text: 'Assessed' } : { state: 'warning', ...legacy }),
+    assessmentDisplay: (a, fallback) => (a ? { state: 'warning', text: 'Assessed' } : { state: 'warning', ...fallback }),
     actionBarHTML: items => items.filter(Boolean).map(i => `<a ${i.attrs}>${ctx.escapeHTML(i.label)}</a>`).join(''),
     patternProcessesText: () => H,
     sessionShort: s => s,
@@ -100,14 +100,14 @@ test('findings markup: monitoring coverage', () => {
 
 test('findings markup: unexplained flag body', () => {
   const h = load();
-  const f = { id: H, rule: 'keychain-access', agent: H, pid: 7, session_id: H, evidence: [H, { text: H }, { label: H, sub: H }, { label: H }], advisor: { assessment: H, rationale: H } };
+  const f = { id: H, rule: 'keychain-access', agent: H, pid: 7, session_id: H, evidence: [{ text: H }, { label: H, sub: H }, { label: H }], advisor: { assessment: H, rationale: H } };
   assert.equal(h.ctx.flagBodyHTML(f, { now: 0, advisor: { offline: false, error: '' }, SA: {} }),
     `<div class="row-body" data-flag-id="${E}"><p class="body-lead">Apps read the keychain to load their own credentials; this is usually routine.</p>`
     + `<p class="body-note"><span class="advisor-chip adv-${E}" title="${E}">advisor: ${E}</span></p>`
     + `<div class="body-actions"><a data-action="dismiss-flag" data-id="${E}">Dismiss</a><a data-action="retriage" data-id="${E}">Re-run advisor</a>`
     + `<a data-action="filter-session" data-session="${E}">View session in timeline</a><a data-action="mute-rule" data-rule="keychain-access" data-agent="${E}">Dismiss this flag class</a>`
     + `<a data-action="kill" data-pid="7">Kill ${E}</a></div>`
-    + `<details class="body-evidence"><summary>Evidence</summary>${chain}<div class="flag-evidence"><div>${E}</div><div>${E}</div><div>${E} (${E})</div><div>${E}</div></div></details></div>`);
+    + `<details class="body-evidence"><summary>Evidence</summary>${chain}<div class="flag-evidence"><div>${E}</div><div>${E} (${E})</div><div>${E}</div></div></details></div>`);
 });
 
 test('findings markup: explained flag body and facts', () => {

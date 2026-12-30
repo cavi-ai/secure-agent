@@ -492,13 +492,10 @@
   data['/agent/skills'] = data['/agent/status'].skills.map(k => ({ ...k, keywords: [k.id], body: 'Rules\n- ' + k.id + ' body ' + AGENT_XSS }));
   data['/agent/recommendations'] = [];
   data['/agent/chat'] = { chatting: false, messages: [
-    { id: 1, ts: iso(600000), role: 'user', content: 'Set up SSH commit signing ' + AGENT_XSS, harness: 'codex', workdir: '/Users/dev/workspace/api-service' },
-    { id: 2, ts: iso(590000), role: 'assistant', content: 'Signing needs your passphrase, so this runs in a terminal.', skills: ['signing', 'ssh'],
-      proposal: { title: 'Sign commits with SSH', harness: 'codex', mode: 'terminal', workdir: '/Users/dev/workspace/api-service',
-        task: 'Configure SSH commit signing ' + AGENT_XSS, steps: ['git config --global gpg.format ssh', 'gh ssh-key add --type signing'], skills: ['signing'] } },
-    { id: 3, ts: iso(300000), role: 'user', content: 'Log OpenClaw into my provider', harness: 'openclaw', workdir: '' },
-    { id: 4, ts: iso(290000), role: 'assistant', content: 'OpenClaw is not installed, so I saved this for later.', skills: ['openclaw'], plan_id: 2,
-      proposal: { title: 'OpenClaw provider login', harness: 'openclaw', mode: 'terminal', workdir: '/Users/dev', task: 'openclaw models auth login --provider x', steps: [], skills: ['openclaw'] } },
+    { id: 1, ts: iso(600000), role: 'user', content: 'Set up SSH commit signing ' + AGENT_XSS, workdir: '/Users/dev/workspace/api-service' },
+    { id: 2, ts: iso(590000), role: 'assistant', content: 'Signing needs your passphrase, so this runs in a terminal.', skills: ['signing', 'ssh'] },
+    { id: 3, ts: iso(300000), role: 'user', content: 'Log OpenClaw into my provider', workdir: '' },
+    { id: 4, ts: iso(290000), role: 'assistant', content: 'OpenClaw is not installed, so I saved this for later.', skills: ['openclaw'] },
     { id: 5, ts: iso(200000), role: 'note', content: 'The local model did not answer: timeout. Your message is kept.' }
   ] };
   data['/agent/plans'] = [

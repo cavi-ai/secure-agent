@@ -71,7 +71,6 @@ func TestStaleReadFlagIDs(t *testing.T) {
 		{ID: "aws", Rule: "sensitive-read-then-connect", Evidence: read(homePath(t, ".aws/credentials"), "aws")},
 		{ID: "netrc", Rule: "sensitive-read-then-connect", Evidence: read(homePath(t, ".netrc"), "glob:~/.netrc")},
 		{ID: "other-rule", Rule: "keychain-access", Evidence: read(zshenv, "glob:"+zshenv)},
-		{ID: "legacy", Rule: "sensitive-read-then-connect", Evidence: model.EvidenceFromStrings("cursor read " + zshenv)},
 	}
 	got := StaleReadFlagIDs(flags, cl, cfg.CredentialOwners)
 	if len(got) != 2 || got[0] != "stale" || got[1] != "stale-settings" {
@@ -260,7 +259,7 @@ func TestStaleReadFlagIDsJudgesEveryRead(t *testing.T) {
 		flag("trust", nil, trust),
 		flag("trust+login", &model.FlagProcess{Exe: "/opt/homebrew/bin/codex"}, trust, login),
 		flag("login-by-cat", nil, loginByCat),
-		flag("login-legacy-cat", &model.FlagProcess{Exe: "/bin/cat"}, login),
+		flag("login-flag-cat", &model.FlagProcess{Exe: "/bin/cat"}, login),
 		flag("trust+aws", nil, trust, aws),
 		flag("aws+trust", nil, aws, trust),
 	}

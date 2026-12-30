@@ -17,7 +17,7 @@ func statusBody(t *testing.T, nodeID, hostname, posture string) []byte {
 	t.Helper()
 	b, err := json.Marshal(Envelope{
 		NodeID: nodeID, Kind: "status", TS: time.Now().UTC().Format(time.RFC3339Nano),
-		Version: "v1.2.3",
+		Version: "v1.2.3", Boot: "b", Seq: 1,
 		Payload: json.RawMessage(`{"hostname":"` + hostname + `","os":"darwin","arch":"arm64","agents":2,` +
 			`"posture_state":"` + posture + `","posture_summary":"summary for ` + posture + `","needs_you":1,` +
 			`"labels":{"env":"prod"}}`),
@@ -64,9 +64,23 @@ func TestStatusEnvelopeUpdatesPostureAndIdentity(t *testing.T) {
 	}
 }
 
+// sequenced stamps the node's next sequence in its boot, as a publisher does.
+func sequenced(s *Store, env Envelope) Envelope {
+	if env.Boot != "" {
+		return env
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	env.Boot, env.Seq = "b", 1
+	if rt := s.nodes[env.NodeID]; rt != nil && rt.state.BootID != "" {
+		env.Boot, env.Seq = rt.state.BootID, rt.maxSeq+1
+	}
+	return env
+}
+
 func mustAppend(t *testing.T, s *Store, env Envelope) {
 	t.Helper()
-	if err := s.Append(env); err != nil {
+	if err := s.Append(sequenced(s, env)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -105,8 +119,9 @@ func TestWindowedCountsAndSeverityHarvest(t *testing.T) {
 	// An event older than the window must not count: apply one directly with
 	// a stale receipt time.
 	old := time.Now().Add(-25 * time.Hour).UTC().Format(time.RFC3339Nano)
+	stale := sequenced(s, Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{"severity":3}`)})
 	s.mu.Lock()
-	s.apply(Envelope{NodeID: "n1", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{"severity":3}`)}, old)
+	s.apply(stale, old)
 	s.mu.Unlock()
 	if got := s.Rollup()[0]; got.Flags24h != 2 || got.CriticalFlags24h != 1 {
 		t.Fatalf("stale event leaked into window: %+v", got)
@@ -130,7 +145,7 @@ func TestGuardVerdictBreakdown(t *testing.T) {
 }
 
 // Cards sort by operator priority: critical posture first, then attention,
-// then stale, then all-clear, then legacy event-only nodes.
+// then stale, then all-clear, then nodes with no status yet.
 func TestRollupSortsByOperatorPriority(t *testing.T) {
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
@@ -139,12 +154,12 @@ func TestRollupSortsByOperatorPriority(t *testing.T) {
 			Payload: json.RawMessage(`{"hostname":"` + id + `","posture_state":"` + state + `"}`)}
 	}
 	mustAppend(t, s, status("z-clear", "all-clear"))
-	mustAppend(t, s, Envelope{NodeID: "a-legacy", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{}`)})
+	mustAppend(t, s, Envelope{NodeID: "a-no-status", Kind: "flag", Version: "v1", Payload: json.RawMessage(`{}`)})
 	mustAppend(t, s, status("m-critical", "critical"))
 	mustAppend(t, s, status("b-attention", "attention"))
 
 	got := s.Rollup()
-	want := []string{"m-critical", "b-attention", "z-clear", "a-legacy"}
+	want := []string{"m-critical", "b-attention", "z-clear", "a-no-status"}
 	if len(got) != len(want) {
 		t.Fatalf("rollup len = %d", len(got))
 	}
@@ -165,12 +180,11 @@ func TestLivenessThresholds(t *testing.T) {
 		st   *NodeState
 		want string
 	}{
-		{"heartbeat node fresh", mk(true, time.Minute), ""},
-		{"heartbeat node stale at 4m", mk(true, 4*time.Minute), "stale"},
-		{"heartbeat node gone at 11m", mk(true, 11*time.Minute), "gone"},
-		{"legacy node fine at 4m", mk(false, 4*time.Minute), ""},
-		{"legacy node stale at 11m", mk(false, 11*time.Minute), "stale"},
-		{"legacy node gone at 21m", mk(false, 21*time.Minute), "gone"},
+		{"fresh", mk(true, time.Minute), ""},
+		{"stale at 4m", mk(true, 4*time.Minute), "stale"},
+		{"gone at 11m", mk(true, 11*time.Minute), "gone"},
+		{"no status yet, stale at 4m", mk(false, 4*time.Minute), "stale"},
+		{"no status yet, gone at 11m", mk(false, 11*time.Minute), "gone"},
 	}
 	for _, c := range cases {
 		if got := livenessState(c.st, now); got != c.want {
@@ -286,11 +300,11 @@ func TestStatusCarriesBudget(t *testing.T) {
 	if st.Budget.Mode != "prompt" || !st.Budget.Enforced || st.Budget.OverBudget != 2 || st.Budget.Approval != 1 || st.Budget.Contained != 1 {
 		t.Fatalf("budget = %+v", st.Budget)
 	}
-	// A legacy node (no budget field) reads nil, not a zero struct.
-	mustAppend(t, s, Envelope{NodeID: "n2", Kind: "status", Payload: json.RawMessage(`{"hostname":"legacy"}`)})
+	// A status without a budget field reads nil, not a zero struct.
+	mustAppend(t, s, Envelope{NodeID: "n2", Kind: "status", Payload: json.RawMessage(`{"hostname":"plain"}`)})
 	for _, n := range s.Rollup() {
 		if n.NodeID == "n2" && n.Budget != nil {
-			t.Fatalf("legacy node budget = %+v, want nil", n.Budget)
+			t.Fatalf("budget = %+v, want nil", n.Budget)
 		}
 	}
 }

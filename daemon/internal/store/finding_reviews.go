@@ -760,7 +760,7 @@ func (s *Store) backfillFindingReviews() error {
 		}
 		if len(ids) == 0 {
 			s.mu.Lock()
-			_, syncErr := s.syncLegacyReviewsLocked(allIDs)
+			_, syncErr := s.syncAcknowledgedReviewsLocked(allIDs)
 			err := errors.Join(firstErr, syncErr)
 			s.noteWrite("finding reviews", err)
 			s.mu.Unlock()
@@ -944,9 +944,9 @@ func rebuildReviewEvidenceTx(tx *sql.Tx, r model.ReviewRecord) error {
 	return saveReview(tx, r)
 }
 
-// Legacy clients still acknowledge source flags. Reflect a legacy receipt
-// only when every current member is acknowledged and its projection matches.
-func (s *Store) syncLegacyReviewsLocked(ids []string) (wrote bool, firstErr error) {
+// Acknowledging source flags marks their review reviewed, only when every
+// current member is acknowledged and its projection matches.
+func (s *Store) syncAcknowledgedReviewsLocked(ids []string) (wrote bool, firstErr error) {
 	seen := make(map[string]bool)
 	for _, id := range ids {
 		var reviewID string
@@ -1024,13 +1024,13 @@ func (s *Store) syncReviewReceiptLocked(reviewID string) (bool, error) {
 	}
 	r.ReviewState = "reviewed"
 	r.ReviewedRevision = r.Revision
-	r.Decision = &model.ReviewDecisionReceipt{ID: r.ID, Revision: r.Revision, Action: "acknowledge", At: at, Source: "legacy-source-state"}
+	r.Decision = &model.ReviewDecisionReceipt{ID: r.ID, Revision: r.Revision, Action: "acknowledge", At: at, Source: "source-flag-state"}
 	if closed {
 		r.ReviewState = "closed_reported"
 		if undatedClosure {
 			r.Decision = nil
 		} else {
-			r.Decision = &model.ReviewDecisionReceipt{ID: r.ID, Revision: r.Revision, Action: "close_reported", At: closedAt, Source: "legacy-incident-status"}
+			r.Decision = &model.ReviewDecisionReceipt{ID: r.ID, Revision: r.Revision, Action: "close_reported", At: closedAt, Source: "incident-status"}
 		}
 	}
 	r.Assessment.ReviewState = r.ReviewState

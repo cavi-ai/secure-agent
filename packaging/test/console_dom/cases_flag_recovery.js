@@ -13,7 +13,7 @@
       data['/flags'] = [];
       let status = 200, acknowledge = false;
       const response = (status, value) => ({ok:status===200, status, json:async()=>value, text:async()=>status===200 ? JSON.stringify(value) : 'Saved flag data unavailable'});
-      route('/flags/retained-flag/explain', () => response(status, {...item, agent:'claude', ts:new Date().toISOString(), severity:3, evidence:['Recorded file read']}));
+      route('/flags/retained-flag/explain', () => response(status, {...item, agent:'claude', ts:new Date().toISOString(), severity:3, evidence:[{kind:'read', label:'Recorded file read'}]}));
       route('/flags/acknowledge', ({body}) => {
         const exact = JSON.parse(body).flag_id === item.id;
         if (acknowledge && exact) Object.assign(data['/posture'], {needs_you:0, items:[], groups:[]});

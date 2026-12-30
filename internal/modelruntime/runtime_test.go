@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-func TestCapabilitiesRejectLegacyMalformedAndExcessOutput(t *testing.T) {
+func TestCapabilitiesRejectTCPMalformedAndExcessOutput(t *testing.T) {
 	for name, script := range map[string]string{
 		"compatible": `case "$2" in private-worker) echo '{"protocol":"inherited-unix-v1"}';; protected-service) echo '{"protocol":"protected-service-v1"}';; esac`,
-		"legacy":     `echo '{"protocol":"tcp"}'`,
+		"tcp":        `echo '{"protocol":"tcp"}'`,
 		"malformed":  `echo invalid`,
 		"excess":     `head -c 5000 /dev/zero`,
 	} {

@@ -151,13 +151,6 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertEqual(FirewallRuleCatalog.title(for: "fp-7c1e9a"), "fp-7c1e9a")
     }
 
-    func testLegacyLocalModelAliasesRouteToMergedTab() {
-        XCTAssertEqual(SettingsTab.chat, .localModel)
-        XCTAssertEqual(SettingsTab.analysis, .localModel)
-        XCTAssertTrue(SettingsTab.allCases.contains(.localModel))
-        XCTAssertEqual(SettingsTab.allCases.filter { $0 == .localModel }.count, 1)
-    }
-
     func testSidebarTintsStayNeutralOrBrand() {
         for tab in SettingsTab.allCases {
             XCTAssertTrue(tab.tint == .brand || tab.tint == .secondary,

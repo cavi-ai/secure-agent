@@ -13,7 +13,7 @@ const deliveryLogMaxBytes = 5 << 20
 var deliveryLogMu sync.Mutex
 
 // appendDeliveryLog keeps one bounded active generation and one backup. Logs
-// are diagnostic history: an oversized legacy generation or record is dropped.
+// are diagnostic history: an oversized generation or record is dropped.
 // Delivery never depends on a successful log write.
 func appendDeliveryLog(path string, line []byte) {
 	if path == "" || len(line) > deliveryLogMaxBytes {

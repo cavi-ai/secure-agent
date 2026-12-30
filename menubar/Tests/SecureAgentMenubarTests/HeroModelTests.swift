@@ -30,7 +30,7 @@ final class HeroModelTests: XCTestCase {
                                               actions: actions))
     }
 
-    /// A served flag whose daemon assessment carries `risk`, with a legacy
+    /// A served flag whose daemon assessment carries `risk`, with a
     /// disposition that may disagree with it.
     private func assessed(_ id: String, risk: String, disposition: String = "critical", acked: Bool = false) throws -> FlagModel {
         let json = #"{"id":"\#(id)","rule":"sensitive-read-then-connect","severity":3,"ts":"","pid":901,"agent":"grok-build","evidence":[],"acknowledged":\#(acked),"explain":{"what":"w","disposition":{"state":"\#(disposition)","text":"t","why":""},"actions":[],"assessment":{"evidence_basis":[],"risk":"\#(risk)","control":"unknown","residual_risk":"unknown","review_state":"unreviewed","reason":"r","limits":[]}}}"#
@@ -60,7 +60,7 @@ final class HeroModelTests: XCTestCase {
         XCTAssertEqual(ConsoleView(state: s, scrollable: false).heroModel.flag?.id, "headline")
     }
 
-    func testAssessmentOverridesLegacyBenignAndReviewDoesNotEraseRisk() throws {
+    func testAssessmentOverridesBenignDispositionAndReviewDoesNotEraseRisk() throws {
         let data = Data(#"{"id":"assessed","rule":"sensitive-read-then-connect","severity":3,"ts":"","pid":901,"agent":"grok-build","evidence":[],"acknowledged":true,"explain":{"what":"Sensitive tool read.","disposition":{"state":"benign-likely","text":"Likely benign","why":""},"actions":[{"id":"allow-host","label":"Allow","consequence":"","method":"POST","path":"/allowlist","recommended":true}],"assessment":{"evidence_basis":["model-visible-read"],"risk":"critical","control":"unknown","residual_risk":"model-exposure","review_state":"reviewed","reason":"Model-visible sensitive read.","limits":["Transmission not established."],"advice":{"assessment":"benign","confidence":0.99,"rationale":"Routine traffic."}}}}"#.utf8)
         let flag = try JSONDecoder().decode(FlagModel.self, from: data)
         let lines = ConsoleView.HeroModel(icon: "", color: .bad, title: "", subtitle: "", flag: flag, action: nil).flagLines
@@ -164,7 +164,7 @@ final class HeroModelTests: XCTestCase {
     }
 
     /// Only a critical observed risk is a hero flag, whatever the list order,
-    /// the legacy disposition or the review state.
+    /// the disposition or the review state.
     func testHeroFlagIsOnlyServedCritical() throws {
         let s = state(flags: [try assessed("b", risk: "high", disposition: "benign-likely"),
                               try assessed("w", risk: "review", disposition: "warning"),

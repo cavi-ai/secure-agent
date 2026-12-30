@@ -842,7 +842,7 @@ type launchWriter struct {
 const maxLaunchWriters = 256
 
 // launchWriterWindow is how long after an agent's file change a BTM event for
-// that item is still the agent's: BTM reports a deleted legacy plist a minute
+// that item is still the agent's: BTM reports a deleted launchd plist a minute
 // or more after the file is gone.
 const launchWriterWindow = 10 * time.Minute
 

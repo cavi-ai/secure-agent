@@ -109,13 +109,13 @@ function clockText(iso, nowMs) {
 }
 
 // riskOf: a row's risk — the served assessment with its review state, else
-// the legacy disposition. An unknown risk at detector severity 3 is critical.
-function riskOf(a, legacy, severity) {
-  const d = assessmentDisplay(a, legacy);
+// the disposition. An unknown risk at detector severity 3 is critical.
+function riskOf(a, disposition, severity) {
+  const d = assessmentDisplay(a, disposition);
   const review = a && { reviewed: 'Reviewed', 'closed-reported': 'Closure reported' }[a.review_state];
   const critical = a
-    ? a.risk === 'critical' || (a.risk === 'unknown' && (Number(severity) >= 3 || (legacy || {}).state === 'critical'))
-    : (legacy || {}).state === 'critical';
+    ? a.risk === 'critical' || (a.risk === 'unknown' && (Number(severity) >= 3 || (disposition || {}).state === 'critical'))
+    : (disposition || {}).state === 'critical';
   return { cls: DISPOSITION_CLASS[d.state] || 'disp-warning', text: [d.text, review].filter(Boolean).join(' · '), critical };
 }
 
@@ -200,8 +200,7 @@ function flagBodyHTML(f, ctx, actions = true) {
   const l = explainLines(f, ctx.now);
   const bar = actions ? actionBarHTML(flagActionItems(f, ctx)) : '';
   if (!l) {
-    const lines = (f.evidence || []).map(ev => html`<div>${typeof ev === 'string' ? ev
-      : ev.text || (ev.sub ? (ev.label || '') + ' (' + ev.sub + ')' : ev.label)}</div>`).join('');
+    const lines = (f.evidence || []).map(ev => html`<div>${ev.text || (ev.sub ? (ev.label || '') + ' (' + ev.sub + ')' : ev.label)}</div>`).join('');
     const a = ctx.advisor && f.advisor && f.advisor.assessment;
     return bodyHTML(html`data-flag-id="${f.id}"`, {
       lead: isKeychainRule(f.rule) ? 'Apps read the keychain to load their own credentials; this is usually routine.' : '',
@@ -678,11 +677,11 @@ function renderAttentionContent() {
 
 function flagRow(f, ctx) {
   const ex = f.explain || {};
-  const legacy = ex.disposition || (f.severity >= 3 ? { state: 'critical', text: 'Act now' } : { state: 'warning', text: 'Needs a look' });
+  const disposition = ex.disposition || (f.severity >= 3 ? { state: 'critical', text: 'Act now' } : { state: 'warning', text: 'Needs a look' });
   const l = explainLines(f, ctx.now);
   return { kind: 'flag', key: f.id, at: f.ts, agent: f.agent, title: f.title || ruleTitle(f.rule),
     sub: (ex.subject || {}).display || (l && l.what) || '', count: 1, hourly: null,
-    risk: riskOf(ex.assessment, legacy, f.severity),
+    risk: riskOf(ex.assessment, disposition, f.severity),
     reviewed: !!f.acknowledged || (ex.disposition || {}).state === 'acknowledged',
     flagIds: [f.id], body: () => flagBodyHTML(f, ctx) };
 }
@@ -857,9 +856,7 @@ function renderFlags() {
     term, agent: selected('flags-agent'), rule: selected('flags-rule'),
     session: SA.timelineSession, pids: SA.timelinePids, flags: scopedFlags, filtered: SA.isFlagsFiltered(),
   });
-  const flagEvidenceSearch = ev => (Array.isArray(ev) ? ev : []).map(item => (typeof item === 'string'
-    ? item
-    : (item && (item.text || [item.label, item.sub].filter(Boolean).join(' '))) || ''));
+  const flagEvidenceSearch = ev => (Array.isArray(ev) ? ev : []).map(item => (item && (item.text || [item.label, item.sub].filter(Boolean).join(' '))) || '');
   const flags = uncoveredFlags(scopedFlags.filter(f => !represented.has(f.id)
     && matchesSearch(term, f.agent, f.rule, flagEvidenceSearch(f.evidence), f.session_id, f.workspace)), patterns);
   const agentSel = selected('flags-agent');

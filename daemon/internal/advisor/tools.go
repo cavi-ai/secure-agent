@@ -55,7 +55,7 @@ func (s *Subscriber) mask(text string) (string, error) {
 		}
 		return v, nil
 	}
-	// Legacy callers supply already-masked evidence. Production wiring always
+	// Callers without a mask supply already-masked evidence. Production wiring always
 	// provides the firewall mask, including its registered fingerprints.
 	return text, nil
 }

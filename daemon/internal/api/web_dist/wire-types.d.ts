@@ -2040,16 +2040,6 @@ export interface SysAgentUsage {
   read_tool_calls?: number;
 }
 
-export interface SysAgentProposal {
-  title: string;
-  harness: string;
-  mode: string;
-  workdir: string;
-  task: string;
-  steps: string[] | null;
-  skills: string[] | null;
-}
-
 export interface SysAgentLocalCommand {
   command: string;
   workdir: string;
@@ -2066,11 +2056,9 @@ export interface SysAgentMessage {
   flag_ids?: string[];
   review_state?: string;
   classifier_triaged?: boolean;
-  harness?: string;
   workdir?: string;
   skills?: string[];
   usage?: SysAgentUsage;
-  proposal?: SysAgentProposal;
   local_command?: SysAgentLocalCommand;
   local_run_id?: number;
   plan_id?: number;

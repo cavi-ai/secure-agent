@@ -91,7 +91,7 @@ final class StatusPresentationTests: XCTestCase {
 
     private func flag(pid: Int32, sessionID: String? = "session-1") -> FlagModel {
         FlagModel(id: "f1", rule: "proxy-secret-leak", severity: 3, ts: "2026-12-21T10:01:00Z", pid: pid,
-                  agent: "claude", evidence: [.legacy("e")], sessionId: sessionID)
+                  agent: "claude", evidence: [EvidenceItemModel(kind: "violation", label: "e")], sessionId: sessionID)
     }
 
     private func settle() async {

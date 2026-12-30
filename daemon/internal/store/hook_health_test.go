@@ -106,24 +106,6 @@ func TestHookHealthNeverSplitsAnAmbiguousTimestampAtLimit(t *testing.T) {
 	}
 }
 
-func TestHookMetadataMigrationPreservesLegacyUnknowns(t *testing.T) {
-	path := migrationFixture(t, `CREATE TABLE hook_runs (id INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT NOT NULL,run_id TEXT NOT NULL,ts TEXT NOT NULL,hook TEXT NOT NULL,script TEXT NOT NULL,status TEXT NOT NULL,duration_ms INTEGER NOT NULL DEFAULT 0,chars INTEGER NOT NULL DEFAULT 0,UNIQUE(session_id,run_id));
-	INSERT INTO hook_runs(session_id,run_id,ts,hook,script,status) VALUES ('s','old','2026-10-13T10:00:00Z','Stop','same.py','cancelled');`)
-	for range 2 {
-		s, err := Open(path, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		rows, err := s.SessionHooks("s")
-		if err != nil || len(rows) != 1 || rows[0].Cancelled != 1 || rows[0].Errors != 0 || rows[0].DurationSamples != 0 || rows[0].CharSamples != 0 || rows[0].HandlerID != "" {
-			t.Fatalf("legacy facts changed: %+v %v", rows, err)
-		}
-		if err := s.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 // A session that logs more runs than one read holds does not hide another
 // live session's failing hook.
 func TestActiveHookFindingsPerSession(t *testing.T) {

@@ -412,15 +412,12 @@ func (h *sysAgentHandlers) analysisPrompt(flags []model.Flag) (string, []string)
 		fmt.Fprintf(&b, "id=%s at=%s rule=%s severity=%d agent=%s session=%s acknowledged=%t advisor=%s\n",
 			f.ID, f.TS.UTC().Format("2006-01-02T15:04Z"), f.Rule, f.Severity, f.Agent, f.SessionID, f.Acknowledged, assessment)
 		for i, ev := range f.Evidence {
-			if ev.Kind == "text" {
-				continue
-			}
 			if i == 20 || b.Len() > 6500 {
 				b.WriteString("  Additional evidence omitted by context limit; inspect the finding before executing a command.\n")
 				break
 			}
-			// Use structured metadata; legacy free-text evidence may contain
-			// transcript content or instructions from an untrusted source.
+			// Use structured metadata; display text may contain transcript
+			// content or instructions from an untrusted source.
 			// Test-value reasons are a fixed, value-free vocabulary: keep them
 			// whole.
 			detailMax := 100

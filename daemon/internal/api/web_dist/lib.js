@@ -963,14 +963,10 @@ function unactedLast24h(flags, nowMs) {
 
 // flagHost extracts the egress destination host from a flag's evidence
 // (the host a mute/disposition applies to), or '' for hostless rules.
-// Structured items (kind "connect") carry it directly; legacy rows from
-// older daemons arrive as {kind:"text"} and keep the string fallback.
+// Connection items (kind "connect") carry it in their label.
 function flagHost(flag) {
   for (const ev of (flag && flag.evidence) || []) {
     if (ev && ev.kind === 'connect' && ev.label) return String(ev.label).split(':')[0];
-    const s = typeof ev === 'string' ? ev : (ev && ev.text) || '';
-    const m = s.match(/connected to ([^:\s]+):\d+/) || s.match(/connecting to ([^:\s]+):\d+/);
-    if (m) return m[1];
   }
   return '';
 }
@@ -1105,8 +1101,7 @@ function rollupSeries(points, hours, nowMs) {
 }
 
 // Render the flag's evidence items as causal nodes (sensitive read → egress
-// connection → …) and append a severity-colored verdict node. Evidence is
-// structured daemon-side; only legacy rows (kind "text") render as raw text.
+// connection → …) and append a severity-colored verdict node.
 // ---------- evidence chain ----------
 
 const EVIDENCE_ICONS = {
@@ -1118,7 +1113,7 @@ const EVIDENCE_ICONS = {
   violation: { icon: 'i-shield', cls: 'cn-read' },
   'untrusted-input': { icon: 'i-alert', cls: 'cn-read' },
   send:      { icon: 'i-globe',  cls: 'cn-egress' },
-  text:      { icon: 'i-alert',  cls: '' },
+  other:     { icon: 'i-alert',  cls: '' },
 };
 
 function buildEvidenceChain(flag) {
@@ -1128,13 +1123,9 @@ function buildEvidenceChain(flag) {
     return isNaN(d) ? '' : fmtTime(new Date(d));
   };
   for (const ev of (flag.evidence || [])) {
-    if (typeof ev === 'string') { // pre-structured wire rows
-      nodes.push({ icon: 'i-alert', cls: '', label: ev, sub: '' });
-      continue;
-    }
-    const style = EVIDENCE_ICONS[ev.kind] || EVIDENCE_ICONS.text;
+    const style = EVIDENCE_ICONS[ev.kind] || EVIDENCE_ICONS.other;
     const when = ev.ts ? ` · ${ts(ev.ts)}` : '';
-    const sub = ev.kind === 'text' ? '' : (ev.sub || '') + when;
+    const sub = (ev.sub || '') + when;
     nodes.push({ icon: style.icon, cls: style.cls, label: ev.label || ev.text || '', sub });
   }
   if (nodes.length === 0) return nodes;
@@ -1192,8 +1183,8 @@ function explainLines(flag, nowMs) {
   };
 }
 
-function assessmentDisplay(a, legacy) {
-  if (!a) return legacy || {};
+function assessmentDisplay(a, fallback) {
+  if (!a) return fallback || {};
   const labels = { critical: 'Critical risk', high: 'High risk', review: 'Needs review', informational: 'Informational', unknown: 'Risk unknown' };
   return { state: a.risk === 'critical' ? 'critical' : a.risk === 'informational' ? 'benign-likely' : 'warning',
     text: labels[a.risk] || 'Risk unknown', why: a.reason || '' };
@@ -1222,7 +1213,7 @@ function assessmentHTML(a) {
     'proxy-policy': 'Proxy egress policy enforcement', 'proxy-coverage': 'Proxy inspection coverage limit',
     'monitor-run': 'Daemon run lifecycle record',
     'model-visible-read': 'Model-visible tool read', 'same-tree-connect': 'Reader or descendant connection',
-    'sibling-connect': 'Sibling connection timing', 'legacy-text': 'Legacy text evidence',
+    'sibling-connect': 'Sibling connection timing',
     'fingerprint-payload': 'Registered secret fingerprint', 'pattern-payload': 'Typed secret pattern' };
   const facts = [reviews[a.review_state] || 'Review state unknown', residual[a.residual_risk] || 'Exposure unknown', controls[a.control] || 'Control outcome unknown'];
   const limits = [...(a.evidence_basis || []).map(b => bases[b] || b), ...(a.limits || [])];
@@ -2332,7 +2323,7 @@ function policyListHTML(kind, rows, st) {
     return html`<div class="loading">Loading…</div>`;
   }
   const EMPTY = {
-    guard: 'No legacy guard decisions. Session and timed permissions are listed above.',
+    guard: 'No standing guard decisions. Session and timed permissions are listed above.',
     path: 'No file exceptions yet. Always allow this file, on a finding, adds one here.',
     mute: 'No muted flag classes. Stop flagging this, on a finding, adds one here.',
     expected: 'No expected secret reads. Expected, on a read-then-connect finding, adds one here.',
@@ -2371,10 +2362,10 @@ function policyListHTML(kind, rows, st) {
     }
     if (kind === 'guard') {
       return row(html`<span class="policy-decision ${r.decision === 'deny' ? 'deny' : 'allow'}">${r.decision || ''}</span> `
-        + html`<b>${r.rule_id || ''}</b> for ${r.agent || ''}`, html`Legacy policy · no expiry · ${r.source || ''}`, when(r));
+        + html`<b>${r.rule_id || ''}</b> for ${r.agent || ''}`, html`Standing policy · no expiry · ${r.source || ''}`, when(r));
     }
     if (kind === 'path') {
-      return row(html`<code>${r.path || ''}</code>`, html`Legacy policy · includes descendants · no expiry · ${r.rule_id || ''} for ${r.agent || ''}`, when(r));
+      return row(html`<code>${r.path || ''}</code>`, html`Standing policy · includes descendants · no expiry · ${r.rule_id || ''} for ${r.agent || ''}`, when(r));
     }
     if (kind === 'expected') {
       const mutation = s.expectedMutations?.get(r.key);
@@ -2386,11 +2377,10 @@ function policyListHTML(kind, rows, st) {
       if (r.scope === 'file') return row(html`<b>Non-secret file</b> <code>${r.path || ''}</code>`,
         html`${r.agent || ''} only · all readers and destinations · ${Number(r.hits) || 0} matches${raw(feedback)}`,
         html`${raw(when(r))} ${raw(remove)}`);
-      const legacy = r.dest && r.dest !== String(r.dest).toLowerCase();
       const reader = r.reader === 'tool'  ? 'an agent tool' : (r.reader || '');
       const hits = Number(r.hits) || 0;
       return row(html`<b>${reader}</b> reads <code>${r.path || ''}</code>, then reaches <b>${r.dest || ''}</b>`,
-        html`${r.agent || ''} · legacy policy · no expiry · ${legacy ? 'Legacy provider exception is inactive; review an exact host' : hits + ' since the daemon started'}${raw(feedback)}`,
+        html`${r.agent || ''} · standing policy · no expiry · ${hits} since the daemon started${raw(feedback)}`,
         html`${raw(when(r))} ${raw(remove)}`);
     }
     const scope = html`${r.host === '*' ? 'all hosts' : r.host || ''} · ${r.agent || 'all agents'}`;

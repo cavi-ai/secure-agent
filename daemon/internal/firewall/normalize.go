@@ -48,9 +48,9 @@ func Normalize(data []byte) []string {
 		if ok && unq != raw {
 			views = append(views, capView(unq))
 		}
-		// Keep the preexisting Go string-literal view for input copied from source code.
-		if legacy, err := strconv.Unquote(`"` + strings.ReplaceAll(raw, `"`, `\"`) + `"`); err == nil && legacy != raw && legacy != unq {
-			views = append(views, capView(legacy))
+		// Keep the Go string-literal view for input copied from source code.
+		if literal, err := strconv.Unquote(`"` + strings.ReplaceAll(raw, `"`, `\"`) + `"`); err == nil && literal != raw && literal != unq {
+			views = append(views, capView(literal))
 		}
 	}
 	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {

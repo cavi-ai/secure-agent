@@ -137,7 +137,6 @@ func TestRunSessionPrefixLookupFailures(t *testing.T) {
 		want       string
 	}{
 		{"no matches", `[]`, http.StatusOK, `no session matches "abcdef"`},
-		{"legacy daemon", "", http.StatusNotFound, "does not support session prefix lookup"},
 		{"unavailable", "", http.StatusServiceUnavailable, "lookup unavailable"},
 		{"malformed json", "{", http.StatusOK, "invalid session prefix response"},
 		{"foreign id", `[{"id":"wrong-id"}]`, http.StatusOK, "invalid session prefix response"},

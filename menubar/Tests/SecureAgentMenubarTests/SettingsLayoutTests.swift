@@ -135,7 +135,7 @@ final class SettingsLayoutTests: XCTestCase {
         // some macOS versions and natively on others, so control-level
         // behavior is covered by unit tests; this checks layout only.
         // Telemetry is left out: opening it runs the Doctor's system probes.
-        for tab in SettingsTab.allCases where tab != .telemetry && tab != .analysis {
+        for tab in SettingsTab.allCases where tab != .telemetry && tab != .localModel {
             SettingsNavigation.shared.tab = tab
             await settle(hosting)
             assertHorizontalFit(hosting, window: window)
@@ -146,7 +146,7 @@ final class SettingsLayoutTests: XCTestCase {
             try snapshot(hosting, name: "minimum-\(tab)-end")
         }
 
-        SettingsNavigation.shared.tab = .analysis
+        SettingsNavigation.shared.tab = .localModel
         await settle(hosting)
         assertHorizontalFit(hosting, window: window)
         try snapshot(hosting, name: "minimum-analysis-top")
@@ -176,7 +176,7 @@ final class SettingsLayoutTests: XCTestCase {
     func testAdvisorOptionsExpandInNativeSettings() async throws {
         _ = NSApplication.shared
         let priorTab = SettingsNavigation.shared.tab
-        SettingsNavigation.shared.tab = .analysis
+        SettingsNavigation.shared.tab = .localModel
         defer { SettingsNavigation.shared.tab = priorTab }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
