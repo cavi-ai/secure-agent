@@ -6,78 +6,75 @@ All notable changes to `secure-agent` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-30
+
 ### Added
-- MCP Shield: `secure-agent mcp-proxy` SHA-256 TOFU-pins `tools/list` catalogs (`--pin-dir`, `--no-pin`, `--trust-update`), rejects unapproved tool additions and changes, and scans each server's descriptions and schema text for known injection patterns.
-- Rules-file backdoor guard: `instruction_scanner.py` covers `SKILL.md`, `GROK.md`, `.grok/rules/*.md`, `.grok/rules/*.mdc`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md` and detects hidden Unicode tag characters, bidi overrides, and zero-width sequences.
-- Grok Build support: rebranded `cursor`/`cursor-ide` to `grok-build`/`grok-build-ide` (`cursor` stays accepted as an alias for persisted rules, hooks, transcripts, and worktrees), added `.grok/hooks/secure-agent.json` and `~/.config/secure-agent/hooks/grok-build` hook installation, uninstall cleanup, and marketplace bundle (`--host grok-build`), plus `.grok/` transcript and worktree discovery.
-- Active Shield & 1-click proxy blocking: monitor-only `proxy-secret-leak` findings offer **Block `<rule>` in proxy**, and **Rules & Secrets** adds **Active Shield: block vendor keys**.
-- Zero-trust credential brokering: `brokered_secrets` substitutes `sa_tok_` placeholders in inspected request headers for matching verified HTTPS hosts. The broker returns `403` when it detects a registered placeholder in an inspected request to a disallowed host.
-- Workspace capability budgets: `directory_guard.cwd_overrides` supports `capability_profile` (`read-only`, `local-dev`, `release`) and `allowed_egress_hosts`. The proxy applies workspace budgets to requests attributed to a session.
-- Project integrity & CI evidence: `secure-agent integrity` reviews checkout changes against GitHub Actions and Forgejo checks, compares pull-request base and head checks, verifies handoffs against archived receipts (`secure-agent-receipt`), and preserves CI retries and corrections.
-- Live console metrics & browser audit gate: live agent RAM/CPU metrics, process-tree Terminate controls, and `make test-live-app` isolated daemon + Chrome CDP gate.
-- CLI: `secure-agent verify-mirror` checks the findings log `events.jsonl`. Each record stores the hash of the record before it, so an edited or reordered record, or a gap, is reported with its line number; `--expected-head` compares the log with a hash recorded earlier.
-- CLI: `secure-agent policy export` writes the allowlist, expected connections, firewall modes and configured firewall patterns to one YAML file with a checksum. `secure-agent policy import --dry-run` checks such a file and counts what it would change; it does not apply it.
-- Fleet collector: `-storage sqlite` keeps envelopes in one database, `collector.db`, and the newest 50,000 per node; JSONL files stay the default.
-- Tests: `plugin/hooks/test_injection_eval.py` checks the prompt-injection detector offline against direct, disguised and harmless samples.
+- CLI: `secure-agent integrity` reviews checkout changes against GitHub Actions and Forgejo checks, compares pull-request base and head checks and verifies handoffs against archived receipts (`secure-agent-receipt`); `integrity patterns` marks a harness, model or project as recurring when two of its 20 most recent ended sessions (`--limit` up to 50) have conflicting check results.
+- CLI: `secure-agent mcp-proxy --server <name> -- <cmd>` relays a stdio MCP server, pins its `tools/list` catalog on first use (`--pin-dir`, `--no-pin`, `--trust-update`), rejects unapproved tool additions and changes, checks requests against the egress firewall through `POST /mcp/inspect`, scans descriptions and replies for prompt injection, and records verdicts in the audit log.
+- CLI: `secure-agent policy export` writes the allowlist, expected connections, firewall modes and configured firewall patterns to one YAML file with a checksum, and `secure-agent policy import --dry-run` counts what such a file would change without applying it.
 - CLI: `secure-agent run --sandbox -- <cmd>` starts a command in a macOS Seatbelt sandbox that confines file writes, denies credential directories and allows outbound TCP only to the local proxy (`--workspace`, `--proxy-port`).
-- CLI: `secure-agent mcp-proxy --server <name> -- <cmd>` relays a stdio JSON-RPC MCP server. The daemon's `POST /mcp/inspect` checks `tools/call`, `resources/read`, and `prompts/get` requests against egress firewall rules and scans tracked replies for prompt injection. The audit log records monitor and block verdicts with their matched rules, as well as detected response injections.
-- CLI: `secure-agent integrity patterns` compares reported and signed check results across the 20 most recently active ended sessions (`--limit` up to 50, `--json`) and marks a harness, model or project as recurring when two of its sessions have conflicts.
-- Tests: with the `localadvisor` build tag and `SECURE_AGENT_TEST_ADVISOR_ENDPOINT` set, `TestLocalAdvisorRubricLive` grades a running local model on documentation-quoting and attack samples. It fails on an invalid reply, a failed documentation-quoting sample, or a pass rate below the threshold. The default threshold is 85% and can be set with `SECURE_AGENT_TEST_ADVISOR_MIN_PASS_RATE`.
+- Console: `⌘K` or `Ctrl+K` opens a command palette that lists the tabs, live sessions and console actions.
+- Console: the bell opens the 20 most recent console messages, with an unread dot, **Clear** and **Preferences**.
+- Console: the sidebar lists up to six live agent sessions under **Live agents**.
+- Console: live sessions show RAM and CPU, and the session drawer can terminate a process family or its orphaned processes.
+- Console: monitor-only `proxy-secret-leak` findings offer **Block `<rule>` in proxy**, and **Rules & Secrets** has **Active Shield: block vendor keys**.
+- Directory Guard: `directory_guard.cwd_overrides` accepts `capability_profile` (`read-only`, `local-dev`, `release`) and `allowed_egress_hosts`, which the proxy applies to requests attributed to a session.
+- Findings log: each `events.jsonl` record stores the hash of the record before it; `secure-agent verify-mirror` reports an edited, reordered or missing record by line number (`--expected-head` compares the log with a hash recorded earlier), and at start a log without a chain or failing its check is kept as `events.jsonl.unverified-*` while a new log begins.
+- Fleet collector: `-storage sqlite` keeps envelopes in one database, `collector.db`, with the newest 50,000 per node; JSONL files stay the default.
+- Grok Build: the `cursor` and `cursor-ide` harnesses are named `grok-build` and `grok-build-ide`, with `cursor` accepted as an alias; Setup installs hooks to `.grok/hooks/secure-agent.json`, the marketplace bundle takes `--host grok-build`, and `.grok/` transcripts and worktrees are discovered.
+- Hooks: the instruction scanner checks `SKILL.md`, `GROK.md`, `.grok/rules/*.md`, `.grok/rules/*.mdc`, `.cursor/rules/*.mdc` and `.github/copilot-instructions.md` for hidden Unicode tag characters, bidi overrides and zero-width sequences.
+- Proxy: `brokered_secrets` replaces `sa_tok_` placeholders in inspected request headers for matching verified HTTPS hosts and answers `403` when a registered placeholder is sent to another host.
 
 ### Changed
-- Console design system & Live UX: unified type/spacing/radius tokens (`--fs-*`, `--sp-*`, `--r-*`, `--select-chevron`, `--scroll-shadow`) with a cool-neutral light theme, sentence-case badges, WCAG `>= 24px` theme toggle targets, custom select chevrons, `tabular-nums`, and an extended CSS lint guard covering `style.css` and `monitoring.css`. Live decision cards add subject-first headlines, safe-default **Deny `D`** / **Allow once `A`** keyboard shortcuts (key hints hidden below `720px`), scroll-state edge shadows, compact off-Live attention banners, hover-revealed Results chevrons with relative timestamps, and a 2-column Usage / Findings history summary strip.
-- Menu bar truth, appearance & Settings: disconnected state reporting and safe notification termination, system-appearance tracking with shared `Palette` colors, native popover polish with all-clear state and template status glyphs, and consolidated `NavigationSplitView` Settings with a unified Local model pane.
-- Console navigation & UX: redesigned console around **Live**, **Sessions**, **Rules & Secrets**, **Local Models**, and **Clean** tabs with Monitoring mapped to **Sessions**, narrow-viewport badge alignment, top-layer clamped action popovers, **Local inference activity** and **Session sandbox & MCP proxy** controls in **Rules & Secrets**, actionable **Move orphan(s) to Trash** controls for missing-repo worktrees, and cloud/CDN carrier folding in recurring traffic.
-- Console command palette, notification centre & sidebar quick-list: added a `⌘K` `<dialog>` command palette (dynamic tab, live-session, and action index with keyboard navigation and backdrop fallback), converted the masthead bell into a top-layer notification popover (20-item toast history, unread dot, Clear, and Preferences jump), and added a sidebar live agents quick-list with explicit masthead icon `aria-label`s.
-- Console page polish & motion: grouped Protection's overview into 4 sentence-case tiles with collapsible notes and tighter Traffic card headers; aligned Clean page disabled checkboxes, added a measuring spinner, tightened prune copy, hid clutter categories with fewer than 2 items, and collapsed Reload/Add into a **More** disclosure; reset Sessions detail scroll position on selection change and upgraded secondary actions to ghost buttons; added 160ms `@starting-style` + `transition-behavior: allow-discrete` entry/exit motion with `prefers-reduced-motion` overrides.
-- GitHub hosting & updates: release links, update checks, and published docs target `github.com/cavi-ai/secure-agent`.
-- Internal decomposition: extracted `capability_policy.py` and `instruction_scanner.py` from `secret_guard.py`, added narrow store interfaces (`daemon/internal/store/interfaces.go`), grouped API dependencies behind `LocalModelService`, `CleanupService`, and `SecurityService` (`daemon/internal/api/services.go`), and extracted `render-scheduler.js` and `sparkline-controller.js` from `app.js`.
-- Findings log: at start, an `events.jsonl` that has no hash chain or fails its check is kept as `events.jsonl.unverified-*` and a new log begins.
-- Fleet collector: startup fails on a malformed secrets file, an empty node id or an empty secret, and the error names the line instead of printing it.
-- Hooks: the guard's shell parsing moved to its own file, `guard_rules.py`, installed and removed with the other hook files. Upgrades replace the guard's entry files last, so installed hooks keep working while files are copied.
-- Hooks: `harness_guard.py`, the adapter for Codex, OpenClaw, Antigravity, Hermes and OpenCode, calls the guard directly instead of redirecting its input and output.
-- Egress firewall: text without encoded content skips the decoders it does not need, and gzip readers are closed after each scan.
-- Console, event store and control API: the Agent panel, the queries for findings, the audit log and guard rules, and the firewall routes are in separate files; behavior is unchanged.
-- CI: GitHub Actions checks pull requests and pushes to `main`. On `main`, jobs with the merged-PR check skip a rerun when the identical tree already passed PR CI.
-- Event store: the store has one schema, version 4. At start, a database stamped with another version is kept as `events.db.schema-<UTC time>` and a new store begins.
-- Fleet collector: a node is stale after 3 minutes without an envelope and gone after 10, a node that has sent no status shows **NO STATUS**, and envelopes without `boot` and `seq` are rejected with `400`.
-- Hooks: a forwarding error without a classification is reported with the issue code `unclassified-error`.
+- Agent: the local classifier answers a finding it classifies as routine, or a single-worktree check that agrees with the worktree checker, at 70% confidence or higher; other discussions use the chat model.
+- Console: the console has five tabs, **Live**, **Sessions**, **Rules & Secrets**, **Local Models** and **Clean**; **Local Models** shows local model servers and inference, and **Rules & Secrets → Firewall & Sandbox** holds the egress firewall and the **Session sandbox & MCP proxy** panel.
+- Console: Live decision cards lead with the subject and take `D` for **Deny** and `A` for **Allow once**.
+- Console: the light theme uses cool-neutral surfaces, badges are sentence case, and entry and exit motion honors `prefers-reduced-motion`.
+- Console: **Rules & Secrets** groups its overview into four tiles with collapsible notes, and recurring traffic folds cloud and CDN connections into one group.
+- Console: **Clean** hides clutter categories with fewer than two items, keeps Reload and Add under **More**, and offers **Move orphan worktrees to Trash** for worktrees whose repository is missing.
 - Console: guard rules are listed under **Standing guard decisions**.
-- Agent: the local classifier can reply to a finding classified as routine or to a single-worktree check at 70% confidence or higher. A worktree verdict must agree with the worktree checker. Repository-wide worktree discussions, escalations, and follow-up questions use the chat model.
-- Local models: discovery probes loopback ports 11434, 8080, 8000, 8799, 8081 and 1234 and known local listeners. It requires a nonempty OpenAI-compatible `/v1/models` list and uses Ollama's `/api/tags` when available for model sizes. Recommendations prefer models of 8 GB or less that fit within a quarter of RAM after adding 20% headroom. Models over 8 GB are marked `heavy for background use` when their fit rating is `fits`.
-- Findings: `monitor-stopped` is severity 1 and is left out of the items that need attention. For OS-observed sensitive reads, correlation excludes connections from known unrelated processes. Model-visible tool reads and pairs with missing process IDs can still produce findings. Assessments of keychain, TCC, launch item, trust, XProtect, monitor state and proxy findings name the agent and what was observed.
-- Console: text, brand, and status color tokens meet WCAG AA contrast (4.5:1) against the three base backgrounds in both themes. Destructive confirmations focus **Cancel** by default, subtabs move with the arrow, Home and End keys, and saved views and the search shortcut restore keyboard focus.
-- Hooks: the guard's daemon socket client and session records moved to `daemon_client.py`. The guard names its companion files in `# secure-agent-hook-dependency:` header lines, and a hook folder counts as complete only when each named file is present.
-- Console: the confirmation dialog, saved views, notification rules and resource policy panels are in their own files (`confirm-dialog.js`, `saved-views.js`, `panel-notify-rules.js`, `panel-resource-policy.js`); behavior is unchanged.
-- Dependencies: `modernc.org/sqlite` 1.63.0.
-- CI: the macOS pull-request workflow runs the Swift tests and the app bundle check and skips console-only changes. The macOS Go suite runs in Release validation, and the live app gate runs on pushes to `main`.
-- CI: CodeQL analyzes Go, JavaScript, Python and workflow files on pull requests and `main`. Swift is analyzed on pushes to `main` that change Swift code, as two parallel jobs on `macos-26-intel` with a manual build.
+- Console: text, brand and status colors meet WCAG AA contrast (4.5:1) in both themes, destructive confirmations focus **Cancel**, and subtabs move with the arrow, Home and End keys.
+- Event store: at start, a database stamped with a schema version other than 4 is kept as `events.db.schema-<UTC time>` and a new store begins.
+- Findings: `monitor-stopped` is severity 1 and is left out of the items that need attention.
+- Findings: a sensitive read observed by the OS is not paired with a connection from a known unrelated process; model-visible tool reads and pairs with missing process IDs still produce findings.
+- Findings: assessments of keychain, TCC, launch item, trust, XProtect, monitor state and proxy findings name the agent and what was observed.
+- Fleet collector: a node is stale after 3 minutes without an envelope and gone after 10, a node that has sent no status shows **NO STATUS**, and envelopes without `boot` and `seq` are rejected with `400`.
+- Fleet collector: startup fails on a malformed secrets file, an empty node id or an empty secret, and the error names the line instead of printing it.
+- Hooks: a forwarding error without a classification is reported with the issue code `unclassified-error`.
+- Hooks: a hook folder counts as complete only when every file the guard names in its `# secure-agent-hook-dependency:` lines is present.
+- Hooks: an upgrade replaces the guard's entry files last, which keeps installed hooks working while files are copied.
+- Local models: discovery probes loopback ports 11434, 8080, 8000, 8799, 8081 and 1234 and known local listeners, requires a nonempty `/v1/models` list, and recommends models of 8 GB or less that fit a quarter of RAM with 20% headroom; larger models that fit are marked `heavy for background use`.
+- Menu bar: the status item shows a disconnected state when the daemon is unreachable, and the popover shows an all-clear state when nothing needs attention.
+- Menu bar: the app follows the system light or dark appearance.
+- Menu bar: **Terminate session…** in a notification asks for confirmation in the popover.
+- Menu bar: Settings uses a sidebar layout, with chat review and analysis in one **Local model** pane.
+- Updates: release links, update checks and published docs point to `github.com/cavi-ai/secure-agent`.
 
 ### Removed
-- Findings: evidence of kind `text` and evidence written as a plain string are not read.
-- Traces: a transcript offset checkpoint without a version field is not read.
 - Agent: harness proposal cards in chat replies, and the `harness` and `proposal` fields of stored messages.
-- Console: the inactive provider exception note on expected connections.
 - CLI: the session prefix hint for a daemon without prefix lookup.
+- Console: the inactive provider exception note on expected connections.
+- Findings: evidence of kind `text` and evidence written as a plain string are not read.
 - Menu bar: the app no longer removes the `com.cavi-ai.secure-agentd` LaunchAgent, the collector helper under `/Library` or Antigravity hooks in `~/.gemini/secure-agent/hooks`, and Doctor has no **Old helper** check.
 - Uninstall: `packaging/uninstall.sh` removes the CLI link and hooks only.
 
 ### Fixed
-- Console: access request cards omit unreported `Unknown` fields and label an unverified process executable `Not verified`, and routine attention banners stay hidden off **Live** while critical and stale/error banners remain visible.
-- Proxy: requests to loopback and unspecified addresses are refused with 403, including host names that resolve to them.
-- Proxy: the error for a refused console request is encoded as JSON, so any text in it stays valid.
-- Egress firewall: typed patterns are matched in request headers and query strings after decoding, as they are in bodies, and JSON escapes are decoded in text that contains line breaks.
-- Egress after untrusted input: a session's record stops applying 7 days after its last update, in the hooks and in the proxy.
-- Local advisor: `<` in recorded paths, hosts, labels and summaries is replaced before they enter a model prompt, so they cannot close the block that marks them as evidence. Guard assessments put the path and workspace in that block too.
-- Hooks & menu bar: `secret_guard.py` emits explicit denial reasons on broker `timeout`, `queue-full`, and `withdrawn` verdicts, deduplicates concurrent identical tool-call invocations, and surfaces guard timeout and queue-full alerts in the menu bar.
-- Advisor & classifier endpoints: normalized OpenAI-compatible base URLs so endpoints ending in `/v1` no longer produce `/v1/v1/chat/completions`, `/v1/v1/models`, or `/v1/v1/systemone`.
-- Finding review storage & startup backfill: `PutFlag` preserves an existing linked review's `session_id` on conflict (requiring `RekeySession` for promotion); startup backfill records write health once, isolates conflicts so remaining pages still complete, and heals unreviewed same-process drift automatically.
-- Installer telemetry status: `telemetry_status.sh` reports `File telemetry: running` when launchd carries an earlier nonzero exit note (`running (last exit N)`) alongside an active `collecting` ES collector.
-- Costs: calls to Claude Fable 5.2, Mythos 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5 and to Gemini Neon and Hydrogen are priced.
-- Sessions: Antigravity app transcripts under `~/.gemini/antigravity/brain` are traced, so app sessions carry tool calls and turns.
 - Console: a drawer request that is interrupted shows a reconnect message instead of the browser's abort text, and nothing is drawn after the console session ends.
+- Console: access request cards omit unreported fields and label an unverified process executable `Not verified`.
+- Console: routine attention banners stay hidden off **Live**, while critical, stale and error banners remain visible.
 - Console: the harness coverage status and its tooltip use the singular for one running harness.
+- Costs: calls to Claude Fable 5.2, Mythos 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5 and to Gemini Neon and Hydrogen are priced.
+- Egress after untrusted input: a session's record stops applying 7 days after its last update, in the hooks and in the proxy.
+- Egress firewall: typed patterns are matched in request headers and query strings after decoding, as they are in bodies, and JSON escapes are decoded in text that contains line breaks.
+- Findings: a reviewed finding keeps its session link when it is stored again, and the startup backfill completes its remaining pages after a conflict.
+- Hooks and menu bar: a guard denial names the broker verdict (`timeout`, `queue-full`, `withdrawn`), identical concurrent tool calls are handled once, and the menu bar shows guard timeout and queue-full alerts.
+- Local advisor: `<` in recorded paths, hosts, labels and summaries is replaced before they enter a model prompt, and guard assessments put the path and workspace inside the evidence block.
+- Local advisor: an advisor or classifier endpoint ending in `/v1` is no longer requested as `/v1/v1/...`.
 - Menu bar: **Open Agent review queue** opens the Agent tab's review queue and **Turn on & open Agent** opens its chat; the console accepts `#agent/chat` and `#agent/queue`.
+- Proxy: requests to loopback and unspecified addresses are refused with 403, including host names that resolve to them.
+- Proxy: the error for a refused console request is valid JSON whatever text it carries.
+- Sessions: Antigravity app transcripts under `~/.gemini/antigravity/brain` are traced, with their tool calls and turns.
+- Setup: `telemetry_status.sh` reports `File telemetry: running` when launchd carries an earlier nonzero exit note and the collector is collecting.
 
 ## [1.8.0] - 2026-12-01
 
@@ -1972,7 +1969,8 @@ scanning of the repository itself.
 Development history lives in the git log; this changelog starts at the first
 tagged release.
 
-[Unreleased]: https://github.com/cavi-ai/secure-agent/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/cavi-ai/secure-agent/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/cavi-ai/secure-agent/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/cavi-ai/secure-agent/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/cavi-ai/secure-agent/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/cavi-ai/secure-agent/compare/v1.5.4...v1.6.0
