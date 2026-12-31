@@ -110,7 +110,7 @@ The repository includes test suites across Go, Python, Swift, and end-to-end she
 # 1. Run Go daemon unit & integration tests
 go test ./...
 
-# 2. Run Python plugin hook test suites (including Grok Build and legacy Cursor protocol)
+# 2. Run Python plugin hook test suites (including Grok Build and Cursor protocol)
 python3 plugin/hooks/test_secret_guard.py
 python3 plugin/hooks/test_injection_scan.py
 python3 plugin/hooks/test_activity_log.py

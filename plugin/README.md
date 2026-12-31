@@ -27,7 +27,7 @@ Choose one of the following values for `--host`. Replace `<package>` with the ge
 | --- | --- |
 | Claude Code (`claude`) | Run `claude --plugin-dir <package>`, or use the CAVI marketplace above. |
 | Codex (`codex`) | Add a local marketplace entry using the [local plugin guide](https://developers.openai.com/plugins/build/plugins#test-your-plugin-locally). Review and trust the hooks with `/hooks`. |
-| Grok Build (`grok-build`) | Copy `.grok/hooks/secure-agent.json` and `hooks/` from `<package>` into your workspace root (or install globally via Setup; legacy `--host cursor` also remains available via `cursor-agent --plugin-dir <package>`). |
+| Grok Build (`grok-build`) | Copy `.grok/hooks/secure-agent.json` and `hooks/` from `<package>` into your workspace root (or install globally via Setup; `--host cursor` also remains available via `cursor-agent --plugin-dir <package>`). |
 | Antigravity (`antigravity`) | Run `agy plugin install <package>`. |
 | OpenClaw (`openclaw`) | Run `openclaw plugins install <package>` and follow the interactive trust flow. |
 | Hermes (`hermes`) | Place the package in `~/.hermes/plugins/secure-agent` and run `hermes plugins enable secure-agent`. See the [Hermes plugin guide](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins). |

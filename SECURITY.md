@@ -26,7 +26,7 @@ To help us triage and investigate the issue efficiently, please include:
 
 1. **Description**: A clear overview of the issue and potential security impact.
 2. **Reproduction Steps**: Step-by-step instructions or proof-of-concept payload.
-3. **Environment**: macOS version, Go version, agent harness (Claude Code, Cursor, Codex, etc.).
+3. **Environment**: macOS version, Go version, agent harness (Claude Code, Grok Build, Codex, etc.).
 4. **Impact Assessment**: What data, credentials, or system resources could be exposed or modified.
 
 ---

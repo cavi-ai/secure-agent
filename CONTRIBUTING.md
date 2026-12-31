@@ -26,7 +26,7 @@ Use the Go version declared in `go.mod` (currently 1.27.4). macOS app builds and
 
 ### Python harness hooks
 
-- Keep Claude Code and Cursor response protocols compatible (`decision: "block"` / `reason` and `permission: "deny"` / `user_message`).
+- Keep Claude Code and Grok Build response protocols compatible (`decision: "block"` / `reason` and `permission: "deny"` / `user_message`).
 - Keep ordinary hook work lightweight. Interactive prompts deliberately wait for a decision up to their deadline; do not treat that path as a sub-100 ms operation.
 - Handle malformed payloads and daemon failures according to the [guard failure posture](docs/GUARD_THREAT_MODEL.md#failure-posture).
 - Add focused allow/deny regression cases for changed rules and patterns. Preserve hard denials protecting credential material and the guard's enforcement plane.

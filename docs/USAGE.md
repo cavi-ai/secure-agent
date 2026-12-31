@@ -4,12 +4,35 @@
 
 Start with [installation and setup](GETTING_STARTED.md). Keep Secure Agent running while using an agent, then open **Open console** from the menu bar. The console is available when the local proxy listener is enabled; the menu bar passes its separate console credential automatically.
 
+- [Move around the console](#move-around-the-console)
 - [Review findings](#review-findings-and-incidents)
 - [Inspect session history](#inspect-session-history)
 - [Manage resources](#manage-session-resources)
 - [Manage worktrees and disk space](#manage-worktrees-and-disk-space)
 - [Use local analysis](#use-local-analysis)
 - [Use the CLI](#use-the-cli)
+
+## Move around the console
+
+The sidebar holds five tabs: **Live**, **Sessions**, **Rules & Secrets**, **Local Models** and **Clean**.
+
+### Command palette
+
+Press `⌘K` or `Ctrl+K`, or click the button beside the search field, to open the command palette. The button shows `⌘K` on wide screens and **Commands** on narrow screens. Type to filter the list, move with `↑` and `↓`, press `↵` to run the selected command, and press `Esc` or click outside the palette to close it. Pressing the shortcut again also closes it. The shortcut is ignored while a confirmation dialog is open.
+
+| Group | Commands |
+|---|---|
+| Navigation | The five tabs. |
+| Live agents | Up to eight active or idle sessions with their harness and status. Running one opens that session in **Sessions**. |
+| Actions | **Refresh telemetry**; **Toggle theme**, which steps through System, Light and Dark; **Open config**, which opens the active config file; **Notification preferences**; and **Search telemetry**, which moves focus to the search field. |
+
+### Live agents
+
+Under the tabs, **Live agents** lists up to six active or idle agent sessions: active sessions first, then the most recently active. Each row shows the session's state, title and harness. Click a row to open that session in **Sessions**. Infrastructure processes such as Claude Desktop, the Grok Build IDE, Ollama and LM Studio are not listed. The list is hidden when no session is live and when the window is 1099 px wide or narrower.
+
+### Notification list
+
+The bell in the header lists up to 20 recent brief notifications, such as action confirmations and errors, newest first and each with its age. A dot on the bell marks messages that arrived while the list was closed. Opening the list clears the dot. **Clear** empties the list. To change notification rules, click **Preferences**, then scroll to the **Notifications** panel in **Rules & Secrets → Rules & permissions**. Reloading the console empties the list.
 
 ## Review findings and incidents
 
@@ -46,7 +69,7 @@ Only **severity-3 criticals page you** by default (confirmed secret leaks, direc
 
 A secret file read and later connection by unrelated sibling processes in one agent family remains a severity-2 finding for review, because timing alone does not show that the reader sent the bytes. Model-visible tool reads remain critical. Routine keychain-DB file opens are informational (severity 1) — legitimate tooling touches them constantly, so they never page unless you opt in.
 
-Use **Dismiss this flag class** for a rule-level mute, reversible from Settings → Exceptions. Settings → Notifications and the console bell menu offer per-rule overrides: critical-only by default, **Always** or **Never** (`/notify/rules`), shared by both UIs.
+Use **Dismiss this flag class** for a rule-level mute, reversible from Settings → Exceptions. Settings → Notifications and the console's **Notifications** panel (bell → **Preferences**) offer per-rule overrides: critical-only by default, **Always** or **Never** (`/notify/rules`), shared by both UIs.
 
 ### Coverage and evidence health
 
@@ -263,8 +286,7 @@ Expected connections include the program and file path recorded on this machine.
 
 ### Review local model servers
 
-Open **Rules & Secrets → Check local model servers** (also available in **Monitoring**) or run `secure-agent local-services`
-to assess visible listeners and metadata exposure. Follow [Local model
+Open the **Local Models** tab to watch local inference: loaded models, client connections, requests in progress and gateways for Ollama, MLX and llama.cpp servers. **Refresh activity** reloads that view. **Check servers & hardening** assesses visible listeners and metadata exposure in the same tab; the same check runs from **Check local model servers** in **Monitoring** and from `secure-agent local-services`. Follow [Local model
 protection](LOCAL_MODELS.md) to set up private MLX analysis, review hardening of
 an existing service, read verification receipts or restore original settings
 with the service stopped. The guide also covers API-key client configuration,
