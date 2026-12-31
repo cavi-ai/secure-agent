@@ -9,7 +9,7 @@ All notable changes to `secure-agent` are documented here. The format follows
 ## [1.9.0] - 2026-12-30
 
 ### Added
-- CLI: `secure-agent integrity` reviews checkout changes against GitHub Actions and Forgejo checks, compares pull-request base and head checks and verifies handoffs against archived receipts (`secure-agent-receipt`); `integrity patterns` marks a harness, model or project as recurring when two of its 20 most recent ended sessions (`--limit` up to 50) have conflicting check results.
+- CLI: `secure-agent integrity` reviews checkout changes against GitHub Actions and Forgejo checks, compares pull-request base and head checks and verifies handoffs against archived receipts (`secure-agent-receipt`). `integrity patterns` scans the 20 most recently active ended sessions across projects (`--limit` up to 50) and marks a harness, model or project as recurring when at least two of its sessions in that window have conflicting check results.
 - CLI: `secure-agent mcp-proxy --server <name> -- <cmd>` relays a stdio MCP server, pins its `tools/list` catalog on first use (`--pin-dir`, `--no-pin`, `--trust-update`), rejects unapproved tool additions and changes, checks requests against the egress firewall through `POST /mcp/inspect`, scans descriptions and replies for prompt injection, and records verdicts in the audit log.
 - CLI: `secure-agent policy export` writes the allowlist, expected connections, firewall modes and configured firewall patterns to one YAML file with a checksum, and `secure-agent policy import --dry-run` counts what such a file would change without applying it.
 - CLI: `secure-agent run --sandbox -- <cmd>` starts a command in a macOS Seatbelt sandbox that confines file writes, denies credential directories and allows outbound TCP only to the local proxy (`--workspace`, `--proxy-port`).
@@ -19,11 +19,11 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Console: live sessions show RAM and CPU, and the session drawer can terminate a process family or its orphaned processes.
 - Console: monitor-only `proxy-secret-leak` findings offer **Block `<rule>` in proxy**, and **Rules & Secrets** has **Active Shield: block vendor keys**.
 - Directory Guard: `directory_guard.cwd_overrides` accepts `capability_profile` (`read-only`, `local-dev`, `release`) and `allowed_egress_hosts`, which the proxy applies to requests attributed to a session.
-- Findings log: each `events.jsonl` record stores the hash of the record before it; `secure-agent verify-mirror` reports an edited, reordered or missing record by line number (`--expected-head` compares the log with a hash recorded earlier), and at start a log without a chain or failing its check is kept as `events.jsonl.unverified-*` while a new log begins.
+- Findings log: each `events.jsonl` record stores the hash of the previous record, and `secure-agent verify-mirror` reports chain breaks by line number. Compare against an independently recorded head hash with `--expected-head` to detect missing records at the end. On startup, the daemon preserves a log without a chain or with a failed chain check as `events.jsonl.unverified-*` and starts a new one.
 - Fleet collector: `-storage sqlite` keeps envelopes in one database, `collector.db`, with the newest 50,000 per node; JSONL files stay the default.
 - Grok Build: the `cursor` and `cursor-ide` harnesses are named `grok-build` and `grok-build-ide`, with `cursor` accepted as an alias; Setup installs hooks to `.grok/hooks/secure-agent.json`, the marketplace bundle takes `--host grok-build`, and `.grok/` transcripts and worktrees are discovered.
 - Hooks: the instruction scanner checks `SKILL.md`, `GROK.md`, `.grok/rules/*.md`, `.grok/rules/*.mdc`, `.cursor/rules/*.mdc` and `.github/copilot-instructions.md` for hidden Unicode tag characters, bidi overrides and zero-width sequences.
-- Proxy: `brokered_secrets` replaces `sa_tok_` placeholders in inspected request headers for matching verified HTTPS hosts and answers `403` when a registered placeholder is sent to another host.
+- Proxy: `brokered_secrets` replaces `sa_tok_` placeholders in inspected request headers for matching verified HTTPS hosts. The broker returns `403` when it detects a registered placeholder in an inspected request to a disallowed host.
 
 ### Changed
 - Agent: the local classifier answers a finding it classifies as routine, or a single-worktree check that agrees with the worktree checker, at 70% confidence or higher; other discussions use the chat model.
@@ -56,6 +56,7 @@ All notable changes to `secure-agent` are documented here. The format follows
 - Console: the inactive provider exception note on expected connections.
 - Findings: evidence of kind `text` and evidence written as a plain string are not read.
 - Menu bar: the app no longer removes the `com.cavi-ai.secure-agentd` LaunchAgent, the collector helper under `/Library` or Antigravity hooks in `~/.gemini/secure-agent/hooks`, and Doctor has no **Old helper** check.
+- Traces: the scanner discards unversioned transcript checkpoints at startup. It resumes at the current end of existing transcripts and skips any unread entries already present.
 - Uninstall: `packaging/uninstall.sh` removes the CLI link and hooks only.
 
 ### Fixed
