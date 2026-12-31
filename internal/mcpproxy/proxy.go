@@ -37,9 +37,10 @@ type Config struct {
 }
 
 type pendingCall struct {
-	Method string
-	Target string
-	Cursor string
+	Method            string
+	Target            string
+	Cursor            string
+	CatalogGeneration uint64
 }
 
 func blockToolPoisoningEnabled(cfg Config) bool {
@@ -494,13 +495,17 @@ func (p *Proxy) handleClientLine(
 	}
 	idKey := normalizeIDKey(env.ID)
 	if idKey != "" {
+		pending := pendingCall{Method: env.Method, Target: target, Cursor: params.Cursor}
+		if env.Method == "tools/list" {
+			pending.CatalogGeneration = catalogs.currentGeneration()
+		}
 		pendingMu.Lock()
 		_, duplicate := pendingCalls[idKey]
 		if duplicate || len(pendingCalls) >= maxPendingCalls {
 			pendingMu.Unlock()
 			return writeRPCError(env.ID, -32001, "cannot track MCP request: duplicate ID or too many pending calls", nil)
 		}
-		pendingCalls[idKey] = pendingCall{Method: env.Method, Target: target, Cursor: params.Cursor}
+		pendingCalls[idKey] = pending
 		pendingMu.Unlock()
 	}
 
@@ -571,9 +576,17 @@ func (p *Proxy) handleServerLine(
 		return writeLine(clientOutMu, clientOut, line)
 	}
 	if env.Method == "notifications/tools/list_changed" {
+		params := bytes.TrimSpace(env.Params)
+		if env.JSONRPC != "2.0" || len(env.ID) != 0 || len(env.Result) != 0 || len(env.Error) != 0 ||
+			(len(params) != 0 && params[0] != '{') ||
+			validateProtocolFields(line, "jsonrpc", "id", "method", "params", "result", "error") != nil {
+			p.logf("dropped invalid notifications/tools/list_changed")
+			return nil
+		}
 		catalogs.markListChanged()
 		p.logf("warning: server=%q emitted notifications/tools/list_changed; next tools/list will be checked against pins", p.cfg.Server)
 		if p.cfg.Inspector != nil {
+			const refresh = `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`
 			resp, err := p.cfg.Inspector.Inspect(ctx, InspectRequest{
 				Direction: "response",
 				Method:    "notifications/tools/list_changed",
@@ -585,12 +598,12 @@ func (p *Proxy) handleServerLine(
 			})
 			if err != nil {
 				if p.cfg.FailClosed {
-					p.logf("dropped notifications/tools/list_changed fail-closed: %v", err)
-					return nil
+					p.logf("removed notifications/tools/list_changed parameters fail-closed: %v", err)
+					return writeLine(clientOutMu, clientOut, []byte(refresh))
 				}
 			} else if resp.Action == "block" || (resp.InjectionRule != "" && p.cfg.BlockInjections) {
-				p.logf("dropped poisoned notifications/tools/list_changed rule=%s", resp.InjectionRule)
-				return nil
+				p.logf("removed poisoned notifications/tools/list_changed parameters rule=%s", resp.InjectionRule)
+				return writeLine(clientOutMu, clientOut, []byte(refresh))
 			}
 		}
 		return writeLine(clientOutMu, clientOut, line)
@@ -618,7 +631,9 @@ func (p *Proxy) handleServerLine(
 				inspectPayload = normPayload
 				if len(localFindings) > 0 {
 					first := localFindings[0]
-					if p.cfg.BlockInjections || blockToolPoisoningEnabled(p.cfg) {
+					blocked := p.cfg.BlockInjections || blockToolPoisoningEnabled(p.cfg)
+					p.reportFinding(ctx, methodLbl, first.Tool, first.Rule, blocked)
+					if blocked {
 						p.logf("blocked poisoned MCP server request method=%q rule=%s", methodLbl, first.Rule)
 						if !enqueueServerRPCError(env.ID, -32002, "blocked poisoned MCP server request", map[string]any{
 							"action": "block",
@@ -708,7 +723,7 @@ func (p *Proxy) handleServerLine(
 	}
 
 	if pending.Method == "tools/list" {
-		return p.handleToolsListResponse(ctx, env, line, pending.Cursor, catalogs, clientOutMu, clientOut, writeLine, writeRPCError)
+		return p.handleToolsListResponse(ctx, env, line, pending, catalogs, clientOutMu, clientOut, writeLine, writeRPCError)
 	}
 
 	if p.cfg.Inspector == nil {
@@ -756,26 +771,42 @@ func (p *Proxy) handleToolsListResponse(
 	ctx context.Context,
 	env jsonRPCEnvelope,
 	line []byte,
-	cursor string,
+	pending pendingCall,
 	catalogs *catalogSession,
 	clientOutMu *sync.Mutex,
 	clientOut io.Writer,
 	writeLine func(*sync.Mutex, io.Writer, []byte) error,
 	writeRPCError func(json.RawMessage, int, string, map[string]any) error,
 ) error {
+	if validateProtocolFields(line, "jsonrpc", "id", "method", "params", "result", "error") != nil {
+		return writeRPCError(env.ID, -32002, "invalid MCP tool catalog response", nil)
+	}
 	if len(env.Error) > 0 && !bytes.Equal(bytes.TrimSpace(env.Error), []byte("null")) {
+		if len(env.Result) > 0 && !bytes.Equal(bytes.TrimSpace(env.Result), []byte("null")) {
+			return writeRPCError(env.ID, -32002, "invalid MCP tool catalog response", nil)
+		}
 		return writeLine(clientOutMu, clientOut, line)
 	}
-	page, ok := catalogs.take(cursor)
+	if pending.CatalogGeneration != catalogs.currentGeneration() {
+		return writeRPCError(env.ID, -32003, "MCP tool catalog changed during discovery", nil)
+	}
+	page, ok := catalogs.take(pending.Cursor)
 	if !ok {
 		return writeRPCError(env.ID, -32003, "unknown MCP tool catalog cursor", nil)
 	}
 	var result mcpToolsListResult
-	if err := json.Unmarshal(env.Result, &result); err != nil || result.Tools == nil {
+	if validateProtocolFields(env.Result, "tools", "nextCursor") != nil ||
+		json.Unmarshal(env.Result, &result) != nil || result.Tools == nil {
 		return writeRPCError(env.ID, -32002, "invalid MCP tool catalog", nil)
 	}
 
-	tools := result.Tools
+	tools := make([]mcpToolDef, len(result.Tools))
+	for i, raw := range result.Tools {
+		if validateProtocolFields(raw, "name", "title", "description", "inputSchema", "outputSchema", "annotations") != nil ||
+			json.Unmarshal(raw, &tools[i]) != nil {
+			return writeRPCError(env.ID, -32002, "invalid MCP tool definition", nil)
+		}
+	}
 	findings, err := ScanToolCatalog(tools)
 	if err != nil {
 		return writeRPCError(env.ID, -32002, "incomplete MCP tool catalog scan", map[string]any{"reason": err.Error()})

@@ -45,3 +45,7 @@ func (LinuxPeerChecker) PeerCred(c net.Conn) (PeerCred, error) {
 
 // NewPeerChecker returns the platform's kernel-attested peer checker.
 func NewPeerChecker() PeerChecker { return LinuxPeerChecker{} }
+
+func peerExecutablePath(cred PeerCred) string {
+	return fmt.Sprintf("/proc/%d/exe", cred.PID)
+}

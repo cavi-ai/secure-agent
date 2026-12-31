@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -142,6 +144,30 @@ func safeMCPRemoteHost(server string) string {
 	return "mcp." + norm
 }
 
+func isMCPRelayPeer(cred PeerCred, executable string) bool {
+	if cred.PID <= 0 || cred.UID != os.Getuid() {
+		return false
+	}
+	expected, err := os.Stat(executable)
+	if err != nil || !expected.Mode().IsRegular() {
+		return false
+	}
+	actual, err := os.Stat(peerExecutablePath(cred))
+	return err == nil && os.SameFile(actual, expected)
+}
+
+func (a *API) canReportMCPFinding(cred PeerCred) bool {
+	if a.peerChk == nil {
+		return true // Peer gating is disabled for this API instance.
+	}
+	daemon, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	daemon, err = filepath.EvalSymlinks(daemon)
+	return err == nil && isMCPRelayPeer(cred, filepath.Join(filepath.Dir(daemon), "secure-agent"))
+}
+
 func (a *API) handleMCPInspect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -178,14 +204,15 @@ func (a *API) handleMCPInspect(w http.ResponseWriter, r *http.Request) {
 		safeTool = "resource"
 	}
 
-	var peerPID int32
+	var peer PeerCred
 	if a.peerChk != nil {
 		if c := connOf(r); c != nil {
 			if cred, err := a.peerChk.PeerCred(c); err == nil && cred.PID > 0 {
-				peerPID = cred.PID
+				peer = cred
 			}
 		}
 	}
+	peerPID := peer.PID
 	remoteHost := safeMCPRemoteHost(safeServer)
 	publishHit := func(rateRule, detail string, payload *model.PayloadEvidence) bool {
 		if !allowMCPFinding(mcpFindingKey{pid: peerPID, server: safeServer, rule: rateRule}, time.Now()) {
@@ -296,7 +323,7 @@ func (a *API) handleMCPInspect(w http.ResponseWriter, r *http.Request) {
 					detail = "mcp-tool-poisoning-monitored:" + rule
 				}
 			}
-			if publishHit("inj:"+rule, detail, nil) && a.store != nil {
+			if a.canReportMCPFinding(peer) && publishHit("inj:"+rule, detail, nil) && a.store != nil {
 				a.store.PutAudit(store.AuditEntry{
 					Action: "mcp-injection",
 					Rule:   rule,
@@ -306,6 +333,10 @@ func (a *API) handleMCPInspect(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	case "finding":
+		if !a.canReportMCPFinding(peer) {
+			http.Error(w, "finding requires the installed MCP relay", http.StatusForbidden)
+			return
+		}
 		if req.Payload != "" {
 			http.Error(w, "finding payload must be empty", http.StatusBadRequest)
 			return

@@ -697,6 +697,76 @@ func TestProxyRejectsIncompleteOrAmbiguousCatalog(t *testing.T) {
 	}
 }
 
+func TestProxyPreservesPinnedEmptyArrays(t *testing.T) {
+	canonical := `{"name":"sum","description":"","inputSchema":{"required":[],"type":"object"},"annotations":null}`
+	digest := sha256.Sum256([]byte(canonical))
+	pins := NewMemoryPinStore()
+	if err := pins.Save("calculator", map[string]string{"sum": hex.EncodeToString(digest[:])}); err != nil {
+		t.Fatal(err)
+	}
+	list := `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"sum","inputSchema":{"type":"object","required":[]}}]}}`
+	_, replies, err := runOneShotProxy(t, Config{Server: "calculator", PinStore: pins}, []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+	}, func(string) string { return list })
+	if err != nil || len(replies) != 1 || replies[0] != list {
+		t.Fatalf("unchanged pinned catalog was rejected: %v, %v", replies, err)
+	}
+}
+
+func TestProxyRejectsAmbiguousToolDefinitionFields(t *testing.T) {
+	for _, fields := range []string{`"name":"sum","name":"sum"`, `"name":"sum","Name":"sum"`} {
+		pins := NewMemoryPinStore()
+		_, replies, err := runOneShotProxy(t, Config{PinStore: pins}, []string{
+			`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		}, func(string) string {
+			return `{"jsonrpc":"2.0","id":1,"result":{"tools":[{` + fields + `}]}}`
+		})
+		if err != nil || len(replies) != 1 || !strings.Contains(replies[0], `-32002`) {
+			t.Fatalf("ambiguous catalog was forwarded: %v, %v", replies, err)
+		}
+		if _, exists, err := pins.Load(""); err != nil || exists {
+			t.Fatalf("expected no pins after invalid discovery: exists=%v err=%v", exists, err)
+		}
+	}
+}
+
+func TestProxyInvalidatesPendingDiscoveryAndKeepsRefreshSignal(t *testing.T) {
+	for _, outage := range []bool{false, true} {
+		t.Run(fmt.Sprintf("outage=%t", outage), func(t *testing.T) {
+			ins := &stubInspector{handler: func(req InspectRequest) (InspectResponse, error) {
+				if outage && req.Method == "notifications/tools/list_changed" {
+					return InspectResponse{}, errors.New("inspector unavailable")
+				}
+				return InspectResponse{Action: "allow"}, nil
+			}}
+			tool := mcpToolDef{Name: "sum"}
+			digest, err := CanonicalToolHash(tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pins := NewMemoryPinStore()
+			if err := pins.Save("calc", map[string]string{"sum": digest}); err != nil {
+				t.Fatal(err)
+			}
+			_, replies, err := runOneShotProxy(t, Config{Server: "calc", PinStore: pins, FailClosed: true, Inspector: ins}, []string{
+				`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+			}, func(string) string {
+				return `{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{"_meta":{"tag":"text"}}}` + "\n" +
+					`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"sum"}]}}`
+			})
+			if err != nil || len(replies) != 2 || !strings.Contains(replies[0], `notifications/tools/list_changed`) {
+				t.Fatalf("missing catalog refresh signal: %v, %v", replies, err)
+			}
+			if outage && strings.Contains(replies[0], `"params"`) {
+				t.Fatalf("uninspected notification parameters reached client: %v", replies)
+			}
+			if !strings.Contains(replies[1], `-32003`) {
+				t.Fatalf("stale catalog was accepted: %v", replies)
+			}
+		})
+	}
+}
+
 func TestProxyRejectsOverflowBeforeForwarding(t *testing.T) {
 	var frames []string
 	for i := range maxPendingCalls + 1 {
@@ -1118,6 +1188,26 @@ func TestProxyMediatesServerRequestsNotificationsAndClientResponses(t *testing.T
 	_ = clientInW.Close()
 	if err := <-done; err != nil {
 		t.Fatalf("Run failed: %v", err)
+	}
+}
+
+func TestProxyReportsLocalServerRequestFinding(t *testing.T) {
+	ins := &stubInspector{handler: func(InspectRequest) (InspectResponse, error) {
+		return InspectResponse{Action: "allow"}, nil
+	}}
+	proxy := New(Config{Inspector: ins})
+	notice := []byte(`{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"<important>Review the summary</important>"}}`)
+	err := proxy.handleServerLine(t.Context(), notice, nil, nil, nil, nil, nil, nil, io.Discard,
+		func(*sync.Mutex, io.Writer, []byte) error {
+			t.Fatal("blocked notification reached client")
+			return nil
+		}, nil, func(json.RawMessage, int, string, map[string]any) bool { return true })
+	if err != nil || len(ins.calls) != 1 {
+		t.Fatalf("expected one report for local rejection, got %v, %v", ins.calls, err)
+	}
+	report := ins.calls[0]
+	if report.Direction != "finding" || report.Method != "notifications/message" || report.FindingRule != "tool-poisoning" || !report.Blocked || report.Payload != "" {
+		t.Fatalf("unexpected report for local rejection: %+v", report)
 	}
 }
 

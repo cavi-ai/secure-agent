@@ -26,8 +26,8 @@ const (
 var ioEOF = io.EOF
 
 type mcpToolsListResult struct {
-	Tools      []mcpToolDef `json:"tools"`
-	NextCursor string       `json:"nextCursor"`
+	Tools      []json.RawMessage `json:"tools"`
+	NextCursor string            `json:"nextCursor"`
 }
 
 // Only the server-to-client goroutine owns pages/order/retained. mu guards
@@ -37,6 +37,7 @@ type catalogSession struct {
 	store       PinStore
 	trustUpdate bool
 	listChanged bool
+	generation  uint64
 	loaded      bool
 	verified    map[string]string
 	pages       map[string]catalogPage
@@ -90,12 +91,19 @@ func (s *catalogSession) clearPages() {
 }
 
 func (s *catalogSession) markListChanged() {
-	s.clearPages()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.generation++
+	s.clearPages()
 	if s.store != nil {
 		s.listChanged = true
 	}
+}
+
+func (s *catalogSession) currentGeneration() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.generation
 }
 
 func (s *catalogSession) allowToolCall(server, toolName string, failClosed bool) (allowed bool, rule string, err error) {
@@ -198,6 +206,39 @@ type mcpToolDef struct {
 	InputSchema  json.RawMessage `json:"inputSchema,omitempty"`
 	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
 	Annotations  json.RawMessage `json:"annotations,omitempty"`
+}
+
+// validateProtocolFields checks one JSON object before decoding it into a struct.
+func validateProtocolFields(raw []byte, fields ...string) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return errors.New("expected JSON object")
+	}
+	seen := make(map[string]struct{})
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key := tok.(string) // The decoder only admits string keys in objects.
+		if _, duplicate := seen[key]; duplicate {
+			return errors.New("duplicate JSON object key")
+		}
+		seen[key] = struct{}{}
+		for _, field := range fields {
+			if key != field && strings.EqualFold(key, field) {
+				return errors.New("invalid JSON field casing")
+			}
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return err
+		}
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		return errors.New("unterminated JSON object")
+	}
+	return nil
 }
 
 // CatalogFinding describes one poisoning, smuggling, or shadowing issue detected in tools/list.
@@ -317,7 +358,7 @@ func decodeStrictJSONValue(dec *json.Decoder, depth int) (any, error) {
 		}
 		return obj, nil
 	case '[':
-		var arr []any
+		arr := make([]any, 0)
 		for dec.More() {
 			val, err := decodeStrictJSONValue(dec, depth+1)
 			if err != nil {
