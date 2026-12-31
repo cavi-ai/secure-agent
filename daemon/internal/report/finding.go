@@ -245,6 +245,12 @@ func ExplainWhat(f model.Flag, ex *model.FlagExplain, sess *model.Session) strin
 		return agent + " sent " + secretPhrase(violationType(f.Evidence, "proxy-secret-leak")) + " to " + dest + "."
 	case "proxy-prompt-injection":
 		return "A response to " + agent + " from " + dest + " contained a prompt injection."
+	case "mcp-tool-poisoning":
+		return "The MCP proxy blocked a poisoned tool definition from " + dest + " before it reached " + agent + "."
+	case "mcp-tool-poisoning-monitored":
+		return "The MCP proxy observed a suspicious tool definition from " + dest + " in monitor-only mode."
+	case "mcp-rug-pull":
+		return "The MCP proxy blocked an unverified tool catalog change or unpinned tool call for " + dest + "."
 	case "proxy-inspection-incomplete":
 		return "The proxy could not inspect the full request to " + dest + ". Its bounded scan or a body read failure left a coverage gap; the fail-open policy still applies."
 	case "secret-in-transcript":

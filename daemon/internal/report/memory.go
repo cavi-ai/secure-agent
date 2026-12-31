@@ -77,7 +77,7 @@ func MemoryRuleTitle(rule string) string {
 	switch rule {
 	case "proxy-secret-leak", "sensitive-read-then-connect", "keychain-access", "keychain-security-cli", "tcc-tamper",
 		"launch-item-change", "trust-change", "xprotect-detection",
-		"proxy-prompt-injection", "secret-in-transcript", "untrusted-egress":
+		"proxy-prompt-injection", "mcp-tool-poisoning", "mcp-tool-poisoning-monitored", "mcp-rug-pull", "secret-in-transcript", "untrusted-egress":
 		return posture.HumanFlagTitle(rule)
 	default:
 		return "Security finding"

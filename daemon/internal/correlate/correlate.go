@@ -361,16 +361,19 @@ const keychainRepeatWindow = 15 * time.Minute
 // pattern. Tuned per rule — TCC writes are rare (long window), proxy leaks
 // recur while an agent runs (short window).
 var repeatWindows = map[string]time.Duration{
-	"keychain-access":             15 * time.Minute,
-	"keychain-security-cli":       15 * time.Minute,
-	"tcc-tamper":                  60 * time.Minute,
-	"launch-item-change":          60 * time.Minute,
-	"trust-change":                60 * time.Minute,
-	"xprotect-detection":          60 * time.Minute,
-	"proxy-secret-leak":           5 * time.Minute,
-	"proxy-inspection-incomplete": 5 * time.Minute,
-	"proxy-prompt-injection":      15 * time.Minute,
-	"secret-in-transcript":        15 * time.Minute,
+	"keychain-access":              15 * time.Minute,
+	"keychain-security-cli":        15 * time.Minute,
+	"tcc-tamper":                   60 * time.Minute,
+	"launch-item-change":           60 * time.Minute,
+	"trust-change":                 60 * time.Minute,
+	"xprotect-detection":           60 * time.Minute,
+	"proxy-secret-leak":            5 * time.Minute,
+	"proxy-inspection-incomplete":  5 * time.Minute,
+	"proxy-prompt-injection":       15 * time.Minute,
+	"mcp-tool-poisoning":           15 * time.Minute,
+	"mcp-tool-poisoning-monitored": 15 * time.Minute,
+	"mcp-rug-pull":                 15 * time.Minute,
+	"secret-in-transcript":         15 * time.Minute,
 	// One per client process and host: a monitored session's connections
 	// would otherwise flag each request.
 	"proxy-untrusted-egress-monitored": 60 * time.Minute,

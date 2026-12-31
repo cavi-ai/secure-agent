@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -47,3 +48,36 @@ func (DarwinPeerChecker) PeerCred(c net.Conn) (PeerCred, error) {
 
 // NewPeerChecker returns the platform's kernel-attested peer checker.
 func NewPeerChecker() PeerChecker { return DarwinPeerChecker{} }
+
+func peerExecutablePath(cred PeerCred) string {
+	if cred.PIDVersion == 0 {
+		return ""
+	}
+	const (
+		procInfoCallPIDInfo       = 2
+		procPIDPathInfo           = 11
+		procPIDUniqueIdentityInfo = 17
+	)
+	var path [4096]byte // PROC_PIDPATHINFO_MAXSIZE.
+	_, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(cred.PID), procPIDPathInfo,
+		0, uintptr(unsafe.Pointer(&path[0])), uintptr(len(path)))
+	if errno != 0 {
+		return ""
+	}
+	// Confirm the PID was not recycled between the peer lookup and path lookup.
+	var identity struct { // struct proc_uniqidentifierinfo
+		_          [32]byte
+		PIDVersion uint32
+		_          [20]byte
+	}
+	n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(cred.PID), procPIDUniqueIdentityInfo,
+		0, uintptr(unsafe.Pointer(&identity)), unsafe.Sizeof(identity))
+	if errno != 0 || n != unsafe.Sizeof(identity) || identity.PIDVersion != cred.PIDVersion {
+		return ""
+	}
+	end := bytes.IndexByte(path[:], 0)
+	if end <= 0 {
+		return ""
+	}
+	return string(path[:end])
+}
