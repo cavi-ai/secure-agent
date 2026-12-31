@@ -60,7 +60,7 @@ worker from other processes already running as that user.
 
 ## Monitor local inference
 
-Open **Rules & Secrets → Local inference activity** (also reachable from **Monitoring**), or run:
+Open the **Local Models** tab (or **Monitoring → Local inference activity**), or run:
 
 ```sh
 secure-agent local-inference --json
@@ -239,7 +239,7 @@ descriptors it already holds.
 
 ## Check existing servers
 
-Open **Monitoring → Check local model servers**, or run:
+Open **Local Models → Check servers & hardening** (or **Monitoring → Check local model servers**), or run:
 
 ```sh
 secure-agent local-services --json

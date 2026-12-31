@@ -150,7 +150,7 @@ not establish complete delivery or protection coverage. See the shared
 ### Installed-hook check: `POST /coverage/probe`
 
 Pinned UI/console mutation, unavailable to agent peers. Start with
-`{"harness":"claude"}` or `{"harness":"grok-build"}` (legacy `{"harness":"cursor"}` is also accepted). The reply includes an
+`{"harness":"claude"}` or `{"harness":"grok-build"}` (`{"harness":"cursor"}` is also accepted). The reply includes an
 ephemeral `id`, canonical installed `hook_path`, inert `path`, and
 `expires_at`. The UI invokes that hook with a `PreToolUse` Read payload for
 the supplied path and `secure_agent_probe` set to the ID. The hook uses
@@ -162,7 +162,7 @@ the hook exited successfully and returned the matching deny receipt. Use
 `passed:false` for a failed hook invocation. A claimed pass without a daemon
 receipt, expired challenge or wrong fixture returns 409; replay after
 completion returns 404. Missing installed dependencies return 503. Only
-Claude and Grok Build (plus legacy Cursor) are supported; other harnesses return 400.
+Claude and Grok Build (plus Cursor) are supported; other harnesses return 400.
 
 The receipt contains `harness`, `hook_path`, `checked_at`, `state` and
 `detail`. `/status.coverage.probes` exposes these manual results separately
@@ -1181,7 +1181,7 @@ GET /worktrees
 GET /worktrees?refresh=1
 ```
 
-Repositories come from four sources: absolute session workspaces, the worktree directories agent apps use (`~/.codex/worktrees/*/*`, `~/.grok/build-desktop/worktrees/*/*`, `~/.grok/worktrees/*/*`, legacy `~/.cursor/worktrees/*/*`, `~/.claude/worktrees/*`, `~/conductor/workspaces/*/*`), `worktrees.roots` in the config (searched to depth 3), and the saved list (`POST /worktrees/repos`). Each repository's worktrees come from `git worktree list`; each repository's `.worktrees`, `worktrees`, `.claude/worktrees`, `.claude/.worktrees`, `.codex/worktrees`, `.grok/worktrees`, and `.cursor/worktrees` directories are also read for worktrees git no longer knows (`orphan`). Found repositories are saved.
+Repositories come from four sources: absolute session workspaces, the worktree directories agent apps use (`~/.codex/worktrees/*/*`, `~/.grok/build-desktop/worktrees/*/*`, `~/.grok/worktrees/*/*`, `~/.cursor/worktrees/*/*`, `~/.claude/worktrees/*`, `~/conductor/workspaces/*/*`), `worktrees.roots` in the config (searched to depth 3), and the saved list (`POST /worktrees/repos`). Each repository's worktrees come from `git worktree list`; each repository's `.worktrees`, `worktrees`, `.claude/worktrees`, `.claude/.worktrees`, `.codex/worktrees`, `.grok/worktrees`, and `.cursor/worktrees` directories are also read for worktrees git no longer knows (`orphan`). Found repositories are saved.
 
 The scan runs `git` read-only: `GIT_OPTIONAL_LOCKS=0` (no index refresh), `core.fsmonitor=false`, no fetch, no network, no object writes. A GET answers from the last scan at any age (`cached: true`); a scan runs only on `refresh=1` or when no scan is saved. Removing, trashing or pruning a worktree and hiding a repository drop those rows from the saved scan, which keeps its time; adding a repository, reconnecting an orphan or changing the `worktrees:` options drops the saved scan, so the next GET scans once. The last scan and the measured sizes are saved in the store, so a restarted daemon answers from them at once (a scan saved under other `worktrees:` options is not used). `refresh=1` rescans and waits, unless the last scan is under 30 seconds old.
 
@@ -1531,7 +1531,7 @@ GET /egress/uninspected?hours=24&limit=200
 - `session_id` — most recent session that reached the host, omitted when none.
 - `infra` — set only for CDN/cloud carriers (Cloudflare, Google, GitHub, PTR-classified).
 - `identity.org` can be set without `infra`.
-- `agent_kind` — `"infra"` when `agent` is an infra family (`grok-build-ide`, legacy `cursor-ide`, `claude-desktop`, `ollama`, `lm-studio`, or any `kind: infra` entry in `agents:`); omitted for agents. Infra rows are never `/snapshot` suggestions.
+- `agent_kind` — `"infra"` when `agent` is an infra family (`grok-build-ide`, `cursor-ide`, `claude-desktop`, `ollama`, `lm-studio`, or any `kind: infra` entry in `agents:`); omitted for agents. Infra rows are never `/snapshot` suggestions.
 
 `hours` (1–168, default 24) windows the list by last-seen; out-of-range
 values fall back to 24. Sorted most-frequent first; `assessment`/`rationale`

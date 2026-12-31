@@ -122,7 +122,7 @@ agents:
 - `name`: Identifier for the agent harness.
 - `match`: List of process name substrings or binary name patterns to match against system processes.
 
-Definitions are checked in order: first match wins. `kind: infra` keeps shared infrastructure visible without counting it as an agent session or reclaimable agent memory. Keep `claude-desktop` before `claude` and `grok-build` before `grok-build-ide` so the Grok Build runtime counts as an agent even when it runs from inside an IDE bundle. An `agents` overlay replaces the complete list. Copy the other agents you need from the defaults. Legacy `cursor` and `cursor-ide` names remain accepted as aliases.
+Definitions are checked in order: first match wins. `kind: infra` keeps shared infrastructure visible without counting it as an agent session or reclaimable agent memory. Keep `claude-desktop` before `claude` and `grok-build` before `grok-build-ide` so the Grok Build runtime counts as an agent even when it runs from inside an IDE bundle. An `agents` overlay replaces the complete list. Copy the other agents you need from the defaults. The `cursor` and `cursor-ide` names remain accepted as aliases.
 
 For OpenClaw running under Node, matches apply to the program entry point or process title rather than Node's installation directory. Unrelated helpers using OpenClaw's bundled Node inherit their parent harness. Custom OpenClaw match strings should identify its program; a shared Node executable path alone does not establish OpenClaw identity. Arguments and environment values are not retained as program identity.
 

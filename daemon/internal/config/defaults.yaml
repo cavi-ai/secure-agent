@@ -25,7 +25,7 @@ agents:
   # when that conversation's process exits, not when the app quits.
   - { name: claude-desktop, match: ["/Applications/Claude.app/"], kind: infra }
   - { name: claude,      match: ["claude"] }
-  # The Grok Build desktop IDE (and legacy Cursor app) is infrastructure, not
+  # The Grok Build desktop IDE (and the Cursor app) is infrastructure, not
   # an agent. Listed AFTER grok-build (first match wins) so the grok-agents /
   # cursor-agent Node runtime matches grok-build as an agent while Electron and
   # IDE helper processes fall through to infra.
