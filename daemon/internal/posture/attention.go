@@ -613,6 +613,12 @@ func HumanFlagTitle(rule string) string {
 		return "Agent changed the monitor's state files"
 	case "proxy-prompt-injection":
 		return "Prompt injection in a response"
+	case "mcp-tool-poisoning":
+		return "Blocked poisoned MCP tool definition"
+	case "mcp-tool-poisoning-monitored":
+		return "Suspicious MCP tool definition"
+	case "mcp-rug-pull":
+		return "Blocked MCP tool rug pull"
 	case "proxy-inspection-incomplete":
 		return "Proxy request inspection was incomplete"
 	case "secret-in-transcript":

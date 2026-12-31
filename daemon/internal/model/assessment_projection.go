@@ -234,6 +234,27 @@ var structuredRuleSpecs = map[string]structuredRuleSpec{
 			return "Prompt injection detected in an inbound response to " + actor + detail + "."
 		},
 	},
+	"mcp-tool-poisoning": {
+		basis: "mcp-catalog", risk: "critical", residual: "none-established", control: "blocked",
+		limit: "This result covers the blocked MCP catalog or request at the local MCP proxy.",
+		reason: func(actor, detail string) string {
+			return "Blocked poisoned MCP tool definition or request for " + actor + detail + "."
+		},
+	},
+	"mcp-tool-poisoning-monitored": {
+		basis: "mcp-catalog", risk: "review", residual: "possible-exposure", control: "observed-only",
+		limit: "Monitor-only mode observed the MCP tool poisoning pattern without blocking it.",
+		reason: func(actor, detail string) string {
+			return "Observed poisoned MCP tool definition for " + actor + detail + " (monitor-only)."
+		},
+	},
+	"mcp-rug-pull": {
+		basis: "mcp-catalog", risk: "critical", residual: "none-established", control: "blocked",
+		limit: "This result covers the blocked MCP tool catalog change or unpinned call at the local MCP proxy.",
+		reason: func(actor, detail string) string {
+			return "Blocked unverified MCP tool catalog change or unpinned call for " + actor + detail + "."
+		},
+	},
 	"proxy-untrusted-egress": {
 		basis: "proxy-policy", risk: "critical", residual: "none-established", control: "blocked",
 		limit: "This result covers the blocked request at the local proxy.",

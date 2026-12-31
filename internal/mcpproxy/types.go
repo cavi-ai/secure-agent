@@ -7,12 +7,14 @@ import "context"
 
 // InspectRequest describes one MCP JSON-RPC payload for daemon inspection.
 type InspectRequest struct {
-	Direction string `json:"direction"` // "request" | "response"
-	Method    string `json:"method,omitempty"`
-	Tool      string `json:"tool,omitempty"`
-	Server    string `json:"server,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
-	Payload   string `json:"payload"`
+	Direction   string `json:"direction"` // "request" | "response" | "finding"
+	Method      string `json:"method,omitempty"`
+	Tool        string `json:"tool,omitempty"`
+	Server      string `json:"server,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	FindingRule string `json:"finding_rule,omitempty"`
+	Blocked     bool   `json:"blocked,omitempty"`
+	Payload     string `json:"payload"`
 }
 
 // InspectResponse reports the daemon verdict for one inspected MCP payload.

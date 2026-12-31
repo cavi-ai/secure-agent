@@ -180,6 +180,12 @@ func ClassifyProxyHit(detail string) (rule, sub string, severity int) {
 	case strings.HasPrefix(detail, "proxy-inspection-incomplete:"):
 		rule = "proxy-inspection-incomplete"
 		severity = 2
+	case strings.HasPrefix(detail, "mcp-tool-poisoning-monitored:"):
+		rule, sub, severity = "mcp-tool-poisoning-monitored", "mcp-catalog", 2
+	case strings.HasPrefix(detail, "mcp-tool-poisoning:"):
+		rule, sub, severity = "mcp-tool-poisoning", "mcp-catalog", 3
+	case strings.HasPrefix(detail, "mcp-rug-pull:"):
+		rule, sub, severity = "mcp-rug-pull", "mcp-catalog", 3
 	}
 	return rule, sub, severity
 }

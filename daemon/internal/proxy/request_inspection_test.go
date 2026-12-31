@@ -26,6 +26,9 @@ func TestClassifyProxyHitRules(t *testing.T) {
 		{"proxy-prompt-injection", "proxy-prompt-injection", "payload inspection", 3},
 		{"proxy-prompt-injection:ignore-previous", "proxy-prompt-injection", "payload inspection", 3},
 		{"proxy-inspection-incomplete:body-limit", "proxy-inspection-incomplete", "payload inspection", 2},
+		{"mcp-tool-poisoning:tool-poisoning", "mcp-tool-poisoning", "mcp-catalog", 3},
+		{"mcp-tool-poisoning-monitored:tool-poisoning", "mcp-tool-poisoning-monitored", "mcp-catalog", 2},
+		{"mcp-rug-pull:tool_pin_mismatch", "mcp-rug-pull", "mcp-catalog", 3},
 		{"other", "proxy-payload-inspection", "payload inspection", 3},
 	}
 	for _, tc := range cases {
