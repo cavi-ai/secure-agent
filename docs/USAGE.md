@@ -18,7 +18,7 @@ The sidebar holds five tabs: **Live**, **Sessions**, **Rules & Secrets**, **Loca
 
 ### Command palette
 
-Press `⌘K` or `Ctrl+K`, or click **Commands** beside the search field, to open the command palette. Type to filter the list, move with `↑` and `↓`, press `↵` to run the selected command, and press `Esc` or click outside the palette to close it. Pressing the shortcut again also closes it. The shortcut is ignored while a confirmation dialog is open.
+Press `⌘K` or `Ctrl+K`, or click the button beside the search field, to open the command palette. The button shows `⌘K` on wide screens and **Commands** on narrow screens. Type to filter the list, move with `↑` and `↓`, press `↵` to run the selected command, and press `Esc` or click outside the palette to close it. Pressing the shortcut again also closes it. The shortcut is ignored while a confirmation dialog is open.
 
 | Group | Commands |
 |---|---|
@@ -32,7 +32,7 @@ Under the tabs, **Live agents** lists up to six active or idle agent sessions: a
 
 ### Notification list
 
-The bell in the header opens **Notifications**: the 20 most recent messages the console has shown, such as action confirmations and errors, newest first and each with its age. A dot on the bell marks messages that arrived while the list was closed; opening the list clears it. **Clear** empties the list. **Preferences** opens the **Notifications** panel under **Rules & Secrets → Rules & permissions**. The list is kept in the page, so reloading the console empties it.
+The bell in the header lists up to 20 recent brief notifications, such as action confirmations and errors, newest first and each with its age. A dot on the bell marks messages that arrived while the list was closed. Opening the list clears the dot. **Clear** empties the list. To change notification rules, click **Preferences**, then scroll to the **Notifications** panel in **Rules & Secrets → Rules & permissions**. Reloading the console empties the list.
 
 ## Review findings and incidents
 
